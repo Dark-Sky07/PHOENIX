@@ -108,6 +108,7 @@
     "clients": "Clients",
     "groups": "Groups",
     "nodes": "Nodes",
+    "fleet": "Fleet",
     "settings": "Panel Settings",
     "xray": "Xray Configs",
     "apiDocs": "API Docs",
