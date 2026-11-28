@@ -19,6 +19,10 @@ export const keys = {
     root: () => ['nodes'] as const,
     list: () => ['nodes', 'list'] as const,
   },
+  fleet: {
+    root: () => ['fleet'] as const,
+    enrollments: () => ['fleet', 'enrollments'] as const,
+  },
   settings: {
     root: () => ['settings'] as const,
     all: () => ['settings', 'all'] as const,
