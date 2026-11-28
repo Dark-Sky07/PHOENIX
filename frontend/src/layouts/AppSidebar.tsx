@@ -60,6 +60,7 @@ type IconName =
   | 'apidocs'
   | 'outbound'
   | 'reseller'
+  | 'fleet'
   | 'profile';
 
 const iconByName: Record<IconName, ComponentType> = {
@@ -74,6 +75,7 @@ const iconByName: Record<IconName, ComponentType> = {
   apidocs: ApiOutlined,
   outbound: UploadOutlined,
   reseller: ShopOutlined,
+  fleet: CloudServerOutlined,
   profile: IdcardOutlined,
 };
 
@@ -254,6 +256,7 @@ export default function AppSidebar() {
       { key: '/resellers', icon: 'reseller', title: t('menu.resellers'), group: 'manage' },
       { key: '/resellers/reconciliation', icon: 'tool', title: t('resellers.reconciliationTitle', 'Traffic reconciliation'), group: 'manage' },
       { key: '/nodes', icon: 'cluster', title: t('menu.nodes'), group: 'manage' },
+      { key: '/fleet', icon: 'fleet', title: t('menu.fleet', 'Fleet'), group: 'manage' },
       { key: '/xray#outbound', icon: 'outbound', title: t('pages.xray.Outbounds'), group: 'manage' },
       { key: '/settings', icon: 'setting', title: t('menu.settings'), group: 'system' },
       { key: '/xray', icon: 'tool', title: t('menu.xray'), group: 'system' },
