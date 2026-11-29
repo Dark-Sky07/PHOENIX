@@ -411,6 +411,15 @@ func (s *Server) startTask(restartXray bool) {
 		}
 	})
 
+	// Customer notification delivery is a durable, bounded outbox. It remains
+	// dormant until an administrator configures one of the fixed channel adapters
+	// and a customer verifies an endpoint.
+	s.cron.AddFunc("@every 30s", func() {
+		if err := (service.NotifierService{}).ProcessDue(50); err != nil {
+			logger.Warning("process customer notifications failed:", err)
+		}
+	})
+
 	// Durable, signed webhook deliveries. This worker only handles events an
 	// administrator explicitly subscribed to; it does no outbound work on a
 	// default/upgrade installation.

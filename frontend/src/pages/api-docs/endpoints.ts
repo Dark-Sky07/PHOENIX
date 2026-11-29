@@ -150,6 +150,35 @@ export const sections: readonly Section[] = [
         params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Customer service ID.' }],
       },
       {
+        method: 'GET',
+        path: '/api/portal/notifications/endpoints',
+        summary: 'List only the current customer’s notification destinations. Encrypted addresses and verification secrets are never returned.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints',
+        summary: 'Add a disabled Email, Telegram chat ID, or E.164 SMS destination and queue a short-lived verification proof. Requires the customer CSRF header and same-origin request.',
+        body: '{\n  "channel": "email",\n  "address": "customer@example.com"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints/:id/verify',
+        summary: 'Confirm control of a destination using its six-digit, 15-minute verification proof. Five invalid attempts expire the proof.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Notification destination ID.' }],
+        body: '{\n  "code": "123456"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints/:id/delete',
+        summary: 'Remove one customer-owned notification destination and its delivery history. Requires the customer CSRF header and same-origin request.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Notification destination ID.' }],
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/notifications/deliveries',
+        summary: 'List delivery state for the current customer only. Notification bodies and destination addresses are intentionally not exposed.',
+      },
+      {
         method: 'POST',
         path: '/api/portal/logout',
         summary: 'Revoke the active portal session. Requires X-Phoenix-Customer-CSRF and rejects a mismatched Origin header.',

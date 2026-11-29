@@ -1,10 +1,14 @@
 package service
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,13 +74,17 @@ func TestNotifierPersistsOnlyEncryptedEndpointAndVerifiedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoint, err := (NotifierService{}).AddEndpoint(account.ID, "email", "notify@example.test")
-	if err != nil || endpoint.AddressEncrypted == "notify@example.test" || endpoint.AddressHash == "" {
+	if err != nil || endpoint.ID == 0 || endpoint.Enabled || endpoint.VerificationExpiresAt == 0 {
 		t.Fatalf("AddEndpoint = %+v, %v", endpoint, err)
+	}
+	var persisted model.NotificationEndpoint
+	if err := database.GetDB().First(&persisted, endpoint.ID).Error; err != nil || persisted.AddressEncrypted == "notify@example.test" || persisted.AddressHash == "" {
+		t.Fatalf("endpoint was not encrypted = %+v, %v", persisted, err)
 	}
 	if _, err := (NotifierService{}).Queue(endpoint.ID, "order.paid", "Paid", "Your order has been paid."); err == nil {
 		t.Fatal("unverified endpoint queued a delivery")
 	}
-	if err := database.GetDB().Model(endpoint).Updates(map[string]any{"enabled": true, "verified_at": time.Now().UnixMilli()}).Error; err != nil {
+	if err := database.GetDB().Model(&persisted).Updates(map[string]any{"enabled": true, "verified_at": time.Now().UnixMilli()}).Error; err != nil {
 		t.Fatal(err)
 	}
 	delivery, err := (NotifierService{}).Queue(endpoint.ID, "order.paid", "Paid", "Your order has been paid.")
@@ -293,5 +301,111 @@ func TestShopFulfillmentRequiresReconciliationOnProvisioningFailure(t *testing.T
 	}
 	if mapped.Status != customerServiceReconciling {
 		t.Fatalf("failure mapping = %+v", mapped)
+	}
+}
+
+func TestNotifierVerifiesEndpointAndDeliversDurably(t *testing.T) {
+	initCommercialTestDB(t)
+	account, err := (CustomerPortalService{}).Register("delivery@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := (NotifierService{}).AddEndpoint(account.ID, "email", "delivery@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var verification model.NotificationDelivery
+	if err := database.GetDB().Where("endpoint_id = ? AND event = ?", endpoint.ID, "endpoint.verify").First(&verification).Error; err != nil {
+		t.Fatal(err)
+	}
+	plain, err := decryptPanelSecret("notification-delivery-v1", verification.Body)
+	if err != nil || len(plain) < 6 {
+		t.Fatalf("verification payload = %q, %v", plain, err)
+	}
+	parts := strings.Fields(plain)
+	if len(parts) < 6 {
+		t.Fatalf("verification payload words = %q", plain)
+	}
+	code := strings.TrimSuffix(parts[5], ".")
+	if err := (NotifierService{}).VerifyEndpoint(account.ID, endpoint.ID, code); err != nil {
+		t.Fatalf("VerifyEndpoint: %v", err)
+	}
+	if err := database.GetDB().Delete(&verification).Error; err != nil {
+		t.Fatal(err)
+	}
+	configBytes, _ := json.Marshal(NotificationProviderConfig{Enabled: true, EmailFrom: "sender@example.test", SMTPHost: "1.1.1.1", SMTPPort: 465})
+	configEncrypted, err := encryptPanelSecret("notification-provider-v1", string(configBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.GetDB().Create(&model.NotificationProvider{Channel: "email", Enabled: true, ConfigEncrypted: configEncrypted}).Error; err != nil {
+		t.Fatal(err)
+	}
+	delivery, err := (NotifierService{}).Queue(endpoint.ID, "shop.order.paid", "Order paid", "Your order has been paid.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := notificationSender
+	calls := 0
+	notificationSender = func(_ context.Context, channel string, _ *NotificationProviderConfig, address, subject, body string, id int) error {
+		calls++
+		if channel != "email" || address != "delivery@example.test" || subject != "Order paid" || body != "Your order has been paid." || id != delivery.ID {
+			t.Fatalf("delivery args %q %q %q %q %d", channel, address, subject, body, id)
+		}
+		return nil
+	}
+	t.Cleanup(func() { notificationSender = previous })
+	if err := (NotifierService{}).ProcessDue(10); err != nil {
+		t.Fatal(err)
+	}
+	var persisted model.NotificationDelivery
+	if err := database.GetDB().First(&persisted, delivery.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || persisted.Status != "delivered" || persisted.DeliveredAt == 0 || persisted.Body == "Your order has been paid." {
+		t.Fatalf("delivery = %+v calls=%d", persisted, calls)
+	}
+}
+
+func TestNotifierRetriesProviderFailureWithoutLeakingProviderError(t *testing.T) {
+	initCommercialTestDB(t)
+	account, err := (CustomerPortalService{}).Register("retry@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addressEncrypted, err := encryptPanelSecret("notification-endpoint-v1", "retry@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := &model.NotificationEndpoint{CustomerAccountID: account.ID, Channel: "email", AddressEncrypted: addressEncrypted, AddressHash: notificationAddressHash("email", "retry@example.test"), Enabled: true, VerifiedAt: time.Now().UnixMilli()}
+	if err := database.GetDB().Create(endpoint).Error; err != nil {
+		t.Fatal(err)
+	}
+	configBytes, _ := json.Marshal(NotificationProviderConfig{Enabled: true, EmailFrom: "sender@example.test", SMTPHost: "1.1.1.1", SMTPPort: 465})
+	configEncrypted, err := encryptPanelSecret("notification-provider-v1", string(configBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.GetDB().Create(&model.NotificationProvider{Channel: "email", Enabled: true, ConfigEncrypted: configEncrypted}).Error; err != nil {
+		t.Fatal(err)
+	}
+	delivery, err := (NotifierService{}).Queue(endpoint.ID, "shop.order.paid", "Order paid", "Body")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := notificationSender
+	notificationSender = func(context.Context, string, *NotificationProviderConfig, string, string, string, int) error {
+		return errors.New("provider token secret must not appear")
+	}
+	t.Cleanup(func() { notificationSender = previous })
+	if err := (NotifierService{}).ProcessDue(10); err != nil {
+		t.Fatal(err)
+	}
+	var persisted model.NotificationDelivery
+	if err := database.GetDB().First(&persisted, delivery.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Status != "retry" || persisted.Attempts != 1 || persisted.LastError != "notification provider delivery failed" || persisted.NextAttemptAt <= time.Now().UnixMilli() {
+		t.Fatalf("retry = %+v", persisted)
 	}
 }

@@ -175,6 +175,7 @@ func initModels() error {
 		&model.ShopOrder{},
 		&model.CustomerService{},
 		&model.NotificationEndpoint{},
+		&model.NotificationProvider{},
 		&model.NotificationDelivery{},
 		&model.AddonPublisher{},
 		&model.AddonRelease{},

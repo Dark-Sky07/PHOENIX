@@ -90,21 +90,39 @@ func (CustomerService) TableName() string { return "customer_services" }
 // NotificationEndpoint is an opt-in customer delivery destination. Address is
 // encrypted; AddressHash permits deduplication without exposing its value.
 type NotificationEndpoint struct {
-	ID                int    `json:"id" gorm:"primaryKey;autoIncrement"`
-	CustomerAccountID int    `json:"customerAccountId" gorm:"column:customer_account_id;index;not null"`
-	Channel           string `json:"channel" gorm:"size:16;not null;index"`
-	AddressEncrypted  string `json:"-" gorm:"column:address_encrypted;type:text;not null"`
-	AddressHash       string `json:"-" gorm:"column:address_hash;size:64;not null;uniqueIndex:idx_notification_endpoint_address"`
-	Enabled           bool   `json:"enabled" gorm:"not null;default:false;index"`
-	VerifiedAt        int64  `json:"verifiedAt" gorm:"column:verified_at;not null;default:0"`
-	CreatedAt         int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt         int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	ID                    int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	CustomerAccountID     int    `json:"customerAccountId" gorm:"column:customer_account_id;index;not null"`
+	Channel               string `json:"channel" gorm:"size:16;not null;index"`
+	AddressEncrypted      string `json:"-" gorm:"column:address_encrypted;type:text;not null"`
+	AddressHash           string `json:"-" gorm:"column:address_hash;size:64;not null;uniqueIndex:idx_notification_endpoint_address"`
+	VerificationHash      string `json:"-" gorm:"column:verification_hash;size:64;not null;default:''"`
+	VerificationExpiresAt int64  `json:"-" gorm:"column:verification_expires_at;not null;default:0;index"`
+	VerificationAttempts  int    `json:"-" gorm:"column:verification_attempts;not null;default:0"`
+	Enabled               bool   `json:"enabled" gorm:"not null;default:false;index"`
+	VerifiedAt            int64  `json:"verifiedAt" gorm:"column:verified_at;not null;default:0"`
+	CreatedAt             int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt             int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }
 
 func (NotificationEndpoint) TableName() string { return "notification_endpoints" }
 
-// NotificationDelivery is a bounded durable delivery outbox. Rendered content
-// is limited and no credentials or client secrets may be placed in it.
+// NotificationProvider stores one administrator-approved channel configuration.
+// ConfigEncrypted holds credentials encrypted with the panel secret; no provider
+// accepts an arbitrary transport URL or executable integration payload.
+type NotificationProvider struct {
+	ID              int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	Channel         string `json:"channel" gorm:"size:16;uniqueIndex;not null"`
+	ConfigEncrypted string `json:"-" gorm:"column:config_encrypted;type:text;not null"`
+	Enabled         bool   `json:"enabled" gorm:"not null;default:false;index"`
+	CreatedAt       int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt       int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+}
+
+func (NotificationProvider) TableName() string { return "notification_providers" }
+
+// NotificationDelivery is a bounded durable, at-least-once delivery outbox.
+// Body is encrypted at rest; callers must not put client configuration links
+// or other long-lived credentials in notification content.
 type NotificationDelivery struct {
 	ID            int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	EndpointID    int    `json:"endpointId" gorm:"column:endpoint_id;index;not null"`
