@@ -470,3 +470,65 @@ func (ShopProductService) ListOrders(accountID int, limit int) ([]ShopCheckoutOr
 	}
 	return out, nil
 }
+
+// ProcessPayment records a verified shop payment atomically. Fulfillment is a
+// separate durable lifecycle: a gateway callback must never directly execute
+// customer provisioning or retry a possibly-applied runtime mutation.
+func (ShopProductService) ProcessPayment(p PaymentWebhookPayload) (*model.PaymentOrder, error) {
+	if math.IsNaN(p.Amount) || math.IsInf(p.Amount, 0) || p.Amount <= 0 {
+		return nil, common.NewError("invalid payment amount")
+	}
+	db := database.GetDB()
+	var result model.PaymentOrder
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var payment model.PaymentOrder
+		if err := tx.Where("order_id = ?", p.OrderId).First(&payment).Error; err != nil {
+			return common.NewError("shop payment order not found")
+		}
+		if payment.TargetType != "shop_product" {
+			return common.NewError("payment order target changed")
+		}
+		if payment.Status == "completed" {
+			result = payment
+			return nil
+		}
+		if payment.Status != "pending" {
+			return common.NewError("shop payment requires operator reconciliation")
+		}
+		tolerance := 0.5 / math.Pow10(moneycurrency.FractionDigits(payment.Currency))
+		if math.Abs(payment.Amount-p.Amount) > tolerance {
+			return common.NewError("webhook amount does not match pending shop order")
+		}
+		var order model.ShopOrder
+		if err := tx.Where("payment_order_id = ? AND public_id = ?", payment.OrderId, payment.TargetRef).First(&order).Error; err != nil {
+			return common.NewError("shop order is unavailable")
+		}
+		if order.Status == "fulfilled" || order.Status == "paid_pending_fulfillment" {
+			// A completed payment paired with a retained fulfillment state is an
+			// idempotent callback, not a second entitlement.
+			if err := tx.Model(&payment).Where("status = ?", "pending").Update("status", "completed").Error; err != nil {
+				return err
+			}
+			payment.Status = "completed"
+			result = payment
+			return nil
+		}
+		if order.Status != "pending_payment" {
+			return common.NewError("shop order requires operator reconciliation")
+		}
+		now := time.Now().UnixMilli()
+		if err := tx.Model(&model.PaymentOrder{}).Where("id = ? AND status = ?", payment.Id, "pending").Updates(map[string]any{"status": "completed", "gateway": strings.TrimSpace(p.Gateway)}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.ShopOrder{}).Where("id = ? AND status = ?", order.ID, "pending_payment").Updates(map[string]any{"status": "paid_pending_fulfillment", "paid_at": now}).Error; err != nil {
+			return err
+		}
+		payment.Status = "completed"
+		result = payment
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
