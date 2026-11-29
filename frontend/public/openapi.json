@@ -2949,6 +2949,10 @@
       "description": "The public customer portal has a separate opaque cookie and account store; it never accepts panel or reseller sessions. Passwords are bcrypt hashes, sessions are server-side digest records, and logout needs the one-time CSRF value returned at login or registration."
     },
     {
+      "name": "Commercial administration",
+      "description": "Administrator control plane for the curated customer catalogue, fulfillment review, fixed notifier adapters, and signed declarative addon catalog. Mutations require an interactive superadmin browser session; notifier credentials are encrypted and never returned."
+    },
+    {
       "name": "Bootstrap and session security",
       "description": "Fresh panels have no shared credential. The local operator reads the short-lived setup token from the protected server file and enters it in the setup form. Setup tokens are never returned by an API or placed in a URL."
     },
@@ -3719,6 +3723,482 @@
             "description": "CSRF token returned during portal login or registration.",
             "schema": {
               "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/products": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List all customer shop products, including inactive products.",
+        "operationId": "get_panel_api_commercial_products",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Create a fixed-price customer product from a reviewed template. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_products",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "slug": "starter-30",
+                "name": "Starter",
+                "templateId": 1,
+                "currency": "USD",
+                "amountMinor": 1299,
+                "active": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/products/{id}": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Update one curated product. Existing orders retain their immutable snapshot. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_products_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/orders": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List customer shop order operations without exposing snapshots or customer session data.",
+        "operationId": "get_panel_api_commercial_orders",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/fulfillment/issues": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List orders whose runtime/SQL provisioning outcome requires operator reconciliation.",
+        "operationId": "get_panel_api_commercial_fulfillment_issues",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/notifier/providers": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List fixed Email, Telegram, and SMS adapter state. Secrets are never returned.",
+        "operationId": "get_panel_api_commercial_notifier_providers",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/notifier/providers/{channel}": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Configure one closed notifier adapter (email SMTP TLS/STARTTLS, Telegram Bot API, or Twilio SMS). Recent interactive superadmin authentication required.",
+        "operationId": "post_panel_api_commercial_notifier_providers_channel",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "description": "email, telegram, or sms.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/publishers": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List curated addon publisher trust anchors.",
+        "operationId": "get_panel_api_commercial_addons_publishers",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Register a publisher Ed25519 public key. Private keys are never accepted. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_publishers",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/publishers/{id}/enabled": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Explicitly approve or revoke a publisher before releases are accepted. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_publishers_id_enabled",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/releases": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List signed declarative addon releases; executable artifacts and URLs are not part of the model.",
+        "operationId": "get_panel_api_commercial_addons_releases",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Publish a canonical signed declarative addon manifest from an approved publisher. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_releases",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/installations": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List explicit addon approval records.",
+        "operationId": "get_panel_api_commercial_addons_installations",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/releases/{id}/installation": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_releases_id_installation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
             }
           }
         ],

@@ -725,3 +725,64 @@ func markShopFulfillmentReconciliation(orderID int) error {
 		return nil
 	})
 }
+
+// ShopOrderAdminView is an operator-safe order projection. The immutable
+// snapshot and customer session data remain private implementation details.
+type ShopOrderAdminView struct {
+	ID                  int    `json:"id"`
+	PublicID            string `json:"publicId"`
+	CustomerAccountID   int    `json:"customerAccountId"`
+	CustomerEmail       string `json:"customerEmail"`
+	PaymentOrderID      string `json:"paymentOrderId"`
+	AmountMinor         int64  `json:"amountMinor"`
+	Currency            string `json:"currency"`
+	Status              string `json:"status"`
+	FulfillmentError    string `json:"fulfillmentError,omitempty"`
+	FulfillmentAttempts int    `json:"fulfillmentAttempts"`
+	CreatedAt           int64  `json:"createdAt"`
+	PaidAt              int64  `json:"paidAt"`
+	FulfilledAt         int64  `json:"fulfilledAt"`
+}
+
+func (ShopProductService) ListAdminOrders(limit int, onlyIssues bool) ([]ShopOrderAdminView, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	query := database.GetDB().Table((model.ShopOrder{}).TableName() + " AS so").
+		Select("so.id, so.public_id, so.customer_account_id, ca.email AS customer_email, so.payment_order_id, so.amount_minor, so.currency, so.status, so.fulfillment_error, so.fulfillment_attempts, so.created_at, so.paid_at, so.fulfilled_at").
+		Joins("JOIN customer_accounts AS ca ON ca.id = so.customer_account_id").Order("so.id DESC").Limit(limit)
+	if onlyIssues {
+		query = query.Where("so.status IN ?", []string{shopOrderFulfilling, shopOrderReconciliation})
+	}
+	var rows []ShopOrderAdminView
+	return rows, query.Find(&rows).Error
+}
+
+func (AddonCatalogService) ListPublishers() ([]model.AddonPublisher, error) {
+	var rows []model.AddonPublisher
+	return rows, database.GetDB().Order("id ASC").Find(&rows).Error
+}
+
+func (AddonCatalogService) SetPublisherEnabled(id int, enabled bool) error {
+	if id <= 0 {
+		return common.NewError("invalid addon publisher")
+	}
+	result := database.GetDB().Model(&model.AddonPublisher{}).Where("id = ?", id).Update("enabled", enabled)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return common.NewError("addon publisher not found")
+	}
+	return nil
+}
+
+func (AddonCatalogService) ListReleases() ([]model.AddonRelease, error) {
+	var rows []model.AddonRelease
+	return rows, database.GetDB().Order("id DESC").Find(&rows).Error
+}
+
+func (AddonCatalogService) ListInstallations() ([]model.AddonInstallation, error) {
+	var rows []model.AddonInstallation
+	return rows, database.GetDB().Order("id DESC").Find(&rows).Error
+}
