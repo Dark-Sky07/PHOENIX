@@ -1,0 +1,119 @@
+package service
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Dark-Sky07/phoenix/internal/database"
+	"github.com/Dark-Sky07/phoenix/internal/database/model"
+)
+
+func initCommercialTestDB(t *testing.T) {
+	t.Helper()
+	if err := database.InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+}
+
+func TestCustomerPortalAccountSessionsAreOpaqueAndRevocable(t *testing.T) {
+	initCommercialTestDB(t)
+	svc := CustomerPortalService{}
+	account, err := svc.Register("Customer@example.test", "correct horse battery staple")
+	if err != nil || account.Email != "customer@example.test" || account.PasswordHash == "correct horse battery staple" {
+		t.Fatalf("Register = %+v, %v", account, err)
+	}
+	if _, _, err := svc.Authenticate(account.Email, "incorrect password", "192.0.2.1", "test"); err == nil {
+		t.Fatal("incorrect password was accepted")
+	}
+	got, credentials, err := svc.Authenticate(account.Email, "correct horse battery staple", "192.0.2.1", "test")
+	if err != nil || got.ID != account.ID || credentials.Token == "" || credentials.CSRF == "" {
+		t.Fatalf("Authenticate = %+v, %+v, %v", got, credentials, err)
+	}
+	lookup, session, err := svc.LookupSession(credentials.Token)
+	if err != nil || lookup == nil || session == nil || !svc.VerifyCSRF(session, credentials.CSRF) || svc.VerifyCSRF(session, "wrong") {
+		t.Fatalf("LookupSession = %+v, %+v, %v", lookup, session, err)
+	}
+	svc.Logout(credentials.Token)
+	if account, session, _ := svc.LookupSession(credentials.Token); account != nil || session != nil {
+		t.Fatalf("logged out token remained valid: %+v %+v", account, session)
+	}
+}
+
+func TestShopCatalogRequiresReviewedTemplateAndFixedPrice(t *testing.T) {
+	initCommercialTestDB(t)
+	template := model.UserTemplate{Name: "shop template", InboundIds: []int{1}}
+	if err := database.GetDB().Create(&template).Error; err != nil {
+		t.Fatal(err)
+	}
+	created, err := (ShopProductService{}).Create(&model.ShopProduct{Slug: "starter-30", Name: "Starter", TemplateID: template.Id, Currency: "usd", AmountMinor: 1299, Active: true})
+	if err != nil || created.Currency != "USD" || created.AmountMinor != 1299 {
+		t.Fatalf("Create product = %+v, %v", created, err)
+	}
+	if _, err := (ShopProductService{}).Create(&model.ShopProduct{Slug: "bad", Name: "Bad", TemplateID: template.Id, Currency: "USD", AmountMinor: 0}); err == nil {
+		t.Fatal("zero price product was accepted")
+	}
+	catalog, err := (ShopProductService{}).Catalog(true)
+	if err != nil || len(catalog) != 1 || catalog[0].Slug != "starter-30" {
+		t.Fatalf("Catalog = %+v, %v", catalog, err)
+	}
+}
+
+func TestNotifierPersistsOnlyEncryptedEndpointAndVerifiedQueue(t *testing.T) {
+	initCommercialTestDB(t)
+	account, err := (CustomerPortalService{}).Register("notify@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := (NotifierService{}).AddEndpoint(account.ID, "email", "notify@example.test")
+	if err != nil || endpoint.AddressEncrypted == "notify@example.test" || endpoint.AddressHash == "" {
+		t.Fatalf("AddEndpoint = %+v, %v", endpoint, err)
+	}
+	if _, err := (NotifierService{}).Queue(endpoint.ID, "order.paid", "Paid", "Your order has been paid."); err == nil {
+		t.Fatal("unverified endpoint queued a delivery")
+	}
+	if err := database.GetDB().Model(endpoint).Updates(map[string]any{"enabled": true, "verified_at": time.Now().UnixMilli()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	delivery, err := (NotifierService{}).Queue(endpoint.ID, "order.paid", "Paid", "Your order has been paid.")
+	if err != nil || delivery.Status != "pending" {
+		t.Fatalf("Queue = %+v, %v", delivery, err)
+	}
+}
+
+func TestCuratedAddonRequiresApprovedPublisherAndValidSignature(t *testing.T) {
+	initCommercialTestDB(t)
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := AddonCatalogService{}
+	publisher, err := svc.AddPublisher("phoenix-labs", "PHOENIX Labs", base64.RawStdEncoding.EncodeToString(public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"key":"portal-theme","version":"1.0.0","title":"Portal Theme","capabilities":["customer-portal-widget"]}`
+	canonical, _, err := canonicalAddonManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := base64.RawStdEncoding.EncodeToString(ed25519.Sign(private, canonical))
+	if _, err := svc.Publish(publisher.ID, manifest, signature); err == nil {
+		t.Fatal("unapproved publisher could publish")
+	}
+	if err := database.GetDB().Model(publisher).Update("enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	release, err := svc.Publish(publisher.ID, manifest, signature)
+	if err != nil || release.Digest == "" {
+		t.Fatalf("Publish = %+v, %v", release, err)
+	}
+	installed, err := svc.SetInstallation(release.ID, true)
+	if err != nil || installed.Status != "enabled" {
+		t.Fatalf("SetInstallation = %+v, %v", installed, err)
+	}
+}
