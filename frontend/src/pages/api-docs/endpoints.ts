@@ -129,6 +129,17 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/api/portal/orders',
+        summary: 'Create a fixed-price order for one active catalogue product. Requires the portal session, same-origin request and X-Phoenix-Customer-CSRF. The response contains only the payment handoff details and immutable customer order ID.',
+        body: '{\n  "productId": 1\n}',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/orders',
+        summary: 'List the authenticated customer’s own recent orders and fulfillment state. No other customer order can be queried through this endpoint.',
+      },
+      {
+        method: 'POST',
         path: '/api/portal/logout',
         summary: 'Revoke the active portal session. Requires X-Phoenix-Customer-CSRF and rejects a mismatched Origin header.',
         params: [{ name: 'X-Phoenix-Customer-CSRF', in: 'header', type: 'string', desc: 'CSRF token returned during portal login or registration.' }],
