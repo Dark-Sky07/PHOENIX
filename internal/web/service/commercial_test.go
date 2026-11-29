@@ -425,6 +425,10 @@ func TestCustomerSupportIsOwnerScopedAndNotifiesOnAdminReply(t *testing.T) {
 	if _, err := svc.ReplyCustomer(other.ID, thread.Ticket.ID, "steal"); err == nil {
 		t.Fatal("other customer replied to support ticket")
 	}
+	adminThread, err := svc.GetAdmin(thread.Ticket.ID)
+	if err != nil || adminThread.Ticket.CustomerAccountID != owner.ID || len(adminThread.Messages) != 1 {
+		t.Fatalf("GetAdmin = %+v, %v", adminThread, err)
+	}
 	if _, err := svc.ReplyAdmin(thread.Ticket.ID, "We are looking into it."); err != nil {
 		t.Fatal(err)
 	}

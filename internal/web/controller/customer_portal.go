@@ -93,11 +93,16 @@ func (a *CustomerPortalController) login(c *gin.Context) {
 }
 
 func (a *CustomerPortalController) me(c *gin.Context) {
-	account, _, ok := a.session(c)
+	account, session, ok := a.session(c)
 	if !ok {
 		return
 	}
-	jsonObj(c, customerPortalView(account, ""), nil)
+	csrf, err := a.portal.RefreshCSRF(session)
+	if err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, customerPortalView(account, csrf), nil)
 }
 
 func (a *CustomerPortalController) createOrder(c *gin.Context) {

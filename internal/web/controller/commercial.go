@@ -37,6 +37,7 @@ func NewCommercialController(g *gin.RouterGroup) *CommercialController {
 	g.GET("/addons/installations", a.installations)
 	g.POST("/addons/releases/:id/installation", a.setInstallation)
 	g.GET("/support", a.listSupport)
+	g.GET("/support/:id", a.getSupport)
 	g.POST("/support/:id/reply", a.replySupport)
 	g.POST("/support/:id/close", a.closeSupport)
 	return a
@@ -191,6 +192,22 @@ func (a *CommercialController) listSupport(c *gin.Context) {
 	rows, err := a.support.ListAdmin(200)
 	jsonObj(c, rows, err)
 }
+
+// getSupport exposes a single complete customer conversation only to an
+// interactive superadmin. Listing thread metadata does not reveal message
+// contents; this narrower read is required before an operator can reply.
+func (a *CommercialController) getSupport(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	id, ok := commercialID(c)
+	if !ok {
+		return
+	}
+	row, err := a.support.GetAdmin(id)
+	jsonObj(c, row, err)
+}
+
 func (a *CommercialController) replySupport(c *gin.Context) {
 	if !requireInteractiveSuperAdmin(c) {
 		return
