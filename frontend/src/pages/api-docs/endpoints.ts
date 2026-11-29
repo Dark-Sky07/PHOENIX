@@ -101,6 +101,42 @@ export const sections: readonly Section[] = [
   },
 
   {
+    id: 'customer-portal',
+    title: 'Customer Portal foundation',
+    description: 'The public customer portal has a separate opaque cookie and account store; it never accepts panel or reseller sessions. Passwords are bcrypt hashes, sessions are server-side digest records, and logout needs the one-time CSRF value returned at login or registration.',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/api/portal/catalog',
+        summary: 'List active, fixed-price customer products. Product availability is curated by the panel; responses contain no administrator or template secrets.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/register',
+        summary: 'Create a separate customer account and start a portal session. Requires an email and a 12–128 character password. The response returns a CSRF token only to the newly authenticated browser.',
+        body: '{\n  "email": "customer@example.com",\n  "password": "a-long-unique-password"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/login',
+        summary: 'Authenticate a customer account and issue the portal-only HttpOnly cookie. Invalid credentials are deliberately indistinguishable.',
+        body: '{\n  "email": "customer@example.com",\n  "password": "a-long-unique-password"\n}',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/me',
+        summary: 'Return the logged-in customer identity only. It does not expose password hashes, panel authority, or service secrets.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/logout',
+        summary: 'Revoke the active portal session. Requires X-Phoenix-Customer-CSRF and rejects a mismatched Origin header.',
+        params: [{ name: 'X-Phoenix-Customer-CSRF', in: 'header', type: 'string', desc: 'CSRF token returned during portal login or registration.' }],
+      },
+    ],
+  },
+
+  {
     id: 'bootstrap-security',
     title: 'Bootstrap and session security',
     description: 'Fresh panels have no shared credential. The local operator reads the short-lived setup token from the protected server file and enters it in the setup form. Setup tokens are never returned by an API or placed in a URL.',

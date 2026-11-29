@@ -262,6 +262,8 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/sw.js", controller.ServePWAServiceWorker)
 	g.POST("/api/payment/webhook", controller.HandlePublicPaymentWebhook)
 	g.GET("/api/checkout/info", controller.HandlePublicCheckoutInfo)
+	// Phase D customer portal stays outside the operator panel session boundary.
+	controller.NewCustomerPortalController(g)
 	g.POST("/api/checkout/order", controller.HandlePublicCheckoutOrder)
 	g.GET("/api/checkout/status", controller.HandlePublicCheckoutStatus)
 	g.GET("/api/reseller-signup/info", controller.HandlePublicResellerSignupInfo)

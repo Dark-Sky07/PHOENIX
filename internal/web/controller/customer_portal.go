@@ -1,0 +1,156 @@
+package controller
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dark-Sky07/phoenix/internal/database/model"
+	"github.com/Dark-Sky07/phoenix/internal/web/service"
+)
+
+const customerPortalCookie = "phoenix_customer"
+
+// CustomerPortalController owns the intentionally separate public customer
+// boundary. It must never be mounted under /panel/api or use an administrator
+// cookie/session.
+type CustomerPortalController struct {
+	portal service.CustomerPortalService
+	shop   service.ShopProductService
+}
+
+func NewCustomerPortalController(g *gin.RouterGroup) *CustomerPortalController {
+	a := &CustomerPortalController{}
+	g.GET("/api/portal/catalog", a.catalog)
+	g.POST("/api/portal/register", a.register)
+	g.POST("/api/portal/login", a.login)
+	g.GET("/api/portal/me", a.me)
+	g.POST("/api/portal/logout", a.logout)
+	return a
+}
+
+type customerCredentialsForm struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func (a *CustomerPortalController) catalog(c *gin.Context) {
+	rows, err := a.shop.Catalog(true)
+	jsonObj(c, rows, err)
+}
+
+func (a *CustomerPortalController) register(c *gin.Context) {
+	var form customerCredentialsForm
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid registration request"})
+		return
+	}
+	account, err := a.portal.Register(form.Email, form.Password)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": err.Error()})
+		return
+	}
+	credentials, err := a.portalSession(c, account)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "msg": "could not create customer session"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "obj": customerPortalView(account, credentials.CSRF)})
+}
+
+func (a *CustomerPortalController) login(c *gin.Context) {
+	var form customerCredentialsForm
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid login request"})
+		return
+	}
+	account, credentials, err := a.portal.Authenticate(form.Email, form.Password, c.ClientIP(), c.Request.UserAgent())
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "msg": "invalid email or password"})
+		return
+	}
+	a.setPortalCookie(c, credentials.Token)
+	c.JSON(http.StatusOK, gin.H{"success": true, "obj": customerPortalView(account, credentials.CSRF)})
+}
+
+func (a *CustomerPortalController) me(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	jsonObj(c, customerPortalView(account, ""), nil)
+}
+
+func (a *CustomerPortalController) logout(c *gin.Context) {
+	account, session, ok := a.session(c)
+	if !ok || account == nil || !a.sameOriginCSRF(c, session) {
+		return
+	}
+	cookie, _ := c.Cookie(customerPortalCookie)
+	a.portal.Logout(cookie)
+	a.clearPortalCookie(c)
+	jsonObj(c, nil, nil)
+}
+
+func (a *CustomerPortalController) portalSession(c *gin.Context, account *model.CustomerAccount) (*service.CustomerSessionCredentials, error) {
+	credentials, err := a.portal.CreateSession(account, c.ClientIP(), c.Request.UserAgent())
+	if err != nil {
+		return nil, err
+	}
+	a.setPortalCookie(c, credentials.Token)
+	return credentials, nil
+}
+
+func (a *CustomerPortalController) session(c *gin.Context) (*model.CustomerAccount, *model.CustomerSession, bool) {
+	token, err := c.Cookie(customerPortalCookie)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "msg": "customer login required"})
+		return nil, nil, false
+	}
+	account, session, err := a.portal.LookupSession(token)
+	if err != nil || account == nil || session == nil {
+		a.clearPortalCookie(c)
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "msg": "customer login required"})
+		return nil, nil, false
+	}
+	return account, session, true
+}
+
+func (a *CustomerPortalController) sameOriginCSRF(c *gin.Context, session *model.CustomerSession) bool {
+	origin := strings.TrimSpace(c.GetHeader("Origin"))
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, c.Request.Host) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "msg": "cross-origin customer request rejected"})
+			return false
+		}
+	}
+	if !a.portal.VerifyCSRF(session, c.GetHeader("X-Phoenix-Customer-CSRF")) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "msg": "customer CSRF proof required"})
+		return false
+	}
+	return true
+}
+
+func (a *CustomerPortalController) setPortalCookie(c *gin.Context, token string) {
+	path := c.GetString("base_path")
+	if path == "" {
+		path = "/"
+	}
+	http.SetCookie(c.Writer, &http.Cookie{Name: customerPortalCookie, Value: token, Path: path, MaxAge: int((30 * 24 * time.Hour).Seconds()), HttpOnly: true, Secure: c.Request.TLS != nil, SameSite: http.SameSiteStrictMode})
+}
+
+func (a *CustomerPortalController) clearPortalCookie(c *gin.Context) {
+	path := c.GetString("base_path")
+	if path == "" {
+		path = "/"
+	}
+	http.SetCookie(c.Writer, &http.Cookie{Name: customerPortalCookie, Value: "", Path: path, MaxAge: -1, Expires: time.Unix(0, 0), HttpOnly: true, Secure: c.Request.TLS != nil, SameSite: http.SameSiteStrictMode})
+}
+
+func customerPortalView(account *model.CustomerAccount, csrf string) gin.H {
+	return gin.H{"id": account.ID, "email": account.Email, "state": account.State, "emailVerifiedAt": account.EmailVerifiedAt, "csrfToken": csrf}
+}
