@@ -15970,7 +15970,7 @@
         "tags": [
           "Phase C fleet control plane"
         ],
-        "summary": "Queue one enrolled official-update-capable agent as an explicit canary. The panel pins the latest numeric official release tag and matching architecture-specific SHA-256 at queue time. A post-restart check-in must attest the pinned version before the update is verified, and a recent superadmin must explicitly review that health before selecting another agent. This route has no request body and accepts no URL, binary, version, arguments, environment, upload, or script.",
+        "summary": "Queue one enrolled official-update-capable agent as an explicit initial canary. The panel pins the latest numeric official release tag and matching architecture-specific SHA-256 at queue time. A post-restart check-in must attest the pinned version before the update is verified, and a recent superadmin must explicitly review that health before selecting another agent or cohort. This route has no request body and accepts no URL, binary, version, arguments, environment, upload, or script.",
         "operationId": "post_panel_api_fleet_enrollments_id_update",
         "parameters": [
           {
@@ -15983,6 +15983,53 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/fleet/enrollments/update/cohort": {
+      "post": {
+        "tags": [
+          "Phase C fleet control plane"
+        ],
+        "summary": "Queue a later explicit cohort of 1-5 enrolled agents after a healthy initial canary for the same pinned release was explicitly reviewed. The sole body field is the selected enrollmentIds list. All selected agents must declare the canary architecture; the panel copies only that reviewed canary’s pinned tag and SHA-256. Repeating an identical selection returns the persisted cohort and never selects or updates another agent.",
+        "operationId": "post_panel_api_fleet_enrollments_update_cohort",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "enrollmentIds": [
+                  12,
+                  15,
+                  18
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful response",

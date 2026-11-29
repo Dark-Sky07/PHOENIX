@@ -60,9 +60,16 @@ migration contract.
    `verified`, which requires an authenticated post-restart check-in whose
    version equals the pinned release. Inspect the bounded timestamps/error,
    then call `POST /panel/api/fleet/enrollments/:id/update/review` with an
-   empty body to record the operator review. Only then may you explicitly
-   select the next canary; this action never queues it automatically. A future
-   broader cohort is capped at five explicitly selected agents.
+   empty body to record the operator review. That action never queues another
+   node automatically. For a later stage, call
+   `POST /panel/api/fleet/enrollments/update/cohort` with only
+   `{ "enrollmentIds": [ ... ] }`, selecting one to five enabled agents that
+   report the same architecture as the reviewed initial canary. The panel
+   copies that canary's exact stored tag and SHA-256 rather than resolving a
+   newer release. Repeating the same selection returns the existing cohort;
+   it never adds agents. Wait for every cohort member to independently attest
+   healthy post-restart state and explicitly review each one before selecting a
+   later cohort.
 9. If a reachable agent needs recovery, explicitly call
    `POST /panel/api/fleet/enrollments/:id/update/recover` with an empty body.
    It restores only its fixed checksum-bound local backup and must attest its

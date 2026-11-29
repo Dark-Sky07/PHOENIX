@@ -72,8 +72,13 @@ type FleetAgentEnrollment struct {
 	UpdateRecoveryRequestedAt int64  `json:"updateRecoveryRequestedAt"`
 	UpdateRecoveryAttemptedAt int64  `json:"updateRecoveryAttemptedAt"`
 	UpdateRecoveredAt         int64  `json:"updateRecoveredAt"`
-	CreatedAt                 int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt                 int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	// UpdateCohortID and UpdateCanaryEnrollmentID bind later explicitly selected
+	// cohorts to the reviewed healthy initial canary and its exact pinned update.
+	// They are lifecycle evidence only; they never carry an artifact or command.
+	UpdateCohortID           string `json:"updateCohortId" gorm:"size:64;index"`
+	UpdateCanaryEnrollmentID int    `json:"updateCanaryEnrollmentId" gorm:"index"`
+	CreatedAt                int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt                int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }
 
 func (FleetAgentEnrollment) TableName() string { return "fleet_agent_enrollments" }
