@@ -180,6 +180,8 @@ func initModels() error {
 		&model.AddonPublisher{},
 		&model.AddonRelease{},
 		&model.AddonInstallation{},
+		&model.CustomerSupportTicket{},
+		&model.CustomerSupportMessage{},
 	}
 	for _, mdl := range models {
 		var migrateErr error

@@ -409,3 +409,62 @@ func TestNotifierRetriesProviderFailureWithoutLeakingProviderError(t *testing.T)
 		t.Fatalf("retry = %+v", persisted)
 	}
 }
+
+func TestCustomerSupportIsOwnerScopedAndNotifiesOnAdminReply(t *testing.T) {
+	initCommercialTestDB(t)
+	owner, _ := (CustomerPortalService{}).Register("support-owner@example.test", "correct horse battery staple")
+	other, _ := (CustomerPortalService{}).Register("support-other@example.test", "correct horse battery staple")
+	svc := CustomerSupportService{}
+	thread, err := svc.Create(owner.ID, "Need help", "Please help with my service.")
+	if err != nil || len(thread.Messages) != 1 {
+		t.Fatalf("Create = %+v, %v", thread, err)
+	}
+	if _, err := svc.Get(other.ID, thread.Ticket.ID); err == nil {
+		t.Fatal("other customer read support ticket")
+	}
+	if _, err := svc.ReplyCustomer(other.ID, thread.Ticket.ID, "steal"); err == nil {
+		t.Fatal("other customer replied to support ticket")
+	}
+	if _, err := svc.ReplyAdmin(thread.Ticket.ID, "We are looking into it."); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Get(owner.ID, thread.Ticket.ID)
+	if err != nil || got.Ticket.Status != "answered" || len(got.Messages) != 2 || got.Messages[1].SenderRole != "admin" {
+		t.Fatalf("thread = %+v, %v", got, err)
+	}
+	if err := svc.CloseAdmin(thread.Ticket.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReplyCustomer(owner.ID, thread.Ticket.ID, "again"); err == nil {
+		t.Fatal("closed ticket accepted customer reply")
+	}
+}
+
+func TestCustomerReceiptsArePaymentAndOwnerScoped(t *testing.T) {
+	initCommercialTestDB(t)
+	template := model.UserTemplate{Name: "receipt template", InboundIds: []int{1}}
+	if err := database.GetDB().Create(&template).Error; err != nil {
+		t.Fatal(err)
+	}
+	product, err := (ShopProductService{}).Create(&model.ShopProduct{Slug: "receipt-plan", Name: "Receipt", TemplateID: template.Id, Currency: "USD", AmountMinor: 1299, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := (CustomerPortalService{}).Register("receipt@example.test", "correct horse battery staple")
+	other, _ := (CustomerPortalService{}).Register("receipt-other@example.test", "correct horse battery staple")
+	order, err := (ShopProductService{}).CreateOrder(owner.ID, product.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (ShopProductService{}).ProcessPayment(PaymentWebhookPayload{OrderId: order.PaymentID, Gateway: "test", Amount: 12.99}); err != nil {
+		t.Fatal(err)
+	}
+	receipts, err := (ShopProductService{}).ListCustomerReceipts(owner.ID)
+	if err != nil || len(receipts) != 1 || receipts[0].OrderID != order.OrderID || receipts[0].Number == "" || receipts[0].Gateway != "test" {
+		t.Fatalf("receipts = %+v, %v", receipts, err)
+	}
+	otherReceipts, err := (ShopProductService{}).ListCustomerReceipts(other.ID)
+	if err != nil || len(otherReceipts) != 0 {
+		t.Fatalf("other receipts = %+v, %v", otherReceipts, err)
+	}
+}
