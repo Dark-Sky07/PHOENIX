@@ -208,70 +208,6 @@ func (ShopProductService) Catalog(activeOnly bool) ([]model.ShopProduct, error) 
 	return products, nil
 }
 
-// NotifierService provides the durable, non-networking half of multi-channel
-// delivery. Fixed adapters consume ProcessDue in a later layer; no request path
-// makes an outbound call.
-type NotifierService struct{}
-
-func normalizeNotificationChannel(channel string) (string, error) {
-	channel = strings.ToLower(strings.TrimSpace(channel))
-	switch channel {
-	case "email", "telegram", "sms":
-		return channel, nil
-	default:
-		return "", common.NewError("unsupported notification channel")
-	}
-}
-
-func notificationAddressHash(channel, value string) string {
-	sum := sha256.Sum256([]byte("phoenix-notification-address-v1\x00" + channel + "\x00" + value))
-	return hex.EncodeToString(sum[:])
-}
-
-func (NotifierService) AddEndpoint(accountID int, channel, address string) (*model.NotificationEndpoint, error) {
-	if accountID <= 0 {
-		return nil, common.NewError("invalid customer account")
-	}
-	channel, err := normalizeNotificationChannel(channel)
-	if err != nil {
-		return nil, err
-	}
-	address = strings.TrimSpace(address)
-	if address == "" || len(address) > 254 || strings.IndexFunc(address, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
-		return nil, common.NewError("notification address is invalid")
-	}
-	if channel == "email" {
-		address, err = normalizeCustomerEmail(address)
-		if err != nil {
-			return nil, err
-		}
-	}
-	ciphertext, err := encryptPanelSecret("notification-endpoint-v1", address)
-	if err != nil {
-		return nil, err
-	}
-	row := &model.NotificationEndpoint{CustomerAccountID: accountID, Channel: channel, AddressEncrypted: ciphertext, AddressHash: notificationAddressHash(channel, address)}
-	if err := database.GetDB().Create(row).Error; err != nil {
-		return nil, common.NewError("notification destination already exists")
-	}
-	return row, nil
-}
-
-func (NotifierService) Queue(endpointID int, event, subject, body string) (*model.NotificationDelivery, error) {
-	if endpointID <= 0 || len(event) == 0 || len(event) > 96 || len(subject) > 256 || len(body) == 0 || len(body) > commercialMaxBody {
-		return nil, common.NewError("notification payload is invalid")
-	}
-	var endpoint model.NotificationEndpoint
-	if err := database.GetDB().Where("id = ? AND enabled = ? AND verified_at > 0", endpointID, true).First(&endpoint).Error; err != nil {
-		return nil, common.NewError("verified notification destination is required")
-	}
-	row := &model.NotificationDelivery{EndpointID: endpointID, Event: strings.ToLower(strings.TrimSpace(event)), Subject: strings.TrimSpace(subject), Body: body, Status: "pending", NextAttemptAt: time.Now().UnixMilli()}
-	if err := database.GetDB().Create(row).Error; err != nil {
-		return nil, err
-	}
-	return row, nil
-}
-
 // AddonCatalogService owns the curated manifest lifecycle. No method accepts an
 // artifact, URL, command, environment, script or executable payload.
 type AddonCatalogService struct{}
@@ -480,6 +416,8 @@ func (ShopProductService) ProcessPayment(p PaymentWebhookPayload) (*model.Paymen
 	}
 	db := database.GetDB()
 	var result model.PaymentOrder
+	var paidAccountID int
+	var paidOrderID string
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var payment model.PaymentOrder
 		if err := tx.Where("order_id = ?", p.OrderId).First(&payment).Error; err != nil {
@@ -525,10 +463,14 @@ func (ShopProductService) ProcessPayment(p PaymentWebhookPayload) (*model.Paymen
 		}
 		payment.Status = "completed"
 		result = payment
+		paidAccountID, paidOrderID = order.CustomerAccountID, order.PublicID
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if paidAccountID > 0 {
+		(NotifierService{}).QueueForAccount(paidAccountID, "shop.order.paid", "Order payment confirmed", "Payment for order "+paidOrderID+" has been confirmed. Service provisioning will begin shortly.")
 	}
 	return &result, nil
 }
@@ -655,7 +597,7 @@ func (ShopProductService) fulfillClaimedOrder(orderID int) error {
 		(&XrayService{}).SetToNeedRestart()
 	}
 	now := time.Now().UnixMilli()
-	return db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		serviceUpdate := tx.Model(&model.CustomerService{}).Where("id = ? AND status = ?", mapping.ID, customerServiceProvision).Update("status", customerServiceActive)
 		if serviceUpdate.Error != nil || serviceUpdate.RowsAffected != 1 {
 			if serviceUpdate.Error != nil {
@@ -677,6 +619,11 @@ func (ShopProductService) fulfillClaimedOrder(orderID int) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	(NotifierService{}).QueueForAccount(order.CustomerAccountID, "shop.service.ready", "Your service is ready", "Your service for order "+order.PublicID+" is ready. Open Customer Portal to retrieve connection links securely.")
+	return nil
 }
 
 func validShopFulfillmentSnapshot(order model.ShopOrder, snapshot shopProductSnapshot) bool {

@@ -19,8 +19,9 @@ const customerPortalCookie = "phoenix_customer"
 // boundary. It must never be mounted under /panel/api or use an administrator
 // cookie/session.
 type CustomerPortalController struct {
-	portal service.CustomerPortalService
-	shop   service.ShopProductService
+	portal   service.CustomerPortalService
+	shop     service.ShopProductService
+	notifier service.NotifierService
 }
 
 func NewCustomerPortalController(g *gin.RouterGroup) *CustomerPortalController {
@@ -33,6 +34,11 @@ func NewCustomerPortalController(g *gin.RouterGroup) *CustomerPortalController {
 	g.GET("/api/portal/orders", a.listOrders)
 	g.GET("/api/portal/services", a.listServices)
 	g.GET("/api/portal/services/:id/links", a.serviceLinks)
+	g.GET("/api/portal/notifications/endpoints", a.listNotificationEndpoints)
+	g.POST("/api/portal/notifications/endpoints", a.addNotificationEndpoint)
+	g.POST("/api/portal/notifications/endpoints/:id/verify", a.verifyNotificationEndpoint)
+	g.POST("/api/portal/notifications/endpoints/:id/delete", a.deleteNotificationEndpoint)
+	g.GET("/api/portal/notifications/deliveries", a.listNotificationDeliveries)
 	g.POST("/api/portal/logout", a.logout)
 	return a
 }
@@ -135,6 +141,74 @@ func (a *CustomerPortalController) serviceLinks(c *gin.Context) {
 	}
 	links, err := a.shop.CustomerServiceLinks(account.ID, id, resolveHost(c))
 	jsonObj(c, links, err)
+}
+
+func (a *CustomerPortalController) listNotificationEndpoints(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	rows, err := a.notifier.ListEndpoints(account.ID)
+	jsonObj(c, rows, err)
+}
+
+func (a *CustomerPortalController) addNotificationEndpoint(c *gin.Context) {
+	account, session, ok := a.session(c)
+	if !ok || !a.sameOriginCSRF(c, session) {
+		return
+	}
+	var form struct {
+		Channel string `json:"channel"`
+		Address string `json:"address"`
+	}
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid notification destination"})
+		return
+	}
+	row, err := a.notifier.AddEndpoint(account.ID, form.Channel, form.Address)
+	jsonObj(c, row, err)
+}
+
+func (a *CustomerPortalController) verifyNotificationEndpoint(c *gin.Context) {
+	account, session, ok := a.session(c)
+	if !ok || !a.sameOriginCSRF(c, session) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid notification destination"})
+		return
+	}
+	var form struct {
+		Code string `json:"code"`
+	}
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid notification verification"})
+		return
+	}
+	jsonMsg(c, "", a.notifier.VerifyEndpoint(account.ID, id, form.Code))
+}
+
+func (a *CustomerPortalController) deleteNotificationEndpoint(c *gin.Context) {
+	account, session, ok := a.session(c)
+	if !ok || !a.sameOriginCSRF(c, session) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid notification destination"})
+		return
+	}
+	jsonMsg(c, "", a.notifier.DeleteEndpoint(account.ID, id))
+}
+
+func (a *CustomerPortalController) listNotificationDeliveries(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	rows, err := a.notifier.ListDeliveries(account.ID, 50)
+	jsonObj(c, rows, err)
 }
 
 func (a *CustomerPortalController) logout(c *gin.Context) {
