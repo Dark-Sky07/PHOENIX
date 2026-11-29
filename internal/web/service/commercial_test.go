@@ -153,3 +153,37 @@ func TestShopOrderSnapshotsPriceAndOnlyListsOwnerOrders(t *testing.T) {
 		t.Fatalf("other orders = %+v, %v", otherOrders, err)
 	}
 }
+
+func TestShopPaymentIsAmountBoundAndIdempotent(t *testing.T) {
+	initCommercialTestDB(t)
+	template := model.UserTemplate{Name: "payment template", InboundIds: []int{1}}
+	if err := database.GetDB().Create(&template).Error; err != nil {
+		t.Fatal(err)
+	}
+	product, err := (ShopProductService{}).Create(&model.ShopProduct{Slug: "payment-plan", Name: "Payment", TemplateID: template.Id, Currency: "USD", AmountMinor: 1299, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := (CustomerPortalService{}).Register("payment@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := (ShopProductService{}).CreateOrder(account.ID, product.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (ShopProductService{}).ProcessPayment(PaymentWebhookPayload{OrderId: order.PaymentID, Amount: 12.98}); err == nil {
+		t.Fatal("mismatched payment amount accepted")
+	}
+	paid, err := (ShopProductService{}).ProcessPayment(PaymentWebhookPayload{OrderId: order.PaymentID, Gateway: "test", Amount: 12.99})
+	if err != nil || paid.Status != "completed" {
+		t.Fatalf("ProcessPayment = %+v, %v", paid, err)
+	}
+	if _, err := (ShopProductService{}).ProcessPayment(PaymentWebhookPayload{OrderId: order.PaymentID, Amount: 12.99}); err != nil {
+		t.Fatalf("idempotent callback failed: %v", err)
+	}
+	orders, err := (ShopProductService{}).ListOrders(account.ID, 10)
+	if err != nil || len(orders) != 1 || orders[0].Status != "paid_pending_fulfillment" {
+		t.Fatalf("orders = %+v, %v", orders, err)
+	}
+}
