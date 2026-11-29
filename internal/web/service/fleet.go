@@ -117,15 +117,43 @@ type FleetEnrollmentView struct {
 }
 
 type FleetAgentUpdateView struct {
-	RequestedAt   int64  `json:"requestedAt"`
-	DeadlineAt    int64  `json:"deadlineAt"`
-	Status        string `json:"status"`
-	ReleaseTag    string `json:"releaseTag,omitempty"`
-	Architecture  string `json:"architecture,omitempty"`
-	ArchiveSHA256 string `json:"archiveSha256,omitempty"`
-	Error         string `json:"error,omitempty"`
-	AttemptedAt   int64  `json:"attemptedAt,omitempty"`
-	AppliedAt     int64  `json:"appliedAt,omitempty"`
+	RequestedAt         int64  `json:"requestedAt"`
+	DeadlineAt          int64  `json:"deadlineAt"`
+	Status              string `json:"status"`
+	ReleaseTag          string `json:"releaseTag,omitempty"`
+	PreviousVersion     string `json:"previousVersion,omitempty"`
+	Architecture        string `json:"architecture,omitempty"`
+	ArchiveSHA256       string `json:"archiveSha256,omitempty"`
+	Error               string `json:"error,omitempty"`
+	AttemptedAt         int64  `json:"attemptedAt,omitempty"`
+	AppliedAt           int64  `json:"appliedAt,omitempty"`
+	LastReportAt        int64  `json:"lastReportAt,omitempty"`
+	VerifiedAt          int64  `json:"verifiedAt,omitempty"`
+	ReviewedAt          int64  `json:"reviewedAt,omitempty"`
+	RecoveryRequestedAt int64  `json:"recoveryRequestedAt,omitempty"`
+	RecoveryAttemptedAt int64  `json:"recoveryAttemptedAt,omitempty"`
+	RecoveredAt         int64  `json:"recoveredAt,omitempty"`
+	CohortID            string `json:"cohortId,omitempty"`
+	CanaryEnrollmentID  int    `json:"canaryEnrollmentId,omitempty"`
+}
+
+// FleetUpdateCohortInput accepts only the explicit agents an operator selected
+// for one later rollout stage. It has no release, URL, binary, path, command,
+// script, argument, environment, or artifact field: those are inherited only
+// from a previously reviewed healthy initial canary.
+type FleetUpdateCohortInput struct {
+	EnrollmentIDs []int `json:"enrollmentIds"`
+}
+
+// FleetUpdateCohortResult is durable selection evidence for one bounded later
+// stage. Each update remains independently attested and reviewed.
+type FleetUpdateCohortResult struct {
+	CohortID           string                 `json:"cohortId"`
+	CanaryEnrollmentID int                    `json:"canaryEnrollmentId"`
+	ReleaseTag         string                 `json:"releaseTag"`
+	Architecture       string                 `json:"architecture"`
+	EnrollmentIDs      []int                  `json:"enrollmentIds"`
+	Updates            []FleetAgentUpdateView `json:"updates"`
 }
 
 type FleetAssignmentView struct {
@@ -262,6 +290,14 @@ type AgentUpdateInstruction struct {
 	ArchiveSHA256 string `json:"archiveSha256"`
 }
 
+// AgentRecoveryInstruction is a closed enum that binds a recovery request to
+// the agent's already-local backup for one specific update. It carries no
+// artifact, URL, path, command, argument, or operator-controlled data.
+type AgentRecoveryInstruction struct {
+	RequestedAt int64  `json:"requestedAt"`
+	Source      string `json:"source"`
+}
+
 type fleetOfficialUpdate struct {
 	ReleaseTag    string
 	Architecture  string
@@ -305,11 +341,12 @@ type AgentEnrollResponse struct {
 }
 
 type AgentCheckInResponse struct {
-	Credential          string                  `json:"credential,omitempty"`
-	CredentialExpiresAt int64                   `json:"credentialExpiresAt"`
-	DesiredState        *AgentDesiredState      `json:"desiredState,omitempty"`
-	Update              *AgentUpdateInstruction `json:"update,omitempty"`
-	Disabled            bool                    `json:"disabled,omitempty"`
+	Credential          string                    `json:"credential,omitempty"`
+	CredentialExpiresAt int64                     `json:"credentialExpiresAt"`
+	DesiredState        *AgentDesiredState        `json:"desiredState,omitempty"`
+	Update              *AgentUpdateInstruction   `json:"update,omitempty"`
+	Recovery            *AgentRecoveryInstruction `json:"recovery,omitempty"`
+	Disabled            bool                      `json:"disabled,omitempty"`
 }
 
 type FleetService struct{}
@@ -604,9 +641,12 @@ func (FleetService) CreateEnrollmentInstaller(id int, in FleetInstallerInput) (*
 	}, nil
 }
 
-// RequestEnrollmentUpdate schedules one enrolled agent to install the latest
-// official PHOENIX release. It is an enum-only request: neither an operator
-// nor a panel response can select a URL, binary, argument list, or script.
+// RequestEnrollmentUpdate schedules exactly one enrolled agent to install the
+// latest official PHOENIX release. The global canary gate requires any earlier
+// canary to reach post-restart attestation and receive explicit operator review
+// before another enrollment may be selected. It is an enum-only request:
+// neither an operator nor a panel response can select a URL, binary, argument
+// list, script, filesystem target, or rollback artifact.
 func (FleetService) RequestEnrollmentUpdate(id int) (*FleetAgentUpdateView, error) {
 	if id <= 0 {
 		return nil, common.NewError("invalid fleet enrollment id")
@@ -636,35 +676,405 @@ func (FleetService) RequestEnrollmentUpdate(id int) (*FleetAgentUpdateView, erro
 	deadline := now.Add(fleetUpdateAckDeadline)
 	var row model.FleetAgentEnrollment
 	if err := database.GetDB().Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
+		rows, err := lockFleetEnrollmentRows(tx)
+		if err != nil {
 			return err
 		}
+		selected := findFleetEnrollment(rows, id)
+		if selected == nil {
+			return gorm.ErrRecordNotFound
+		}
+		row = *selected
 		if !row.Enabled || row.AgentID == nil || *row.AgentID == "" {
 			return common.NewError("fleet agent must be enrolled and enabled before it can be updated")
 		}
 		if currentArchitecture, supported := agentOfficialUpdateArchitecture(row.Capabilities); !supported || currentArchitecture != architecture {
 			return common.NewError("fleet agent update capability changed; refresh and try again")
 		}
-		if row.UpdateStatus == "pending" || row.UpdateStatus == "accepted" {
-			if row.UpdateDeadlineAt == 0 || now.UnixMilli() < row.UpdateDeadlineAt {
-				return common.NewError("fleet agent already has an update in progress")
+		if row.UpdateStatus == "verified" || row.UpdateStatus == "recovered" {
+			if row.UpdateReviewedAt == 0 {
+				return common.NewError("operator must review the verified canary before another update")
 			}
 		}
+		if fleetUpdateActive(row.UpdateStatus) {
+			return common.NewError("fleet agent already has an update in progress")
+		}
+		if err := requireReviewedFleetCanary(rows, map[int]struct{}{row.ID: {}}); err != nil {
+			return err
+		}
 		return tx.Model(&row).Updates(map[string]any{
-			"update_requested_at":   now.UnixMilli(),
-			"update_deadline_at":    deadline.UnixMilli(),
-			"update_status":         "pending",
-			"update_release_tag":    release.ReleaseTag,
-			"update_architecture":   release.Architecture,
-			"update_archive_sha256": release.ArchiveSHA256,
-			"update_error":          "",
-			"update_attempted_at":   0,
-			"update_applied_at":     0,
+			"update_requested_at":          now.UnixMilli(),
+			"update_deadline_at":           deadline.UnixMilli(),
+			"update_status":                "pending",
+			"update_release_tag":           release.ReleaseTag,
+			"update_previous_version":      trimBounded(row.Version, 128),
+			"update_architecture":          release.Architecture,
+			"update_archive_sha256":        release.ArchiveSHA256,
+			"update_error":                 "",
+			"update_attempted_at":          0,
+			"update_applied_at":            0,
+			"update_last_report_at":        0,
+			"update_verified_at":           0,
+			"update_reviewed_at":           0,
+			"update_recovery_requested_at": 0,
+			"update_recovery_attempted_at": 0,
+			"update_recovered_at":          0,
+			"update_cohort_id":             "",
+			"update_canary_enrollment_id":  row.ID,
 		}).Error
 	}); err != nil {
 		return nil, err
 	}
-	return &FleetAgentUpdateView{RequestedAt: now.UnixMilli(), DeadlineAt: deadline.UnixMilli(), Status: "pending", ReleaseTag: release.ReleaseTag, Architecture: release.Architecture, ArchiveSHA256: release.ArchiveSHA256}, nil
+	if err := database.GetDB().First(&row, id).Error; err != nil {
+		return nil, err
+	}
+	view := fleetAgentUpdateView(&row)
+	return &view, nil
+}
+
+// RequestEnrollmentUpdateCohort queues one explicit later cohort of at most
+// five agents. The only accepted input is the selected enrollment IDs. Its
+// pinned release identity and digest are copied from a reviewed healthy initial
+// canary with the same declared architecture; this method never resolves a new
+// release or accepts any artifact, URL, path, command, arguments, or script.
+func (FleetService) RequestEnrollmentUpdateCohort(in FleetUpdateCohortInput) (*FleetUpdateCohortResult, error) {
+	ids, err := normalizeFleetUpdateCohortIDs(in.EnrollmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	cohortID, err := fleetRandomToken()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	deadline := now.Add(fleetUpdateAckDeadline)
+	var result FleetUpdateCohortResult
+	if err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		rows, err := lockFleetEnrollmentRows(tx)
+		if err != nil {
+			return err
+		}
+		selected := make(map[int]*model.FleetAgentEnrollment, len(ids))
+		for _, id := range ids {
+			row := findFleetEnrollment(rows, id)
+			if row == nil {
+				return common.NewError("one or more fleet enrollments do not exist")
+			}
+			selected[id] = row
+		}
+
+		architecture, err := cohortUpdateArchitecture(selected, ids)
+		if err != nil {
+			return err
+		}
+		canary := reviewedFleetUpdateCanary(rows, selected, architecture)
+		if canary == nil {
+			return common.NewError("a reviewed healthy initial canary with the same pinned architecture is required before selecting a cohort")
+		}
+		if err := validateFleetPinnedUpdate(canary.UpdateReleaseTag, canary.UpdateArchitecture, canary.UpdateArchiveSHA256); err != nil {
+			return common.NewError("reviewed canary has invalid pinned official-release evidence")
+		}
+
+		// A browser or network retry of the exact selection is safe: it returns
+		// the already persisted cohort rather than creating another rollout.
+		if existing, ok := existingFleetUpdateCohort(rows, ids, canary); ok {
+			result = existing
+			return nil
+		}
+		if err := requireReviewedFleetCanary(rows, mapFromFleetIDs(ids)); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			row := selected[id]
+			if fleetUpdateActive(row.UpdateStatus) {
+				return common.NewError("one or more selected fleet agents already has an update in progress")
+			}
+			if (row.UpdateStatus == "verified" || row.UpdateStatus == "recovered") && row.UpdateReviewedAt > 0 && row.UpdateReleaseTag == canary.UpdateReleaseTag {
+				return common.NewError("a selected fleet agent already has a reviewed healthy update for this pinned release")
+			}
+		}
+
+		updates := make([]FleetAgentUpdateView, 0, len(ids))
+		for _, id := range ids {
+			row := selected[id]
+			values := map[string]any{
+				"update_requested_at":          now.UnixMilli(),
+				"update_deadline_at":           deadline.UnixMilli(),
+				"update_status":                "pending",
+				"update_release_tag":           canary.UpdateReleaseTag,
+				"update_previous_version":      trimBounded(row.Version, 128),
+				"update_architecture":          canary.UpdateArchitecture,
+				"update_archive_sha256":        canary.UpdateArchiveSHA256,
+				"update_error":                 "",
+				"update_attempted_at":          0,
+				"update_applied_at":            0,
+				"update_last_report_at":        0,
+				"update_verified_at":           0,
+				"update_reviewed_at":           0,
+				"update_recovery_requested_at": 0,
+				"update_recovery_attempted_at": 0,
+				"update_recovered_at":          0,
+				"update_cohort_id":             cohortID,
+				"update_canary_enrollment_id":  canary.ID,
+			}
+			update := tx.Model(row).Where("id = ?", row.ID).Updates(values)
+			if update.Error != nil {
+				return update.Error
+			}
+			if update.RowsAffected != 1 {
+				return common.NewError("fleet enrollment changed while selecting update cohort; try again")
+			}
+			row.UpdateRequestedAt = now.UnixMilli()
+			row.UpdateDeadlineAt = deadline.UnixMilli()
+			row.UpdateStatus = "pending"
+			row.UpdateReleaseTag = canary.UpdateReleaseTag
+			row.UpdatePreviousVersion = trimBounded(row.Version, 128)
+			row.UpdateArchitecture = canary.UpdateArchitecture
+			row.UpdateArchiveSHA256 = canary.UpdateArchiveSHA256
+			row.UpdateError = ""
+			row.UpdateAttemptedAt = 0
+			row.UpdateAppliedAt = 0
+			row.UpdateLastReportAt = 0
+			row.UpdateVerifiedAt = 0
+			row.UpdateReviewedAt = 0
+			row.UpdateRecoveryRequestedAt = 0
+			row.UpdateRecoveryAttemptedAt = 0
+			row.UpdateRecoveredAt = 0
+			row.UpdateCohortID = cohortID
+			row.UpdateCanaryEnrollmentID = canary.ID
+			updates = append(updates, fleetAgentUpdateView(row))
+		}
+		result = FleetUpdateCohortResult{
+			CohortID: cohortID, CanaryEnrollmentID: canary.ID, ReleaseTag: canary.UpdateReleaseTag,
+			Architecture: canary.UpdateArchitecture, EnrollmentIDs: append([]int(nil), ids...), Updates: updates,
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// RequestEnrollmentRecovery queues a local-backup-only recovery for the same
+// one agent. It is deliberately not a new update: the panel never provides an
+// older release, binary, checksum, URL, script, path, or command. A node that
+// cannot check in must be recovered locally by its operator.
+func (FleetService) RequestEnrollmentRecovery(id int) (*FleetAgentUpdateView, error) {
+	if id <= 0 {
+		return nil, common.NewError("invalid fleet enrollment id")
+	}
+	now := time.Now()
+	var row model.FleetAgentEnrollment
+	if err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
+			return err
+		}
+		if !row.Enabled || row.AgentID == nil || *row.AgentID == "" {
+			return common.NewError("fleet agent must be enrolled and enabled before it can be recovered")
+		}
+		if row.UpdateRequestedAt <= 0 || row.UpdateReleaseTag == "" || row.UpdatePreviousVersion == "" {
+			return common.NewError("fleet agent has no recoverable verified-update lifecycle")
+		}
+		switch row.UpdateStatus {
+		case "restart_pending", "verified", "failed", "recovery_failed":
+		default:
+			return common.NewError("fleet agent update is not eligible for local recovery")
+		}
+		return tx.Model(&row).Updates(map[string]any{
+			"update_status":                "recovery_pending",
+			"update_error":                 "",
+			"update_recovery_requested_at": now.UnixMilli(),
+			"update_recovery_attempted_at": 0,
+			"update_recovered_at":          0,
+			"update_reviewed_at":           0,
+		}).Error
+	}); err != nil {
+		return nil, err
+	}
+	if err := database.GetDB().First(&row, id).Error; err != nil {
+		return nil, err
+	}
+	view := fleetAgentUpdateView(&row)
+	return &view, nil
+}
+
+// ReviewEnrollmentUpdate records that a recent superadmin explicitly reviewed
+// a healthy post-restart canary. Only this action opens the canary gate for the
+// next selected enrollment; there is no implicit fleet-wide continuation.
+func (FleetService) ReviewEnrollmentUpdate(id int) (*FleetAgentUpdateView, error) {
+	if id <= 0 {
+		return nil, common.NewError("invalid fleet enrollment id")
+	}
+	var row model.FleetAgentEnrollment
+	if err := database.GetDB().First(&row, id).Error; err != nil {
+		return nil, err
+	}
+	if row.UpdateStatus != "verified" && row.UpdateStatus != "recovered" {
+		return nil, common.NewError("only a verified or locally recovered update can be reviewed")
+	}
+	if row.UpdateVerifiedAt == 0 && row.UpdateRecoveredAt == 0 {
+		return nil, common.NewError("fleet agent has no healthy post-restart attestation")
+	}
+	if err := database.GetDB().Model(&row).Update("update_reviewed_at", time.Now().UnixMilli()).Error; err != nil {
+		return nil, err
+	}
+	if err := database.GetDB().First(&row, id).Error; err != nil {
+		return nil, err
+	}
+	view := fleetAgentUpdateView(&row)
+	return &view, nil
+}
+
+func fleetUpdateActive(status string) bool {
+	switch status {
+	case "pending", "accepted", "restart_pending", "recovery_pending", "recovery_accepted", "recovery_restart_pending":
+		return true
+	default:
+		return false
+	}
+}
+
+// lockFleetEnrollmentRows acquires one stable lock order for every mutation
+// that selects update targets. This prevents two concurrent operator actions
+// from both passing the global canary gate before either has stored its choice.
+func lockFleetEnrollmentRows(tx *gorm.DB) ([]model.FleetAgentEnrollment, error) {
+	var rows []model.FleetAgentEnrollment
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id asc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func findFleetEnrollment(rows []model.FleetAgentEnrollment, id int) *model.FleetAgentEnrollment {
+	for i := range rows {
+		if rows[i].ID == id {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+func mapFromFleetIDs(ids []int) map[int]struct{} {
+	out := make(map[int]struct{}, len(ids))
+	for _, id := range ids {
+		out[id] = struct{}{}
+	}
+	return out
+}
+
+// requireReviewedFleetCanary blocks selection when a different rollout has
+// unfinished, failed, legacy-unverified, or unreviewed healthy evidence.
+// Excluded IDs are the explicitly selected retry targets only; they never
+// cause another agent to be auto-selected or updated.
+func requireReviewedFleetCanary(rows []model.FleetAgentEnrollment, excluded map[int]struct{}) error {
+	for _, row := range rows {
+		if _, selecting := excluded[row.ID]; selecting || row.UpdateRequestedAt == 0 {
+			continue
+		}
+		if fleetUpdateActive(row.UpdateStatus) {
+			return common.NewError("another fleet update canary is still active")
+		}
+		switch row.UpdateStatus {
+		case "verified", "recovered":
+			if row.UpdateReviewedAt == 0 {
+				return common.NewError("operator must review the previous healthy fleet canary before selecting another agent")
+			}
+		case "failed", "recovery_failed", "installed", "cancelled":
+			return common.NewError("the previous fleet canary must be retried or locally recovered before selecting another agent")
+		}
+	}
+	return nil
+}
+
+func normalizeFleetUpdateCohortIDs(raw []int) ([]int, error) {
+	if len(raw) < 1 || len(raw) > 5 {
+		return nil, common.NewError("select between 1 and 5 fleet enrollments for an update cohort")
+	}
+	return uniquePositiveIDs(raw)
+}
+
+func cohortUpdateArchitecture(selected map[int]*model.FleetAgentEnrollment, ids []int) (string, error) {
+	architecture := ""
+	for _, id := range ids {
+		row := selected[id]
+		if !row.Enabled || row.AgentID == nil || *row.AgentID == "" {
+			return "", common.NewError("every selected fleet agent must be enrolled and enabled")
+		}
+		candidate, supported := agentOfficialUpdateArchitecture(row.Capabilities)
+		if !supported {
+			return "", common.NewError("every selected fleet agent must support verified official-release updates")
+		}
+		if architecture == "" {
+			architecture = candidate
+		} else if architecture != candidate {
+			return "", common.NewError("a cohort must contain agents with the same pinned update architecture")
+		}
+	}
+	return architecture, nil
+}
+
+func reviewedFleetUpdateCanary(rows []model.FleetAgentEnrollment, selected map[int]*model.FleetAgentEnrollment, architecture string) *model.FleetAgentEnrollment {
+	var chosen *model.FleetAgentEnrollment
+	for i := range rows {
+		row := &rows[i]
+		if _, isTarget := selected[row.ID]; isTarget || (row.UpdateStatus != "verified" && row.UpdateStatus != "recovered") || row.UpdateReviewedAt == 0 || (row.UpdateVerifiedAt == 0 && row.UpdateRecoveredAt == 0) || (row.UpdateCanaryEnrollmentID != 0 && row.UpdateCanaryEnrollmentID != row.ID) || row.UpdateArchitecture != architecture {
+			continue
+		}
+		if validateFleetPinnedUpdate(row.UpdateReleaseTag, row.UpdateArchitecture, row.UpdateArchiveSHA256) != nil {
+			continue
+		}
+		if chosen == nil || row.UpdateReviewedAt > chosen.UpdateReviewedAt || row.UpdateReviewedAt == chosen.UpdateReviewedAt && row.ID > chosen.ID {
+			chosen = row
+		}
+	}
+	return chosen
+}
+
+func existingFleetUpdateCohort(rows []model.FleetAgentEnrollment, ids []int, canary *model.FleetAgentEnrollment) (FleetUpdateCohortResult, bool) {
+	if canary == nil || len(ids) == 0 {
+		return FleetUpdateCohortResult{}, false
+	}
+	cohortID := ""
+	updates := make([]FleetAgentUpdateView, 0, len(ids))
+	for _, id := range ids {
+		row := findFleetEnrollment(rows, id)
+		if row == nil || row.UpdateCohortID == "" || row.UpdateCanaryEnrollmentID != canary.ID || row.UpdateReleaseTag != canary.UpdateReleaseTag || row.UpdateArchitecture != canary.UpdateArchitecture || row.UpdateArchiveSHA256 != canary.UpdateArchiveSHA256 {
+			return FleetUpdateCohortResult{}, false
+		}
+		if cohortID == "" {
+			cohortID = row.UpdateCohortID
+		} else if cohortID != row.UpdateCohortID {
+			return FleetUpdateCohortResult{}, false
+		}
+		updates = append(updates, fleetAgentUpdateView(row))
+	}
+	members := make([]int, 0, len(ids))
+	for _, row := range rows {
+		if row.UpdateCohortID == cohortID {
+			members = append(members, row.ID)
+		}
+	}
+	if len(members) != len(ids) {
+		return FleetUpdateCohortResult{}, false
+	}
+	sort.Ints(members)
+	for i := range ids {
+		if members[i] != ids[i] {
+			return FleetUpdateCohortResult{}, false
+		}
+	}
+	return FleetUpdateCohortResult{CohortID: cohortID, CanaryEnrollmentID: canary.ID, ReleaseTag: canary.UpdateReleaseTag, Architecture: canary.UpdateArchitecture, EnrollmentIDs: append([]int(nil), ids...), Updates: updates}, true
+}
+
+func validateFleetPinnedUpdate(releaseTag, architecture, archiveSHA256 string) error {
+	if !fleetOfficialReleaseTagRE.MatchString(releaseTag) || !validFleetOfficialArchitecture(architecture) || len(archiveSHA256) != sha256.Size*2 {
+		return common.NewError("invalid pinned official-release update")
+	}
+	digest, err := hex.DecodeString(archiveSHA256)
+	if err != nil || len(digest) != sha256.Size {
+		return common.NewError("invalid pinned official-release update")
+	}
+	return nil
 }
 
 func (FleetService) RotateEnrollmentCredential(id int) (*FleetCredentialRotateResult, error) {
@@ -712,9 +1122,10 @@ func (FleetService) SetEnrollmentEnabled(id int, enabled bool) (*FleetEnrollment
 		status = "pending"
 	}
 	updates := map[string]any{"enabled": enabled, "status": status}
-	if !enabled && (row.UpdateStatus == "pending" || row.UpdateStatus == "accepted") {
+	if !enabled && fleetUpdateActive(row.UpdateStatus) {
 		updates["update_status"] = "cancelled"
-		updates["update_error"] = "enrollment disabled before update completed"
+		updates["update_error"] = "enrollment disabled before update lifecycle completed"
+		updates["update_last_report_at"] = time.Now().UnixMilli()
 	}
 	if err := database.GetDB().Model(&row).Updates(updates).Error; err != nil {
 		return nil, err
@@ -952,7 +1363,7 @@ func (FleetService) AgentCheckIn(ctx context.Context, credential string, in Agen
 	if err := updateAgentTunnelStatuses(enrollment.ID, in.AppliedRevision, in.Tunnels, now); err != nil {
 		return nil, err
 	}
-	if err := recordAgentUpdateReport(enrollment.ID, in.Update, now); err != nil {
+	if err := recordAgentUpdateReport(enrollment.ID, in.Update, version, now); err != nil {
 		return nil, err
 	}
 	if err := database.GetDB().First(enrollment, enrollment.ID).Error; err != nil {
@@ -966,6 +1377,9 @@ func (FleetService) AgentCheckIn(ctx context.Context, credential string, in Agen
 	response := &AgentCheckInResponse{CredentialExpiresAt: enrollment.CredentialExpiresAt, DesiredState: desired}
 	if architecture, supported := agentOfficialUpdateArchitecture(capabilities); supported && (enrollment.UpdateStatus == "pending" || enrollment.UpdateStatus == "accepted") && enrollment.UpdateRequestedAt > 0 && enrollment.UpdateDeadlineAt > now.UnixMilli() && enrollment.UpdateArchitecture == architecture {
 		response.Update = &AgentUpdateInstruction{RequestedAt: enrollment.UpdateRequestedAt, Source: "official-release-v1", ReleaseTag: enrollment.UpdateReleaseTag, Architecture: enrollment.UpdateArchitecture, ArchiveSHA256: enrollment.UpdateArchiveSHA256}
+	}
+	if enrollment.UpdateRequestedAt > 0 && (enrollment.UpdateStatus == "recovery_pending" || enrollment.UpdateStatus == "recovery_accepted") {
+		response.Recovery = &AgentRecoveryInstruction{RequestedAt: enrollment.UpdateRequestedAt, Source: "local-backup-v1"}
 	}
 	if time.UnixMilli(enrollment.CredentialExpiresAt).Before(now.Add(fleetCredentialRotateAhead)) {
 		next, rotateErr := rotateFleetAgentCredential(enrollment)
@@ -1561,9 +1975,22 @@ func fleetEnrollmentView(row *model.FleetAgentEnrollment) FleetEnrollmentView {
 	}
 	var update *FleetAgentUpdateView
 	if row.UpdateRequestedAt != 0 {
-		update = &FleetAgentUpdateView{RequestedAt: row.UpdateRequestedAt, DeadlineAt: row.UpdateDeadlineAt, Status: row.UpdateStatus, ReleaseTag: row.UpdateReleaseTag, Architecture: row.UpdateArchitecture, ArchiveSHA256: row.UpdateArchiveSHA256, Error: row.UpdateError, AttemptedAt: row.UpdateAttemptedAt, AppliedAt: row.UpdateAppliedAt}
+		value := fleetAgentUpdateView(row)
+		update = &value
 	}
 	return FleetEnrollmentView{ID: row.ID, Name: row.Name, NodeID: row.NodeID, AgentID: agentID, BootstrapExpiresAt: row.BootstrapExpiresAt, BootstrapUsedAt: row.BootstrapUsedAt, CredentialExpiresAt: row.CredentialExpiresAt, CredentialRotatedAt: row.CredentialRotatedAt, HasCredential: row.CredentialHash != "", Enabled: row.Enabled, Capabilities: capabilities, Version: row.Version, Status: row.Status, LastCheckInAt: row.LastCheckInAt, LastError: row.LastError, Update: update, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+}
+
+func fleetAgentUpdateView(row *model.FleetAgentEnrollment) FleetAgentUpdateView {
+	return FleetAgentUpdateView{
+		RequestedAt: row.UpdateRequestedAt, DeadlineAt: row.UpdateDeadlineAt, Status: row.UpdateStatus,
+		ReleaseTag: row.UpdateReleaseTag, PreviousVersion: row.UpdatePreviousVersion,
+		Architecture: row.UpdateArchitecture, ArchiveSHA256: row.UpdateArchiveSHA256,
+		Error: row.UpdateError, AttemptedAt: row.UpdateAttemptedAt, AppliedAt: row.UpdateAppliedAt,
+		LastReportAt: row.UpdateLastReportAt, VerifiedAt: row.UpdateVerifiedAt, ReviewedAt: row.UpdateReviewedAt,
+		RecoveryRequestedAt: row.UpdateRecoveryRequestedAt, RecoveryAttemptedAt: row.UpdateRecoveryAttemptedAt,
+		RecoveredAt: row.UpdateRecoveredAt, CohortID: row.UpdateCohortID, CanaryEnrollmentID: row.UpdateCanaryEnrollmentID,
+	}
 }
 
 func managedTunnelView(row *model.ManagedTunnel) ManagedTunnelView {
@@ -1681,8 +2108,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-# /usr/local/bin is needed only for the updater's atomic rename; the agent
-# hardcodes /usr/local/bin/x-ui and accepts no panel-selected target.
+# /usr/local/bin is needed for the updater's atomic rename. Its backup path
+# is fixed below /etc/x-ui; the agent accepts no panel-selected target or path.
 ReadWritePaths=/etc/x-ui /usr/local/bin
 
 [Install]
@@ -1805,11 +2232,11 @@ func validateAgentUpdateReport(report *AgentUpdateReport) error {
 		return common.NewError("invalid agent update report")
 	}
 	switch report.Status {
-	case "accepted", "installed":
+	case "accepted", "restart_pending", "confirmed", "installed", "recovery_accepted", "recovery_restart_pending", "recovered":
 		if report.Error != "" {
 			return common.NewError("invalid agent update report")
 		}
-	case "failed":
+	case "failed", "recovery_failed":
 		if strings.TrimSpace(report.Error) == "" {
 			return common.NewError("invalid agent update report")
 		}
@@ -1820,16 +2247,29 @@ func validateAgentUpdateReport(report *AgentUpdateReport) error {
 }
 
 func expireFleetUpdate(enrollment *model.FleetAgentEnrollment, now time.Time) error {
-	if enrollment == nil || (enrollment.UpdateStatus != "pending" && enrollment.UpdateStatus != "accepted") || enrollment.UpdateDeadlineAt <= 0 || now.UnixMilli() < enrollment.UpdateDeadlineAt {
+	if enrollment == nil || !fleetRegularUpdateActive(enrollment.UpdateStatus) || enrollment.UpdateDeadlineAt <= 0 || now.UnixMilli() < enrollment.UpdateDeadlineAt {
 		return nil
 	}
 	return database.GetDB().Model(enrollment).Updates(map[string]any{
 		"update_status": "failed",
-		"update_error":  "official update acknowledgement timed out",
+		"update_error":  "official update post-restart attestation timed out",
 	}).Error
 }
 
-func recordAgentUpdateReport(enrollmentID int, report *AgentUpdateReport, now time.Time) error {
+func fleetRegularUpdateActive(status string) bool {
+	switch status {
+	case "pending", "accepted", "restart_pending":
+		return true
+	default:
+		return false
+	}
+}
+
+// recordAgentUpdateReport accepts only monotonic lifecycle reports for the
+// currently pinned update. A pre-restart replacement is evidence only;
+// "verified" is set only after the restarted process checks in with the exact
+// pinned release version. All diagnostics are bounded before storage.
+func recordAgentUpdateReport(enrollmentID int, report *AgentUpdateReport, agentVersion string, now time.Time) error {
 	if report == nil {
 		return nil
 	}
@@ -1837,21 +2277,20 @@ func recordAgentUpdateReport(enrollmentID int, report *AgentUpdateReport, now ti
 	if err := database.GetDB().First(&row, enrollmentID).Error; err != nil {
 		return err
 	}
-	// Agents retain the last bounded acknowledgement across restart. A newer
-	// explicit rollout can supersede it, so stale reports are diagnostic only
-	// and must not prevent the agent from receiving the current instruction.
+	// Agents retain their most recent bounded lifecycle marker across restart.
+	// A newer explicit request supersedes it, so stale reports are diagnostic
+	// only and cannot mutate the new request.
 	if row.UpdateRequestedAt != report.RequestedAt || row.UpdateRequestedAt == 0 {
 		return nil
 	}
 	if err := expireFleetUpdate(&row, now); err != nil {
 		return err
 	}
-	if row.UpdateStatus == "pending" || row.UpdateStatus == "accepted" {
-		if row.UpdateDeadlineAt > 0 && now.UnixMilli() >= row.UpdateDeadlineAt {
-			return nil
-		}
+	if fleetRegularUpdateActive(row.UpdateStatus) && row.UpdateDeadlineAt > 0 && now.UnixMilli() >= row.UpdateDeadlineAt {
+		return nil
 	}
-	updates := map[string]any{}
+
+	updates := map[string]any{"update_last_report_at": now.UnixMilli()}
 	switch report.Status {
 	case "accepted":
 		if row.UpdateStatus != "pending" && row.UpdateStatus != "accepted" {
@@ -1859,26 +2298,108 @@ func recordAgentUpdateReport(enrollmentID int, report *AgentUpdateReport, now ti
 		}
 		updates["update_status"] = "accepted"
 		updates["update_error"] = ""
-		updates["update_attempted_at"] = now.UnixMilli()
-	case "installed":
-		if row.UpdateStatus != "pending" && row.UpdateStatus != "accepted" && row.UpdateStatus != "installed" {
+		if row.UpdateAttemptedAt == 0 {
+			updates["update_attempted_at"] = now.UnixMilli()
+		}
+	case "restart_pending":
+		if row.UpdateStatus != "pending" && row.UpdateStatus != "accepted" && row.UpdateStatus != "restart_pending" {
 			return common.NewError("agent update request is no longer active")
 		}
-		updates["update_status"] = "installed"
+		updates["update_status"] = "restart_pending"
 		updates["update_error"] = ""
 		if row.UpdateAttemptedAt == 0 {
 			updates["update_attempted_at"] = now.UnixMilli()
 		}
 		updates["update_applied_at"] = now.UnixMilli()
+	case "confirmed":
+		// A durable local restart marker can survive a panel outage between the
+		// pre-restart report and systemd restart, so a valid attestation may
+		// safely advance pending/accepted directly to verified.
+		if row.UpdateStatus != "pending" && row.UpdateStatus != "accepted" && row.UpdateStatus != "restart_pending" && row.UpdateStatus != "verified" {
+			return common.NewError("agent update request is not awaiting post-restart confirmation")
+		}
+		if !fleetAgentReportsRelease(agentVersion, row.UpdateReleaseTag) {
+			updates["update_status"] = "failed"
+			updates["update_error"] = "post-restart agent version does not match the pinned official release"
+			break
+		}
+		updates["update_status"] = "verified"
+		updates["update_error"] = ""
+		updates["update_verified_at"] = now.UnixMilli()
 	case "failed":
-		if row.UpdateStatus != "pending" && row.UpdateStatus != "accepted" && row.UpdateStatus != "failed" {
+		if !fleetRegularUpdateActive(row.UpdateStatus) && row.UpdateStatus != "failed" {
 			return common.NewError("agent update request is no longer active")
 		}
 		updates["update_status"] = "failed"
 		updates["update_error"] = trimBounded(report.Error, 512)
-		updates["update_attempted_at"] = now.UnixMilli()
+		if row.UpdateAttemptedAt == 0 {
+			updates["update_attempted_at"] = now.UnixMilli()
+		}
+	case "installed":
+		// Compatibility evidence from agents released before restart-aware
+		// attestation. It is intentionally not treated as a verified update.
+		if !fleetRegularUpdateActive(row.UpdateStatus) && row.UpdateStatus != "installed" {
+			return common.NewError("agent update request is no longer active")
+		}
+		updates["update_status"] = "installed"
+		updates["update_error"] = "legacy pre-restart acknowledgement; requeue to obtain post-restart verification"
+		if row.UpdateAttemptedAt == 0 {
+			updates["update_attempted_at"] = now.UnixMilli()
+		}
+		updates["update_applied_at"] = now.UnixMilli()
+	case "recovery_accepted":
+		if row.UpdateStatus != "recovery_pending" && row.UpdateStatus != "recovery_accepted" {
+			return common.NewError("agent recovery request is no longer active")
+		}
+		updates["update_status"] = "recovery_accepted"
+		updates["update_error"] = ""
+		if row.UpdateRecoveryAttemptedAt == 0 {
+			updates["update_recovery_attempted_at"] = now.UnixMilli()
+		}
+	case "recovery_restart_pending":
+		if row.UpdateStatus != "recovery_pending" && row.UpdateStatus != "recovery_accepted" && row.UpdateStatus != "recovery_restart_pending" {
+			return common.NewError("agent recovery request is no longer active")
+		}
+		updates["update_status"] = "recovery_restart_pending"
+		updates["update_error"] = ""
+		if row.UpdateRecoveryAttemptedAt == 0 {
+			updates["update_recovery_attempted_at"] = now.UnixMilli()
+		}
+	case "recovered":
+		// As with updates, recovery can restart successfully after a temporary
+		// control-plane outage prevented the final pre-restart report.
+		if row.UpdateStatus != "recovery_pending" && row.UpdateStatus != "recovery_accepted" && row.UpdateStatus != "recovery_restart_pending" && row.UpdateStatus != "recovered" {
+			return common.NewError("agent recovery request is not awaiting post-restart confirmation")
+		}
+		if !fleetAgentReportsVersion(agentVersion, row.UpdatePreviousVersion) {
+			updates["update_status"] = "recovery_failed"
+			updates["update_error"] = "post-recovery agent version does not match the locally backed-up version"
+			break
+		}
+		updates["update_status"] = "recovered"
+		updates["update_error"] = ""
+		updates["update_recovered_at"] = now.UnixMilli()
+	case "recovery_failed":
+		if row.UpdateStatus != "recovery_pending" && row.UpdateStatus != "recovery_accepted" && row.UpdateStatus != "recovery_restart_pending" && row.UpdateStatus != "recovery_failed" {
+			return common.NewError("agent recovery request is no longer active")
+		}
+		updates["update_status"] = "recovery_failed"
+		updates["update_error"] = trimBounded(report.Error, 512)
+		if row.UpdateRecoveryAttemptedAt == 0 {
+			updates["update_recovery_attempted_at"] = now.UnixMilli()
+		}
 	}
 	return database.GetDB().Model(&row).Updates(updates).Error
+}
+
+func fleetAgentReportsRelease(agentVersion, releaseTag string) bool {
+	return fleetAgentReportsVersion(agentVersion, strings.TrimPrefix(releaseTag, "v"))
+}
+
+func fleetAgentReportsVersion(agentVersion, expected string) bool {
+	agentVersion = strings.TrimPrefix(strings.TrimSpace(agentVersion), "phoenix-agent/")
+	expected = strings.TrimPrefix(strings.TrimSpace(expected), "phoenix-agent/")
+	return agentVersion != "" && expected != "" && agentVersion == expected
 }
 
 func agentSupportsOfficialUpdate(capabilities string) bool {

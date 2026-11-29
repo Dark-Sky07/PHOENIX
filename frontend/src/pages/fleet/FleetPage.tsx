@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type Key } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -41,18 +41,36 @@ import { keys } from '@/api/queryKeys';
 import { HttpUtil } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
 
-type FleetUpdateStatus = 'pending' | 'accepted' | 'installed' | 'failed' | 'cancelled' | string;
+type FleetUpdateStatus = 'pending' | 'accepted' | 'restart_pending' | 'verified' | 'failed' | 'recovery_pending' | 'recovery_accepted' | 'recovery_restart_pending' | 'recovered' | 'recovery_failed' | 'installed' | 'cancelled' | string;
 
 interface FleetAgentUpdate {
   requestedAt: number;
   deadlineAt?: number;
   status: FleetUpdateStatus;
   releaseTag?: string;
+  previousVersion?: string;
   architecture?: string;
   archiveSha256?: string;
   error?: string;
   attemptedAt?: number;
   appliedAt?: number;
+  lastReportAt?: number;
+  verifiedAt?: number;
+  reviewedAt?: number;
+  recoveryRequestedAt?: number;
+  recoveryAttemptedAt?: number;
+  recoveredAt?: number;
+  cohortId?: string;
+  canaryEnrollmentId?: number;
+}
+
+interface FleetUpdateCohortResult {
+  cohortId: string;
+  canaryEnrollmentId: number;
+  releaseTag: string;
+  architecture: string;
+  enrollmentIds: number[];
+  updates: FleetAgentUpdate[];
 }
 
 interface FleetEnrollment {
@@ -87,20 +105,41 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function agentSupportsOfficialUpdate(row: FleetEnrollment): boolean {
+function agentOfficialUpdateArchitecture(row: FleetEnrollment): string | undefined {
   const capabilities = asRecord(row.capabilities);
-  return capabilities.updates === 'official-v1' && typeof capabilities.updateArch === 'string';
+  const architecture = capabilities.updateArch;
+  return capabilities.updates === 'official-v1' && typeof architecture === 'string' ? architecture : undefined;
+}
+
+function agentSupportsOfficialUpdate(row: FleetEnrollment): boolean {
+  return agentOfficialUpdateArchitecture(row) !== undefined;
 }
 
 function updateColor(status?: FleetUpdateStatus): 'default' | 'processing' | 'success' | 'error' | 'warning' {
   switch (status) {
-    case 'installed': return 'success';
-    case 'failed': return 'error';
+    case 'verified':
+    case 'recovered': return 'success';
+    case 'failed':
+    case 'recovery_failed': return 'error';
+    case 'installed': return 'warning';
     case 'cancelled': return 'default';
     case 'pending':
-    case 'accepted': return 'processing';
+    case 'accepted':
+    case 'restart_pending':
+    case 'recovery_pending':
+    case 'recovery_accepted':
+    case 'recovery_restart_pending': return 'processing';
     default: return 'warning';
   }
+}
+
+function updateIsActive(status?: FleetUpdateStatus): boolean {
+  return status === 'pending' || status === 'accepted' || status === 'restart_pending'
+    || status === 'recovery_pending' || status === 'recovery_accepted' || status === 'recovery_restart_pending';
+}
+
+function updateNeedsReview(update?: FleetAgentUpdate): boolean {
+  return (update?.status === 'verified' || update?.status === 'recovered') && !update.reviewedAt;
 }
 
 function formatTime(value?: number): string {
@@ -168,6 +207,22 @@ export default function FleetPage() {
     mutationFn: (id: number) => HttpUtil.post<FleetAgentUpdate>(`/panel/api/fleet/enrollments/${id}/update`, undefined, { silent: true }),
     onSuccess: (msg) => { if (msg?.success) invalidate(); },
   });
+  const updateCohortMutation = useMutation({
+    mutationFn: (enrollmentIds: number[]) => HttpUtil.post<FleetUpdateCohortResult>(
+      '/panel/api/fleet/enrollments/update/cohort',
+      { enrollmentIds },
+      JSON_OPTIONS,
+    ),
+    onSuccess: (msg) => { if (msg?.success) invalidate(); },
+  });
+  const updateRecoveryMutation = useMutation({
+    mutationFn: (id: number) => HttpUtil.post<FleetAgentUpdate>(`/panel/api/fleet/enrollments/${id}/update/recover`, undefined, { silent: true }),
+    onSuccess: (msg) => { if (msg?.success) invalidate(); },
+  });
+  const updateReviewMutation = useMutation({
+    mutationFn: (id: number) => HttpUtil.post<FleetAgentUpdate>(`/panel/api/fleet/enrollments/${id}/update/review`, undefined, { silent: true }),
+    onSuccess: (msg) => { if (msg?.success) invalidate(); },
+  });
   const enrollmentStateMutation = useMutation({
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => HttpUtil.post<FleetEnrollment>(
       `/panel/api/fleet/enrollments/${id}/disable`,
@@ -183,6 +238,24 @@ export default function FleetPage() {
   const [panelUrl, setPanelUrl] = useState(defaultPanelURL);
   const [certSha256, setCertSha256] = useState('');
   const [scriptResult, setScriptResult] = useState<FleetInstallerResult | null>(null);
+  const [selectedCohortIDs, setSelectedCohortIDs] = useState<number[]>([]);
+
+  const reviewedCanary = useMemo(() => enrollments
+    .filter((row) => {
+      const update = row.update;
+      return !!update && (update.status === 'verified' || update.status === 'recovered') && !!update.reviewedAt
+        && (!update.canaryEnrollmentId || update.canaryEnrollmentId === row.id);
+    })
+    .sort((left, right) => (right.update?.reviewedAt || 0) - (left.update?.reviewedAt || 0) || right.id - left.id)[0], [enrollments]);
+  const cohortSelectableIDs = useMemo(() => {
+    const sourceArchitecture = reviewedCanary?.update?.architecture;
+    if (!sourceArchitecture) return new Set<number>();
+    return new Set(enrollments
+      .filter((row) => row.id !== reviewedCanary.id && row.enabled && !!row.agentId
+        && agentOfficialUpdateArchitecture(row) === sourceArchitecture && !updateIsActive(row.update?.status)
+        && row.update?.status !== 'verified' && row.update?.status !== 'recovered')
+      .map((row) => row.id));
+  }, [enrollments, reviewedCanary]);
 
   const openCreate = useCallback(() => {
     setName('');
@@ -260,6 +333,79 @@ export default function FleetPage() {
     });
   }, [messageApi, modal, t, updateMutation]);
 
+  const requestOfficialUpdateCohort = useCallback(() => {
+    const ids = selectedCohortIDs.filter((id) => cohortSelectableIDs.has(id));
+    if (!reviewedCanary?.update || ids.length < 1 || ids.length > 5) {
+      messageApi.warning('Review one healthy initial canary, then select one to five eligible agents for this cohort.');
+      return;
+    }
+    modal.confirm({
+      title: `Queue selected cohort of ${ids.length}?`,
+      content: (
+        <Space orientation="vertical" size={4}>
+          <Typography.Text>This is an explicit selection of {ids.length} agents after reviewed canary {reviewedCanary.name}.</Typography.Text>
+          <Typography.Text type="secondary">Every selected agent receives the canary’s same pinned {reviewedCanary.update.releaseTag} release and architecture-specific SHA-256. The panel does not resolve a newer release or send a URL, binary, command, argument, environment, upload, path, or script.</Typography.Text>
+          <Typography.Text type="secondary">Each agent must independently restart, attest the pinned version, and be reviewed before any later cohort.</Typography.Text>
+        </Space>
+      ),
+      okText: `Queue ${ids.length}-agent cohort`,
+      cancelText: t('cancel'),
+      onOk: async () => {
+        const msg = await updateCohortMutation.mutateAsync(ids);
+        if (!msg?.success || !msg.obj) {
+          const error = msg?.msg || 'Could not queue the selected cohort.';
+          messageApi.error(error);
+          throw new Error(error);
+        }
+        setSelectedCohortIDs([]);
+        messageApi.success(`Selected cohort queued from reviewed canary ${reviewedCanary.name}.`);
+      },
+    });
+  }, [cohortSelectableIDs, messageApi, modal, reviewedCanary, selectedCohortIDs, t, updateCohortMutation]);
+
+  const requestLocalRecovery = useCallback((row: FleetEnrollment) => {
+    modal.confirm({
+      title: `Recover ${row.name} from its local backup?`,
+      content: (
+        <Space orientation="vertical" size={4}>
+          <Typography.Text>This is an explicit recovery for this one reachable agent.</Typography.Text>
+          <Typography.Text type="secondary">The agent restores only the checksum-bound protected backup it created locally before this update. The panel sends no binary, URL, artifact, path, command, argument, environment, or script.</Typography.Text>
+          <Typography.Text type="secondary">If the updated agent cannot boot or check in, recover it locally on the node instead.</Typography.Text>
+        </Space>
+      ),
+      okText: 'Request local recovery',
+      okType: 'danger',
+      cancelText: t('cancel'),
+      onOk: async () => {
+        const msg = await updateRecoveryMutation.mutateAsync(row.id);
+        if (!msg?.success) {
+          const error = msg?.msg || 'Could not request local recovery.';
+          messageApi.error(error);
+          throw new Error(error);
+        }
+        messageApi.success(`Local-backup recovery requested for ${row.name}.`);
+      },
+    });
+  }, [messageApi, modal, t, updateRecoveryMutation]);
+
+  const reviewVerifiedUpdate = useCallback((row: FleetEnrollment) => {
+    modal.confirm({
+      title: `Review healthy canary ${row.name}?`,
+      content: 'This records your review of the authenticated post-restart version check-in. It does not update any other node; you must explicitly select the next canary after this review.',
+      okText: 'Mark health reviewed',
+      cancelText: t('cancel'),
+      onOk: async () => {
+        const msg = await updateReviewMutation.mutateAsync(row.id);
+        if (!msg?.success) {
+          const error = msg?.msg || 'Could not record the canary review.';
+          messageApi.error(error);
+          throw new Error(error);
+        }
+        messageApi.success(`Healthy canary review recorded for ${row.name}.`);
+      },
+    });
+  }, [messageApi, modal, t, updateReviewMutation]);
+
   const requestEnrollmentStateChange = useCallback((row: FleetEnrollment, enabled: boolean) => {
     const action = enabled ? 'Enable' : 'Disable';
     modal.confirm({
@@ -314,10 +460,16 @@ export default function FleetPage() {
         if (!update) return <Typography.Text type="secondary">No update requested</Typography.Text>;
         return (
           <Space orientation="vertical" size={2}>
-            <Tag color={updateColor(update.status)} icon={update.status === 'pending' || update.status === 'accepted' ? <SyncOutlined spin /> : undefined} style={{ width: 'fit-content', margin: 0 }}>{update.status}</Tag>
+            <Tag color={updateColor(update.status)} icon={updateIsActive(update.status) ? <SyncOutlined spin /> : undefined} style={{ width: 'fit-content', margin: 0 }}>{update.status}</Tag>
             {update.releaseTag && <Typography.Text code style={{ fontSize: 12 }}>{update.releaseTag} · {update.architecture}</Typography.Text>}
+            {update.cohortId && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Explicit cohort · initial canary #{update.canaryEnrollmentId || row.id}</Typography.Text>}
+            {update.previousVersion && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Local backup version {update.previousVersion}</Typography.Text>}
             {update.error && <Typography.Text type="danger" style={{ fontSize: 12 }}>{update.error}</Typography.Text>}
-            {update.deadlineAt && (update.status === 'pending' || update.status === 'accepted') && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Deadline {formatTime(update.deadlineAt)}</Typography.Text>}
+            {update.deadlineAt && updateIsActive(update.status) && !update.status.startsWith('recovery_') && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Attestation deadline {formatTime(update.deadlineAt)}</Typography.Text>}
+            {update.verifiedAt && <Typography.Text type="success" style={{ fontSize: 12 }}>Verified after restart {formatTime(update.verifiedAt)}</Typography.Text>}
+            {update.recoveredAt && <Typography.Text type="success" style={{ fontSize: 12 }}>Local backup recovered {formatTime(update.recoveredAt)}</Typography.Text>}
+            {updateNeedsReview(update) && <Typography.Text type="warning" style={{ fontSize: 12 }}>Operator review required before another canary</Typography.Text>}
+            {update.reviewedAt && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Reviewed {formatTime(update.reviewedAt)}</Typography.Text>}
           </Space>
         );
       },
@@ -325,19 +477,27 @@ export default function FleetPage() {
     {
       title: 'Actions',
       align: 'right',
-      width: 350,
+      width: 430,
       render: (_value, row) => {
         const pendingInstallation = !row.agentId && row.enabled && row.status === 'pending';
-        const updateInProgress = row.update?.status === 'pending' || row.update?.status === 'accepted';
+        const updateInProgress = updateIsActive(row.update?.status);
+        const updateNeedsOperatorReview = updateNeedsReview(row.update);
+        const canRecover = row.update?.status === 'restart_pending' || row.update?.status === 'verified' || row.update?.status === 'failed' || row.update?.status === 'recovery_failed';
         const supportsUpdate = agentSupportsOfficialUpdate(row);
         return (
           <Space wrap>
             <Tooltip title={pendingInstallation ? 'Generate a reviewed script to run locally as root on the target node.' : 'Installer is available only while an enrollment is pending.'}>
               <Button size="small" icon={<CodeOutlined />} disabled={!pendingInstallation} onClick={() => openInstaller(row)}>Install</Button>
             </Tooltip>
-            <Tooltip title={supportsUpdate ? 'Queue this single enrolled agent for a pinned official-release update.' : 'This agent has not reported official-update capability. Install or update its Fleet agent first.'}>
-              <Button size="small" type="primary" icon={<CloudDownloadOutlined />} disabled={!row.enabled || !row.agentId || !supportsUpdate || updateInProgress} loading={updateMutation.isPending} onClick={() => requestOfficialUpdate(row)}>Update</Button>
+            <Tooltip title={supportsUpdate ? 'Queue this single enrolled agent for a pinned official-release update. A healthy canary must be reviewed before selecting another agent.' : 'This agent has not reported official-update capability. Install or update its Fleet agent first.'}>
+              <Button size="small" type="primary" icon={<CloudDownloadOutlined />} disabled={!row.enabled || !row.agentId || !supportsUpdate || updateInProgress || updateNeedsOperatorReview} loading={updateMutation.isPending} onClick={() => requestOfficialUpdate(row)}>Update</Button>
             </Tooltip>
+            {updateNeedsOperatorReview && <Tooltip title="Record the operator review of this healthy post-restart attestation before selecting the next canary.">
+              <Button size="small" icon={<SafetyCertificateOutlined />} loading={updateReviewMutation.isPending} onClick={() => reviewVerifiedUpdate(row)}>Review health</Button>
+            </Tooltip>}
+            {canRecover && <Tooltip title="Explicitly restore only the agent's protected local pre-update backup. This requires a reachable agent; a node that cannot boot needs local recovery.">
+              <Button size="small" danger loading={updateRecoveryMutation.isPending} onClick={() => requestLocalRecovery(row)}>Recover local backup</Button>
+            </Tooltip>}
             <Tooltip title={row.enabled ? 'Disable this enrollment. The next reachable agent check-in receives a terminal response.' : 'Re-enable this enrollment so its agent may check in again.'}>
               <Button size="small" danger={row.enabled} icon={<PoweroffOutlined />} loading={enrollmentStateMutation.isPending} onClick={() => requestEnrollmentStateChange(row, !row.enabled)}>{row.enabled ? 'Disable' : 'Enable'}</Button>
             </Tooltip>
@@ -345,12 +505,24 @@ export default function FleetPage() {
         );
       },
     },
-  ], [enrollmentStateMutation.isPending, openInstaller, requestEnrollmentStateChange, requestOfficialUpdate, updateMutation.isPending]);
+  ], [enrollmentStateMutation.isPending, openInstaller, requestEnrollmentStateChange, requestLocalRecovery, requestOfficialUpdate, reviewVerifiedUpdate, updateMutation.isPending, updateRecoveryMutation.isPending, updateReviewMutation.isPending]);
+
+  const cohortRowSelection = useMemo(() => ({
+    selectedRowKeys: selectedCohortIDs,
+    preserveSelectedRowKeys: false,
+    onChange: (keys: Key[]) => {
+      const selected = keys.map(Number).filter((id) => cohortSelectableIDs.has(id)).slice(0, 5);
+      setSelectedCohortIDs(selected);
+    },
+    getCheckboxProps: (row: FleetEnrollment) => ({
+      disabled: !cohortSelectableIDs.has(row.id) || (!selectedCohortIDs.includes(row.id) && selectedCohortIDs.length >= 5),
+    }),
+  }), [cohortSelectableIDs, selectedCohortIDs]);
 
   const stats = useMemo<StatItem[]>(() => {
     const online = enrollments.filter((row) => row.status === 'online').length;
     const pendingInstall = enrollments.filter((row) => !row.agentId && row.status === 'pending').length;
-    const activeUpdates = enrollments.filter((row) => row.update?.status === 'pending' || row.update?.status === 'accepted').length;
+    const activeUpdates = enrollments.filter((row) => updateIsActive(row.update?.status)).length;
     return [
       { key: 'agents', icon: <CloudServerOutlined />, tone: 'primary', label: 'Fleet enrollments', value: String(enrollments.length) },
       { key: 'online', icon: <CheckCircleOutlined />, tone: 'success', label: 'Online agents', value: String(online) },
@@ -382,7 +554,7 @@ export default function FleetPage() {
                   <PageHeader
                     eyebrow="NODE CONTROL PLANE"
                     title={t('menu.fleet', 'Fleet')}
-                    subtitle="Create a local one-time installer, then stage verified official-release updates one agent at a time."
+                    subtitle="Stage one official-release canary through restart attestation and explicit health review, then manually select later cohorts of at most five agents."
                     actions={<Space><Button icon={<ReloadOutlined />} loading={enrollmentQuery.isFetching} onClick={() => enrollmentQuery.refetch()}>{t('refresh')}</Button><Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>New enrollment</Button></Space>}
                   />
                   <Alert
@@ -393,12 +565,29 @@ export default function FleetPage() {
                     title="Fleet never connects to a node over SSH. Installation is a reviewed local script; updates are official-release-only and require a recent superadmin authentication."
                     style={{ marginBottom: 16 }}
                   />
+                  <Card size="small" className="phoenix-rise phoenix-rise-2" style={{ marginBottom: 16 }}>
+                    {reviewedCanary?.update ? (
+                      <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
+                        <Space orientation="vertical" size={1}>
+                          <Typography.Text strong>Later update cohort</Typography.Text>
+                          <Typography.Text type="secondary">Initial canary {reviewedCanary.name} was reviewed for {reviewedCanary.update.releaseTag}. Select one to five eligible {reviewedCanary.update.architecture} agents with the table checkboxes; nothing is selected automatically.</Typography.Text>
+                        </Space>
+                        <Button type="primary" icon={<CloudDownloadOutlined />} disabled={selectedCohortIDs.filter((id) => cohortSelectableIDs.has(id)).length < 1} loading={updateCohortMutation.isPending} onClick={requestOfficialUpdateCohort}>Queue selected cohort ({selectedCohortIDs.filter((id) => cohortSelectableIDs.has(id)).length}/5)</Button>
+                      </Space>
+                    ) : (
+                      <Space orientation="vertical" size={1}>
+                        <Typography.Text strong>Later update cohort locked</Typography.Text>
+                        <Typography.Text type="secondary">Queue one canary, wait for the authenticated post-restart verification, and record the operator review before a later cohort can be selected.</Typography.Text>
+                      </Space>
+                    )}
+                  </Card>
                   <StatStrip size={isMobile ? 'compact' : 'default'} items={stats} />
                   <Card className="phoenix-table-card phoenix-rise phoenix-rise-3" style={{ marginTop: 16 }}>
                     <Table<FleetEnrollment>
                       dataSource={enrollments}
                       columns={columns}
                       rowKey="id"
+                      rowSelection={cohortRowSelection}
                       loading={enrollmentQuery.isFetching}
                       pagination={false}
                       scroll={{ x: 1040 }}
