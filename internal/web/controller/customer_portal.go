@@ -32,6 +32,7 @@ func NewCustomerPortalController(g *gin.RouterGroup) *CustomerPortalController {
 	g.GET("/api/portal/me", a.me)
 	g.POST("/api/portal/orders", a.createOrder)
 	g.GET("/api/portal/orders", a.listOrders)
+	g.GET("/api/portal/receipts", a.listReceipts)
 	g.GET("/api/portal/services", a.listServices)
 	g.GET("/api/portal/services/:id/links", a.serviceLinks)
 	g.GET("/api/portal/notifications/endpoints", a.listNotificationEndpoints)
@@ -39,6 +40,10 @@ func NewCustomerPortalController(g *gin.RouterGroup) *CustomerPortalController {
 	g.POST("/api/portal/notifications/endpoints/:id/verify", a.verifyNotificationEndpoint)
 	g.POST("/api/portal/notifications/endpoints/:id/delete", a.deleteNotificationEndpoint)
 	g.GET("/api/portal/notifications/deliveries", a.listNotificationDeliveries)
+	g.GET("/api/portal/support", a.listSupport)
+	g.POST("/api/portal/support", a.createSupport)
+	g.GET("/api/portal/support/:id", a.getSupport)
+	g.POST("/api/portal/support/:id/reply", a.replySupport)
 	g.POST("/api/portal/logout", a.logout)
 	return a
 }
@@ -118,6 +123,15 @@ func (a *CustomerPortalController) listOrders(c *gin.Context) {
 	}
 	orders, err := a.shop.ListOrders(account.ID, 50)
 	jsonObj(c, orders, err)
+}
+
+func (a *CustomerPortalController) listReceipts(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	rows, err := a.shop.ListCustomerReceipts(account.ID)
+	jsonObj(c, rows, err)
 }
 
 func (a *CustomerPortalController) listServices(c *gin.Context) {
@@ -209,6 +223,64 @@ func (a *CustomerPortalController) listNotificationDeliveries(c *gin.Context) {
 	}
 	rows, err := a.notifier.ListDeliveries(account.ID, 50)
 	jsonObj(c, rows, err)
+}
+
+func (a *CustomerPortalController) listSupport(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	rows, err := (service.CustomerSupportService{}).List(account.ID)
+	jsonObj(c, rows, err)
+}
+func (a *CustomerPortalController) createSupport(c *gin.Context) {
+	account, session, ok := a.session(c)
+	if !ok || !a.sameOriginCSRF(c, session) {
+		return
+	}
+	var form struct {
+		Subject string `json:"subject"`
+		Message string `json:"message"`
+	}
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid support request"})
+		return
+	}
+	row, err := (service.CustomerSupportService{}).Create(account.ID, form.Subject, form.Message)
+	jsonObj(c, row, err)
+}
+func (a *CustomerPortalController) getSupport(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid support ticket"})
+		return
+	}
+	row, err := (service.CustomerSupportService{}).Get(account.ID, id)
+	jsonObj(c, row, err)
+}
+func (a *CustomerPortalController) replySupport(c *gin.Context) {
+	account, session, ok := a.session(c)
+	if !ok || !a.sameOriginCSRF(c, session) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid support ticket"})
+		return
+	}
+	var form struct {
+		Message string `json:"message"`
+	}
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid support reply"})
+		return
+	}
+	row, err := (service.CustomerSupportService{}).ReplyCustomer(account.ID, id, form.Message)
+	jsonObj(c, row, err)
 }
 
 func (a *CustomerPortalController) logout(c *gin.Context) {

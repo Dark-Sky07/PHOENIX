@@ -17,6 +17,7 @@ type CommercialController struct {
 	shop     service.ShopProductService
 	notifier service.NotifierService
 	addons   service.AddonCatalogService
+	support  service.CustomerSupportService
 }
 
 func NewCommercialController(g *gin.RouterGroup) *CommercialController {
@@ -35,6 +36,9 @@ func NewCommercialController(g *gin.RouterGroup) *CommercialController {
 	g.POST("/addons/releases", a.publishRelease)
 	g.GET("/addons/installations", a.installations)
 	g.POST("/addons/releases/:id/installation", a.setInstallation)
+	g.GET("/support", a.listSupport)
+	g.POST("/support/:id/reply", a.replySupport)
+	g.POST("/support/:id/close", a.closeSupport)
 	return a
 }
 
@@ -181,4 +185,37 @@ func (a *CommercialController) setInstallation(c *gin.Context) {
 	}
 	row, err := a.addons.SetInstallation(id, form.Enabled)
 	jsonObj(c, row, err)
+}
+
+func (a *CommercialController) listSupport(c *gin.Context) {
+	rows, err := a.support.ListAdmin(200)
+	jsonObj(c, rows, err)
+}
+func (a *CommercialController) replySupport(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	id, ok := commercialID(c)
+	if !ok {
+		return
+	}
+	var form struct {
+		Message string `json:"message"`
+	}
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid support reply"})
+		return
+	}
+	row, err := a.support.ReplyAdmin(id, form.Message)
+	jsonObj(c, row, err)
+}
+func (a *CommercialController) closeSupport(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	id, ok := commercialID(c)
+	if !ok {
+		return
+	}
+	jsonMsg(c, "", a.support.CloseAdmin(id))
 }

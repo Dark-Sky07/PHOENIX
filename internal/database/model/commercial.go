@@ -180,3 +180,26 @@ type AddonInstallation struct {
 }
 
 func (AddonInstallation) TableName() string { return "addon_installations" }
+
+// CustomerSupportTicket is intentionally separate from reseller support. A
+// customer account can see only its own thread and never becomes a panel role.
+type CustomerSupportTicket struct {
+	ID                int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	CustomerAccountID int    `json:"customerAccountId" gorm:"column:customer_account_id;index;not null"`
+	Subject           string `json:"subject" gorm:"size:160;not null"`
+	Status            string `json:"status" gorm:"size:16;not null;default:open;index"`
+	CreatedAt         int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt         int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+}
+
+func (CustomerSupportTicket) TableName() string { return "customer_support_tickets" }
+
+type CustomerSupportMessage struct {
+	ID         int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	TicketID   int    `json:"ticketId" gorm:"column:ticket_id;index;not null"`
+	SenderRole string `json:"senderRole" gorm:"column:sender_role;size:16;not null"`
+	Message    string `json:"message" gorm:"type:text;not null"`
+	CreatedAt  int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+}
+
+func (CustomerSupportMessage) TableName() string { return "customer_support_messages" }
