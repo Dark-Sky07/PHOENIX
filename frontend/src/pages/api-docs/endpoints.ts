@@ -187,6 +187,29 @@ export const sections: readonly Section[] = [
     ],
   },
 
+
+  {
+    id: 'commercial-admin',
+    title: 'Commercial administration',
+    description: 'Administrator control plane for the curated customer catalogue, fulfillment review, fixed notifier adapters, and signed declarative addon catalog. Mutations require an interactive superadmin browser session; notifier credentials are encrypted and never returned.',
+    endpoints: [
+      { method: 'GET', path: '/panel/api/commercial/products', summary: 'List all customer shop products, including inactive products.' },
+      { method: 'POST', path: '/panel/api/commercial/products', summary: 'Create a fixed-price customer product from a reviewed template. Interactive superadmin required.', body: '{\n  "slug": "starter-30",\n  "name": "Starter",\n  "templateId": 1,\n  "currency": "USD",\n  "amountMinor": 1299,\n  "active": true\n}' },
+      { method: 'POST', path: '/panel/api/commercial/products/:id', summary: 'Update one curated product. Existing orders retain their immutable snapshot. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/orders', summary: 'List customer shop order operations without exposing snapshots or customer session data.' },
+      { method: 'GET', path: '/panel/api/commercial/fulfillment/issues', summary: 'List orders whose runtime/SQL provisioning outcome requires operator reconciliation.' },
+      { method: 'GET', path: '/panel/api/commercial/notifier/providers', summary: 'List fixed Email, Telegram, and SMS adapter state. Secrets are never returned.' },
+      { method: 'POST', path: '/panel/api/commercial/notifier/providers/:channel', summary: 'Configure one closed notifier adapter (email SMTP TLS/STARTTLS, Telegram Bot API, or Twilio SMS). Recent interactive superadmin authentication required.', params: [{ name: 'channel', in: 'path', type: 'string', desc: 'email, telegram, or sms.' }] },
+      { method: 'GET', path: '/panel/api/commercial/addons/publishers', summary: 'List curated addon publisher trust anchors.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/publishers', summary: 'Register a publisher Ed25519 public key. Private keys are never accepted. Interactive superadmin required.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/publishers/:id/enabled', summary: 'Explicitly approve or revoke a publisher before releases are accepted. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/addons/releases', summary: 'List signed declarative addon releases; executable artifacts and URLs are not part of the model.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/releases', summary: 'Publish a canonical signed declarative addon manifest from an approved publisher. Interactive superadmin required.' },
+      { method: 'GET', path: '/panel/api/commercial/addons/installations', summary: 'List explicit addon approval records.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/releases/:id/installation', summary: 'Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+    ],
+  },
+
   {
     id: 'bootstrap-security',
     title: 'Bootstrap and session security',
