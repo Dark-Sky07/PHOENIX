@@ -786,3 +786,27 @@ func (AddonCatalogService) ListInstallations() ([]model.AddonInstallation, error
 	var rows []model.AddonInstallation
 	return rows, database.GetDB().Order("id DESC").Find(&rows).Error
 }
+
+// CustomerReceiptView is a payment receipt, not a tax invoice. It is derived
+// solely from immutable shop-order/payment evidence and makes no tax claim.
+type CustomerReceiptView struct {
+	Number      string `json:"number"`
+	OrderID     string `json:"orderId"`
+	PaymentID   string `json:"paymentId"`
+	AmountMinor int64  `json:"amountMinor"`
+	Currency    string `json:"currency"`
+	Gateway     string `json:"gateway"`
+	IssuedAt    int64  `json:"issuedAt"`
+}
+
+func (ShopProductService) ListCustomerReceipts(accountID int) ([]CustomerReceiptView, error) {
+	if accountID <= 0 {
+		return nil, common.NewError("invalid customer account")
+	}
+	var rows []CustomerReceiptView
+	err := database.GetDB().Table("shop_orders AS so").Select("so.public_id AS order_id, so.payment_order_id AS payment_id, so.amount_minor, so.currency, po.gateway, so.paid_at AS issued_at").Joins("JOIN payment_orders AS po ON po.order_id = so.payment_order_id").Where("so.customer_account_id = ? AND po.status = ? AND so.paid_at > 0", accountID, "completed").Order("so.id DESC").Find(&rows).Error
+	for i := range rows {
+		rows[i].Number = "PHX-" + strings.ToUpper(rows[i].OrderID)
+	}
+	return rows, err
+}

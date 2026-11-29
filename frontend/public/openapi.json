@@ -3440,6 +3440,203 @@
         }
       }
     },
+    "/api/portal/receipts": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List the authenticated customer’s payment receipts. Receipts are payment evidence, not tax invoices, and never expose another customer’s data.",
+        "operationId": "get_api_portal_receipts",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/support": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List only the authenticated customer’s support threads.",
+        "operationId": "get_api_portal_support",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Open a customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.",
+        "operationId": "post_api_portal_support",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "subject": "Need help",
+                "message": "Please help with my service."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/support/{id}": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Read one support thread only when it belongs to the current customer.",
+        "operationId": "get_api_portal_support_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/support/{id}/reply": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Reply to an open customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.",
+        "operationId": "post_api_portal_support_id_reply",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "message": "Thank you."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portal/services": {
       "get": {
         "tags": [
@@ -4191,6 +4388,118 @@
         ],
         "summary": "Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.",
         "operationId": "post_panel_api_commercial_addons_releases_id_installation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List customer support threads for operator response.",
+        "operationId": "get_panel_api_commercial_support",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support/{id}/reply": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Reply to a customer support thread and queue a generic portal notification. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_support_id_reply",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support/{id}/close": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Close a customer support thread. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_support_id_close",
         "parameters": [
           {
             "name": "id",
