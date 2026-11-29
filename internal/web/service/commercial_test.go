@@ -117,3 +117,39 @@ func TestCuratedAddonRequiresApprovedPublisherAndValidSignature(t *testing.T) {
 		t.Fatalf("SetInstallation = %+v, %v", installed, err)
 	}
 }
+
+func TestShopOrderSnapshotsPriceAndOnlyListsOwnerOrders(t *testing.T) {
+	initCommercialTestDB(t)
+	template := model.UserTemplate{Name: "shop order template", InboundIds: []int{1}}
+	if err := database.GetDB().Create(&template).Error; err != nil {
+		t.Fatal(err)
+	}
+	product, err := (ShopProductService{}).Create(&model.ShopProduct{Slug: "private-plan", Name: "Private plan", TemplateID: template.Id, Currency: "USD", AmountMinor: 1299, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := (CustomerPortalService{}).Register("owner@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := (CustomerPortalService{}).Register("other@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := (ShopProductService{}).CreateOrder(owner.ID, product.ID)
+	if err != nil || order.AmountMinor != 1299 || order.PaymentID == "" || order.OrderID == "" || order.Status != "pending_payment" {
+		t.Fatalf("CreateOrder = %+v, %v", order, err)
+	}
+	// Changing the product price later is not allowed to mutate the pending order.
+	if err := database.GetDB().Model(product).Update("amount_minor", 9999).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerOrders, err := (ShopProductService{}).ListOrders(owner.ID, 10)
+	if err != nil || len(ownerOrders) != 1 || ownerOrders[0].AmountMinor != 1299 {
+		t.Fatalf("owner orders = %+v, %v", ownerOrders, err)
+	}
+	otherOrders, err := (ShopProductService{}).ListOrders(other.ID, 10)
+	if err != nil || len(otherOrders) != 0 {
+		t.Fatalf("other orders = %+v, %v", otherOrders, err)
+	}
+}
