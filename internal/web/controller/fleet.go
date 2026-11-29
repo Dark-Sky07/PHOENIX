@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -39,6 +41,7 @@ func (a *FleetController) initRouter(g *gin.RouterGroup) {
 	g.GET("/enrollments", a.listEnrollments)
 	g.POST("/enrollments", a.createEnrollment)
 	g.POST("/enrollments/:id/installer", a.createEnrollmentInstaller)
+	g.POST("/enrollments/update/cohort", a.requestEnrollmentUpdateCohort)
 	g.POST("/enrollments/:id/update", a.requestEnrollmentUpdate)
 	g.POST("/enrollments/:id/update/recover", a.requestEnrollmentRecovery)
 	g.POST("/enrollments/:id/update/review", a.reviewEnrollmentUpdate)
@@ -226,6 +229,43 @@ func (a *FleetController) createEnrollmentInstaller(c *gin.Context) {
 	}
 	row, err := a.fleet.CreateEnrollmentInstaller(id, in)
 	jsonObj(c, row, err)
+}
+
+// requestEnrollmentUpdateCohort queues only the agents explicitly named in a
+// bounded JSON list. The service inherits its release identity solely from a
+// reviewed healthy canary; it accepts no artifact or execution controls.
+func (a *FleetController) requestEnrollmentUpdateCohort(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	// Keep the later-stage selection contract closed. Unlike ordinary Fleet
+	// forms, this JSON object has one field only, so an accidental future field
+	// cannot become a covert update-artifact or execution channel.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	in, err := decodeFleetUpdateCohortInput(c.Request.Body)
+	if err != nil {
+		jsonMsg(c, "invalid fleet update cohort", err)
+		return
+	}
+	row, err := a.fleet.RequestEnrollmentUpdateCohort(in)
+	jsonObj(c, row, err)
+}
+
+func decodeFleetUpdateCohortInput(body io.Reader) (service.FleetUpdateCohortInput, error) {
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
+	var in service.FleetUpdateCohortInput
+	if err := decoder.Decode(&in); err != nil {
+		return service.FleetUpdateCohortInput{}, err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return service.FleetUpdateCohortInput{}, errors.New("fleet update cohort has trailing JSON")
+		}
+		return service.FleetUpdateCohortInput{}, err
+	}
+	return in, nil
 }
 
 func (a *FleetController) requestEnrollmentUpdate(c *gin.Context) {

@@ -91,10 +91,12 @@ Authenticated administrator endpoints are mounted below `/panel/api/fleet`:
 * `POST /templates/:id/rollback` moves explicitly requested enrolled agents to
   a prior revision.
 * `GET/POST /enrollments`, `POST /enrollments/:id/installer`,
-  `POST /enrollments/:id/update`, `POST /enrollments/:id/update/recover`,
-  `POST /enrollments/:id/update/review`, `POST /enrollments/:id/rotate`, and
+  `POST /enrollments/:id/update`, `POST /enrollments/update/cohort`,
+  `POST /enrollments/:id/update/recover`, `POST /enrollments/:id/update/review`,
+  `POST /enrollments/:id/rotate`, and
   `POST /enrollments/:id/disable` manage the agent lifecycle. The update,
-  recovery, and review routes are bodyless enum-only actions: none accepts an
+  recovery, and review routes are bodyless enum-only actions. The cohort route
+  accepts only its explicit bounded enrollment ID selection. None accepts an
   artifact, URL, filesystem path, command, script, argument, environment, or
   version selection. Create and rotate responses contain the plaintext
   bootstrap/agent credential exactly once; later reads only expose
@@ -172,9 +174,17 @@ canary operation. The control plane will not queue another enrollment while a
 canary is active, failed/unresolved, or healthy but not explicitly reviewed.
 After a `verified` or `recovered` health state, a recent superadmin must call
 `POST /enrollments/:id/update/review`; that records review only and never
-selects or starts a subsequent node. The next node remains a separate explicit
-operator action. Broader cohorts are deferred; when added they will be capped
-at five explicitly selected agents and retain this review gate.
+selects or starts a subsequent node. A later stage uses
+`POST /enrollments/update/cohort` with exactly one explicit `enrollmentIds`
+list of one to five agents. The endpoint accepts no release or execution
+fields: it finds a reviewed healthy **initial** canary, requires every selected
+agent to declare that canary's architecture, and copies only the canary's
+already pinned tag and SHA-256. It does not resolve a newer release. Repeating
+the same selection returns the durable existing cohort instead of selecting or
+updating any additional agent. Every cohort member must independently reach a
+healthy post-restart state and receive explicit review before another cohort
+can be selected; a failed or legacy-unverified member blocks later selection
+until it is explicitly retried or locally recovered.
 
 When queued, the panel resolves the latest official numeric release **once**
 and durably records its release tag, the agent's pre-update reported version,

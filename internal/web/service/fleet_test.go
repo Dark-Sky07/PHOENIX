@@ -95,6 +95,39 @@ func installerBootstrapToken(t *testing.T, script string) string {
 	return value[:end]
 }
 
+func enrollFleetOfficialUpdateTestAgent(t *testing.T, svc FleetService, name, agentID string) (*FleetEnrollmentCreateResult, *AgentEnrollResponse) {
+	t.Helper()
+	created, err := svc.CreateEnrollment(FleetEnrollmentInput{Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled, err := svc.AgentEnroll(context.Background(), AgentEnrollRequest{
+		BootstrapToken: created.BootstrapToken,
+		AgentID:        agentID,
+		Version:        "phoenix-agent/5.9.52-phoenix",
+		Capabilities:   json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return created, enrolled
+}
+
+func reportFleetOfficialUpdate(t *testing.T, svc FleetService, credential, agentID string, requestedAt int64, status, version string) {
+	t.Helper()
+	report := &AgentUpdateReport{RequestedAt: requestedAt, Status: status}
+	if status == "failed" || status == "recovery_failed" {
+		report.Error = "bounded test failure"
+	}
+	_, err := svc.AgentCheckIn(context.Background(), credential, AgentCheckInRequest{
+		AgentID: agentID, Version: version, Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
+		Update: report,
+	})
+	if err != nil {
+		t.Fatalf("update report %q: %v", status, err)
+	}
+}
+
 func TestFleetOfficialReleaseUpdateRequiresPostRestartAttestationAndReview(t *testing.T) {
 	initPhaseBTestDB(t)
 	oldResolver := fleetOfficialUpdateResolver
@@ -180,6 +213,125 @@ func TestFleetOfficialReleaseUpdateRequiresPostRestartAttestationAndReview(t *te
 	disabled, err := svc.SetEnrollmentEnabled(created.Enrollment.ID, false)
 	if err != nil || disabled.Update == nil || disabled.Update.Status != "cancelled" {
 		t.Fatalf("disabling enrollment did not cancel pending update: (%+v, %v)", disabled, err)
+	}
+}
+
+func TestFleetOfficialReleaseUpdateCohortIsExplicitBoundedAndRecoverable(t *testing.T) {
+	initPhaseBTestDB(t)
+	oldResolver := fleetOfficialUpdateResolver
+	fleetOfficialUpdateResolver = func(_ context.Context, architecture string) (fleetOfficialUpdate, error) {
+		if architecture != "amd64" {
+			t.Fatalf("unexpected release architecture: %q", architecture)
+		}
+		return fleetOfficialUpdate{ReleaseTag: "v5.9.53-phoenix", Architecture: architecture, ArchiveSHA256: strings.Repeat("b", 64)}, nil
+	}
+	t.Cleanup(func() { fleetOfficialUpdateResolver = oldResolver })
+
+	const (
+		cohortCanaryAgentID = "test-agent-cohort-canary"
+		cohortFirstAgentID  = "test-agent-cohort-first"
+		cohortSecondAgentID = "test-agent-cohort-second"
+		cohortThirdAgentID  = "test-agent-cohort-third"
+		cohortFourthAgentID = "test-agent-cohort-fourth"
+		cohortArmAgentID    = "test-agent-cohort-arm"
+	)
+	svc := FleetService{}
+	canary, canaryAgent := enrollFleetOfficialUpdateTestAgent(t, svc, "cohort-canary", cohortCanaryAgentID)
+	first, firstAgent := enrollFleetOfficialUpdateTestAgent(t, svc, "cohort-first", cohortFirstAgentID)
+	second, secondAgent := enrollFleetOfficialUpdateTestAgent(t, svc, "cohort-second", cohortSecondAgentID)
+	third, thirdAgent := enrollFleetOfficialUpdateTestAgent(t, svc, "cohort-third", cohortThirdAgentID)
+	fourth, _ := enrollFleetOfficialUpdateTestAgent(t, svc, "cohort-fourth", cohortFourthAgentID)
+
+	if _, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{first.Enrollment.ID}}); err == nil {
+		t.Fatal("cohort was accepted without a reviewed initial canary")
+	}
+	queuedCanary, err := svc.RequestEnrollmentUpdate(canary.Enrollment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportFleetOfficialUpdate(t, svc, canaryAgent.Credential, cohortCanaryAgentID, queuedCanary.RequestedAt, "restart_pending", "phoenix-agent/5.9.52-phoenix")
+	reportFleetOfficialUpdate(t, svc, canaryAgent.Credential, cohortCanaryAgentID, queuedCanary.RequestedAt, "confirmed", "phoenix-agent/5.9.53-phoenix")
+	if _, err := svc.ReviewEnrollmentUpdate(canary.Enrollment.ID); err != nil {
+		t.Fatalf("could not review initial canary: %v", err)
+	}
+	arm, err := svc.CreateEnrollment(FleetEnrollmentInput{Name: "cohort-arm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AgentEnroll(context.Background(), AgentEnrollRequest{
+		BootstrapToken: arm.BootstrapToken, AgentID: cohortArmAgentID, Version: "phoenix-agent/5.9.52-phoenix",
+		Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"arm64"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{arm.Enrollment.ID}}); err == nil {
+		t.Fatal("cohort accepted an agent without the reviewed canary architecture")
+	}
+
+	selection := []int{third.Enrollment.ID, first.Enrollment.ID, second.Enrollment.ID}
+	cohort, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: selection})
+	if err != nil {
+		t.Fatalf("could not select explicit cohort: %v", err)
+	}
+	if cohort.CohortID == "" || cohort.CanaryEnrollmentID != canary.Enrollment.ID || cohort.ReleaseTag != queuedCanary.ReleaseTag || cohort.Architecture != "amd64" || len(cohort.EnrollmentIDs) != 3 || len(cohort.Updates) != 3 {
+		t.Fatalf("cohort selection = %+v", cohort)
+	}
+	if cohort.EnrollmentIDs[0] != first.Enrollment.ID || cohort.EnrollmentIDs[1] != second.Enrollment.ID || cohort.EnrollmentIDs[2] != third.Enrollment.ID {
+		t.Fatalf("cohort IDs were not canonicalized: %+v", cohort.EnrollmentIDs)
+	}
+	for _, update := range cohort.Updates {
+		if update.Status != "pending" || update.CohortID != cohort.CohortID || update.CanaryEnrollmentID != canary.Enrollment.ID || update.ReleaseTag != queuedCanary.ReleaseTag || update.ArchiveSHA256 != strings.Repeat("b", 64) {
+			t.Fatalf("unbound cohort update = %+v", update)
+		}
+	}
+	idempotent, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{first.Enrollment.ID, second.Enrollment.ID, third.Enrollment.ID}})
+	if err != nil || idempotent.CohortID != cohort.CohortID || idempotent.Updates[0].RequestedAt != cohort.Updates[0].RequestedAt {
+		t.Fatalf("identical cohort selection was not idempotent: (%+v, %v)", idempotent, err)
+	}
+	if _, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{fourth.Enrollment.ID}}); err == nil {
+		t.Fatal("another cohort was accepted while the selected cohort was active")
+	}
+	if _, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{canary.Enrollment.ID}}); err == nil {
+		t.Fatal("initial canary was accepted as a later cohort target")
+	}
+	if _, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{first.Enrollment.ID, second.Enrollment.ID, third.Enrollment.ID, fourth.Enrollment.ID, canary.Enrollment.ID, 999}}); err == nil {
+		t.Fatal("cohort larger than five was accepted")
+	}
+
+	reportFleetOfficialUpdate(t, svc, firstAgent.Credential, cohortFirstAgentID, cohort.Updates[0].RequestedAt, "failed", "phoenix-agent/5.9.52-phoenix")
+	for _, target := range []struct {
+		agent       *AgentEnrollResponse
+		id          string
+		requestedAt int64
+	}{
+		{secondAgent, cohortSecondAgentID, cohort.Updates[1].RequestedAt},
+		{thirdAgent, cohortThirdAgentID, cohort.Updates[2].RequestedAt},
+	} {
+		reportFleetOfficialUpdate(t, svc, target.agent.Credential, target.id, target.requestedAt, "restart_pending", "phoenix-agent/5.9.52-phoenix")
+		reportFleetOfficialUpdate(t, svc, target.agent.Credential, target.id, target.requestedAt, "confirmed", "phoenix-agent/5.9.53-phoenix")
+	}
+	if _, err := svc.ReviewEnrollmentUpdate(second.Enrollment.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReviewEnrollmentUpdate(third.Enrollment.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{fourth.Enrollment.ID}}); err == nil {
+		t.Fatal("later cohort was accepted while a prior cohort failure was unresolved")
+	}
+
+	recovery, err := svc.RequestEnrollmentRecovery(first.Enrollment.ID)
+	if err != nil {
+		t.Fatalf("could not request failed cohort-member recovery: %v", err)
+	}
+	reportFleetOfficialUpdate(t, svc, firstAgent.Credential, cohortFirstAgentID, recovery.RequestedAt, "recovery_accepted", "phoenix-agent/5.9.52-phoenix")
+	reportFleetOfficialUpdate(t, svc, firstAgent.Credential, cohortFirstAgentID, recovery.RequestedAt, "recovery_restart_pending", "phoenix-agent/5.9.52-phoenix")
+	reportFleetOfficialUpdate(t, svc, firstAgent.Credential, cohortFirstAgentID, recovery.RequestedAt, "recovered", "phoenix-agent/5.9.52-phoenix")
+	if _, err := svc.ReviewEnrollmentUpdate(first.Enrollment.ID); err != nil {
+		t.Fatalf("could not review recovered cohort member: %v", err)
+	}
+	if _, err := svc.RequestEnrollmentUpdateCohort(FleetUpdateCohortInput{EnrollmentIDs: []int{fourth.Enrollment.ID}}); err != nil {
+		t.Fatalf("explicit later cohort was blocked after every prior member was healthy and reviewed: %v", err)
 	}
 }
 

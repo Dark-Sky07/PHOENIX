@@ -133,6 +133,27 @@ type FleetAgentUpdateView struct {
 	RecoveryRequestedAt int64  `json:"recoveryRequestedAt,omitempty"`
 	RecoveryAttemptedAt int64  `json:"recoveryAttemptedAt,omitempty"`
 	RecoveredAt         int64  `json:"recoveredAt,omitempty"`
+	CohortID            string `json:"cohortId,omitempty"`
+	CanaryEnrollmentID  int    `json:"canaryEnrollmentId,omitempty"`
+}
+
+// FleetUpdateCohortInput accepts only the explicit agents an operator selected
+// for one later rollout stage. It has no release, URL, binary, path, command,
+// script, argument, environment, or artifact field: those are inherited only
+// from a previously reviewed healthy initial canary.
+type FleetUpdateCohortInput struct {
+	EnrollmentIDs []int `json:"enrollmentIds"`
+}
+
+// FleetUpdateCohortResult is durable selection evidence for one bounded later
+// stage. Each update remains independently attested and reviewed.
+type FleetUpdateCohortResult struct {
+	CohortID           string                 `json:"cohortId"`
+	CanaryEnrollmentID int                    `json:"canaryEnrollmentId"`
+	ReleaseTag         string                 `json:"releaseTag"`
+	Architecture       string                 `json:"architecture"`
+	EnrollmentIDs      []int                  `json:"enrollmentIds"`
+	Updates            []FleetAgentUpdateView `json:"updates"`
 }
 
 type FleetAssignmentView struct {
@@ -655,9 +676,15 @@ func (FleetService) RequestEnrollmentUpdate(id int) (*FleetAgentUpdateView, erro
 	deadline := now.Add(fleetUpdateAckDeadline)
 	var row model.FleetAgentEnrollment
 	if err := database.GetDB().Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
+		rows, err := lockFleetEnrollmentRows(tx)
+		if err != nil {
 			return err
 		}
+		selected := findFleetEnrollment(rows, id)
+		if selected == nil {
+			return gorm.ErrRecordNotFound
+		}
+		row = *selected
 		if !row.Enabled || row.AgentID == nil || *row.AgentID == "" {
 			return common.NewError("fleet agent must be enrolled and enabled before it can be updated")
 		}
@@ -672,7 +699,7 @@ func (FleetService) RequestEnrollmentUpdate(id int) (*FleetAgentUpdateView, erro
 		if fleetUpdateActive(row.UpdateStatus) {
 			return common.NewError("fleet agent already has an update in progress")
 		}
-		if err := requireReviewedFleetCanary(tx, row.ID); err != nil {
+		if err := requireReviewedFleetCanary(rows, map[int]struct{}{row.ID: {}}); err != nil {
 			return err
 		}
 		return tx.Model(&row).Updates(map[string]any{
@@ -692,6 +719,8 @@ func (FleetService) RequestEnrollmentUpdate(id int) (*FleetAgentUpdateView, erro
 			"update_recovery_requested_at": 0,
 			"update_recovery_attempted_at": 0,
 			"update_recovered_at":          0,
+			"update_cohort_id":             "",
+			"update_canary_enrollment_id":  row.ID,
 		}).Error
 	}); err != nil {
 		return nil, err
@@ -701,6 +730,129 @@ func (FleetService) RequestEnrollmentUpdate(id int) (*FleetAgentUpdateView, erro
 	}
 	view := fleetAgentUpdateView(&row)
 	return &view, nil
+}
+
+// RequestEnrollmentUpdateCohort queues one explicit later cohort of at most
+// five agents. The only accepted input is the selected enrollment IDs. Its
+// pinned release identity and digest are copied from a reviewed healthy initial
+// canary with the same declared architecture; this method never resolves a new
+// release or accepts any artifact, URL, path, command, arguments, or script.
+func (FleetService) RequestEnrollmentUpdateCohort(in FleetUpdateCohortInput) (*FleetUpdateCohortResult, error) {
+	ids, err := normalizeFleetUpdateCohortIDs(in.EnrollmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	cohortID, err := fleetRandomToken()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	deadline := now.Add(fleetUpdateAckDeadline)
+	var result FleetUpdateCohortResult
+	if err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		rows, err := lockFleetEnrollmentRows(tx)
+		if err != nil {
+			return err
+		}
+		selected := make(map[int]*model.FleetAgentEnrollment, len(ids))
+		for _, id := range ids {
+			row := findFleetEnrollment(rows, id)
+			if row == nil {
+				return common.NewError("one or more fleet enrollments do not exist")
+			}
+			selected[id] = row
+		}
+
+		architecture, err := cohortUpdateArchitecture(selected, ids)
+		if err != nil {
+			return err
+		}
+		canary := reviewedFleetUpdateCanary(rows, selected, architecture)
+		if canary == nil {
+			return common.NewError("a reviewed healthy initial canary with the same pinned architecture is required before selecting a cohort")
+		}
+		if err := validateFleetPinnedUpdate(canary.UpdateReleaseTag, canary.UpdateArchitecture, canary.UpdateArchiveSHA256); err != nil {
+			return common.NewError("reviewed canary has invalid pinned official-release evidence")
+		}
+
+		// A browser or network retry of the exact selection is safe: it returns
+		// the already persisted cohort rather than creating another rollout.
+		if existing, ok := existingFleetUpdateCohort(rows, ids, canary); ok {
+			result = existing
+			return nil
+		}
+		if err := requireReviewedFleetCanary(rows, mapFromFleetIDs(ids)); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			row := selected[id]
+			if fleetUpdateActive(row.UpdateStatus) {
+				return common.NewError("one or more selected fleet agents already has an update in progress")
+			}
+			if (row.UpdateStatus == "verified" || row.UpdateStatus == "recovered") && row.UpdateReviewedAt > 0 && row.UpdateReleaseTag == canary.UpdateReleaseTag {
+				return common.NewError("a selected fleet agent already has a reviewed healthy update for this pinned release")
+			}
+		}
+
+		updates := make([]FleetAgentUpdateView, 0, len(ids))
+		for _, id := range ids {
+			row := selected[id]
+			values := map[string]any{
+				"update_requested_at":          now.UnixMilli(),
+				"update_deadline_at":           deadline.UnixMilli(),
+				"update_status":                "pending",
+				"update_release_tag":           canary.UpdateReleaseTag,
+				"update_previous_version":      trimBounded(row.Version, 128),
+				"update_architecture":          canary.UpdateArchitecture,
+				"update_archive_sha256":        canary.UpdateArchiveSHA256,
+				"update_error":                 "",
+				"update_attempted_at":          0,
+				"update_applied_at":            0,
+				"update_last_report_at":        0,
+				"update_verified_at":           0,
+				"update_reviewed_at":           0,
+				"update_recovery_requested_at": 0,
+				"update_recovery_attempted_at": 0,
+				"update_recovered_at":          0,
+				"update_cohort_id":             cohortID,
+				"update_canary_enrollment_id":  canary.ID,
+			}
+			update := tx.Model(row).Where("id = ?", row.ID).Updates(values)
+			if update.Error != nil {
+				return update.Error
+			}
+			if update.RowsAffected != 1 {
+				return common.NewError("fleet enrollment changed while selecting update cohort; try again")
+			}
+			row.UpdateRequestedAt = now.UnixMilli()
+			row.UpdateDeadlineAt = deadline.UnixMilli()
+			row.UpdateStatus = "pending"
+			row.UpdateReleaseTag = canary.UpdateReleaseTag
+			row.UpdatePreviousVersion = trimBounded(row.Version, 128)
+			row.UpdateArchitecture = canary.UpdateArchitecture
+			row.UpdateArchiveSHA256 = canary.UpdateArchiveSHA256
+			row.UpdateError = ""
+			row.UpdateAttemptedAt = 0
+			row.UpdateAppliedAt = 0
+			row.UpdateLastReportAt = 0
+			row.UpdateVerifiedAt = 0
+			row.UpdateReviewedAt = 0
+			row.UpdateRecoveryRequestedAt = 0
+			row.UpdateRecoveryAttemptedAt = 0
+			row.UpdateRecoveredAt = 0
+			row.UpdateCohortID = cohortID
+			row.UpdateCanaryEnrollmentID = canary.ID
+			updates = append(updates, fleetAgentUpdateView(row))
+		}
+		result = FleetUpdateCohortResult{
+			CohortID: cohortID, CanaryEnrollmentID: canary.ID, ReleaseTag: canary.UpdateReleaseTag,
+			Architecture: canary.UpdateArchitecture, EnrollmentIDs: append([]int(nil), ids...), Updates: updates,
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // RequestEnrollmentRecovery queues a local-backup-only recovery for the same
@@ -782,12 +934,43 @@ func fleetUpdateActive(status string) bool {
 	}
 }
 
-func requireReviewedFleetCanary(tx *gorm.DB, selectingID int) error {
+// lockFleetEnrollmentRows acquires one stable lock order for every mutation
+// that selects update targets. This prevents two concurrent operator actions
+// from both passing the global canary gate before either has stored its choice.
+func lockFleetEnrollmentRows(tx *gorm.DB) ([]model.FleetAgentEnrollment, error) {
 	var rows []model.FleetAgentEnrollment
-	if err := tx.Where("id <> ? AND update_requested_at > ?", selectingID, 0).Find(&rows).Error; err != nil {
-		return err
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id asc").Find(&rows).Error; err != nil {
+		return nil, err
 	}
+	return rows, nil
+}
+
+func findFleetEnrollment(rows []model.FleetAgentEnrollment, id int) *model.FleetAgentEnrollment {
+	for i := range rows {
+		if rows[i].ID == id {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+func mapFromFleetIDs(ids []int) map[int]struct{} {
+	out := make(map[int]struct{}, len(ids))
+	for _, id := range ids {
+		out[id] = struct{}{}
+	}
+	return out
+}
+
+// requireReviewedFleetCanary blocks selection when a different rollout has
+// unfinished, failed, legacy-unverified, or unreviewed healthy evidence.
+// Excluded IDs are the explicitly selected retry targets only; they never
+// cause another agent to be auto-selected or updated.
+func requireReviewedFleetCanary(rows []model.FleetAgentEnrollment, excluded map[int]struct{}) error {
 	for _, row := range rows {
+		if _, selecting := excluded[row.ID]; selecting || row.UpdateRequestedAt == 0 {
+			continue
+		}
 		if fleetUpdateActive(row.UpdateStatus) {
 			return common.NewError("another fleet update canary is still active")
 		}
@@ -799,6 +982,97 @@ func requireReviewedFleetCanary(tx *gorm.DB, selectingID int) error {
 		case "failed", "recovery_failed", "installed", "cancelled":
 			return common.NewError("the previous fleet canary must be retried or locally recovered before selecting another agent")
 		}
+	}
+	return nil
+}
+
+func normalizeFleetUpdateCohortIDs(raw []int) ([]int, error) {
+	if len(raw) < 1 || len(raw) > 5 {
+		return nil, common.NewError("select between 1 and 5 fleet enrollments for an update cohort")
+	}
+	return uniquePositiveIDs(raw)
+}
+
+func cohortUpdateArchitecture(selected map[int]*model.FleetAgentEnrollment, ids []int) (string, error) {
+	architecture := ""
+	for _, id := range ids {
+		row := selected[id]
+		if !row.Enabled || row.AgentID == nil || *row.AgentID == "" {
+			return "", common.NewError("every selected fleet agent must be enrolled and enabled")
+		}
+		candidate, supported := agentOfficialUpdateArchitecture(row.Capabilities)
+		if !supported {
+			return "", common.NewError("every selected fleet agent must support verified official-release updates")
+		}
+		if architecture == "" {
+			architecture = candidate
+		} else if architecture != candidate {
+			return "", common.NewError("a cohort must contain agents with the same pinned update architecture")
+		}
+	}
+	return architecture, nil
+}
+
+func reviewedFleetUpdateCanary(rows []model.FleetAgentEnrollment, selected map[int]*model.FleetAgentEnrollment, architecture string) *model.FleetAgentEnrollment {
+	var chosen *model.FleetAgentEnrollment
+	for i := range rows {
+		row := &rows[i]
+		if _, isTarget := selected[row.ID]; isTarget || (row.UpdateStatus != "verified" && row.UpdateStatus != "recovered") || row.UpdateReviewedAt == 0 || (row.UpdateVerifiedAt == 0 && row.UpdateRecoveredAt == 0) || (row.UpdateCanaryEnrollmentID != 0 && row.UpdateCanaryEnrollmentID != row.ID) || row.UpdateArchitecture != architecture {
+			continue
+		}
+		if validateFleetPinnedUpdate(row.UpdateReleaseTag, row.UpdateArchitecture, row.UpdateArchiveSHA256) != nil {
+			continue
+		}
+		if chosen == nil || row.UpdateReviewedAt > chosen.UpdateReviewedAt || row.UpdateReviewedAt == chosen.UpdateReviewedAt && row.ID > chosen.ID {
+			chosen = row
+		}
+	}
+	return chosen
+}
+
+func existingFleetUpdateCohort(rows []model.FleetAgentEnrollment, ids []int, canary *model.FleetAgentEnrollment) (FleetUpdateCohortResult, bool) {
+	if canary == nil || len(ids) == 0 {
+		return FleetUpdateCohortResult{}, false
+	}
+	cohortID := ""
+	updates := make([]FleetAgentUpdateView, 0, len(ids))
+	for _, id := range ids {
+		row := findFleetEnrollment(rows, id)
+		if row == nil || row.UpdateCohortID == "" || row.UpdateCanaryEnrollmentID != canary.ID || row.UpdateReleaseTag != canary.UpdateReleaseTag || row.UpdateArchitecture != canary.UpdateArchitecture || row.UpdateArchiveSHA256 != canary.UpdateArchiveSHA256 {
+			return FleetUpdateCohortResult{}, false
+		}
+		if cohortID == "" {
+			cohortID = row.UpdateCohortID
+		} else if cohortID != row.UpdateCohortID {
+			return FleetUpdateCohortResult{}, false
+		}
+		updates = append(updates, fleetAgentUpdateView(row))
+	}
+	members := make([]int, 0, len(ids))
+	for _, row := range rows {
+		if row.UpdateCohortID == cohortID {
+			members = append(members, row.ID)
+		}
+	}
+	if len(members) != len(ids) {
+		return FleetUpdateCohortResult{}, false
+	}
+	sort.Ints(members)
+	for i := range ids {
+		if members[i] != ids[i] {
+			return FleetUpdateCohortResult{}, false
+		}
+	}
+	return FleetUpdateCohortResult{CohortID: cohortID, CanaryEnrollmentID: canary.ID, ReleaseTag: canary.UpdateReleaseTag, Architecture: canary.UpdateArchitecture, EnrollmentIDs: append([]int(nil), ids...), Updates: updates}, true
+}
+
+func validateFleetPinnedUpdate(releaseTag, architecture, archiveSHA256 string) error {
+	if !fleetOfficialReleaseTagRE.MatchString(releaseTag) || !validFleetOfficialArchitecture(architecture) || len(archiveSHA256) != sha256.Size*2 {
+		return common.NewError("invalid pinned official-release update")
+	}
+	digest, err := hex.DecodeString(archiveSHA256)
+	if err != nil || len(digest) != sha256.Size {
+		return common.NewError("invalid pinned official-release update")
 	}
 	return nil
 }
@@ -1715,7 +1989,7 @@ func fleetAgentUpdateView(row *model.FleetAgentEnrollment) FleetAgentUpdateView 
 		Error: row.UpdateError, AttemptedAt: row.UpdateAttemptedAt, AppliedAt: row.UpdateAppliedAt,
 		LastReportAt: row.UpdateLastReportAt, VerifiedAt: row.UpdateVerifiedAt, ReviewedAt: row.UpdateReviewedAt,
 		RecoveryRequestedAt: row.UpdateRecoveryRequestedAt, RecoveryAttemptedAt: row.UpdateRecoveryAttemptedAt,
-		RecoveredAt: row.UpdateRecoveredAt,
+		RecoveredAt: row.UpdateRecoveredAt, CohortID: row.UpdateCohortID, CanaryEnrollmentID: row.UpdateCanaryEnrollmentID,
 	}
 }
 
