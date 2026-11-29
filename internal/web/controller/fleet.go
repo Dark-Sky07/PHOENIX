@@ -40,6 +40,8 @@ func (a *FleetController) initRouter(g *gin.RouterGroup) {
 	g.POST("/enrollments", a.createEnrollment)
 	g.POST("/enrollments/:id/installer", a.createEnrollmentInstaller)
 	g.POST("/enrollments/:id/update", a.requestEnrollmentUpdate)
+	g.POST("/enrollments/:id/update/recover", a.requestEnrollmentRecovery)
+	g.POST("/enrollments/:id/update/review", a.reviewEnrollmentUpdate)
 	g.POST("/enrollments/:id/rotate", a.rotateEnrollment)
 	g.POST("/enrollments/:id/disable", a.setEnrollmentEnabled)
 
@@ -236,6 +238,38 @@ func (a *FleetController) requestEnrollmentUpdate(c *gin.Context) {
 		return
 	}
 	row, err := a.fleet.RequestEnrollmentUpdate(id)
+	jsonObj(c, row, err)
+}
+
+// requestEnrollmentRecovery asks one reachable agent to restore only its
+// protected local pre-update backup. The request body is intentionally empty:
+// recovery is a fixed enum, not a channel for an artifact, URL, path, command,
+// or script.
+func (a *FleetController) requestEnrollmentRecovery(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := fleetPathID(c)
+	if err != nil {
+		jsonMsg(c, "invalid fleet enrollment id", err)
+		return
+	}
+	row, err := a.fleet.RequestEnrollmentRecovery(id)
+	jsonObj(c, row, err)
+}
+
+// reviewEnrollmentUpdate is the explicit operator gate after a healthy
+// post-restart attestation. It never selects or queues another node itself.
+func (a *FleetController) reviewEnrollmentUpdate(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := fleetPathID(c)
+	if err != nil {
+		jsonMsg(c, "invalid fleet enrollment id", err)
+		return
+	}
+	row, err := a.fleet.ReviewEnrollmentUpdate(id)
 	jsonObj(c, row, err)
 }
 

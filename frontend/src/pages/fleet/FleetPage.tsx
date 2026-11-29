@@ -41,18 +41,25 @@ import { keys } from '@/api/queryKeys';
 import { HttpUtil } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
 
-type FleetUpdateStatus = 'pending' | 'accepted' | 'installed' | 'failed' | 'cancelled' | string;
+type FleetUpdateStatus = 'pending' | 'accepted' | 'restart_pending' | 'verified' | 'failed' | 'recovery_pending' | 'recovery_accepted' | 'recovery_restart_pending' | 'recovered' | 'recovery_failed' | 'installed' | 'cancelled' | string;
 
 interface FleetAgentUpdate {
   requestedAt: number;
   deadlineAt?: number;
   status: FleetUpdateStatus;
   releaseTag?: string;
+  previousVersion?: string;
   architecture?: string;
   archiveSha256?: string;
   error?: string;
   attemptedAt?: number;
   appliedAt?: number;
+  lastReportAt?: number;
+  verifiedAt?: number;
+  reviewedAt?: number;
+  recoveryRequestedAt?: number;
+  recoveryAttemptedAt?: number;
+  recoveredAt?: number;
 }
 
 interface FleetEnrollment {
@@ -94,13 +101,29 @@ function agentSupportsOfficialUpdate(row: FleetEnrollment): boolean {
 
 function updateColor(status?: FleetUpdateStatus): 'default' | 'processing' | 'success' | 'error' | 'warning' {
   switch (status) {
-    case 'installed': return 'success';
-    case 'failed': return 'error';
+    case 'verified':
+    case 'recovered': return 'success';
+    case 'failed':
+    case 'recovery_failed': return 'error';
+    case 'installed': return 'warning';
     case 'cancelled': return 'default';
     case 'pending':
-    case 'accepted': return 'processing';
+    case 'accepted':
+    case 'restart_pending':
+    case 'recovery_pending':
+    case 'recovery_accepted':
+    case 'recovery_restart_pending': return 'processing';
     default: return 'warning';
   }
+}
+
+function updateIsActive(status?: FleetUpdateStatus): boolean {
+  return status === 'pending' || status === 'accepted' || status === 'restart_pending'
+    || status === 'recovery_pending' || status === 'recovery_accepted' || status === 'recovery_restart_pending';
+}
+
+function updateNeedsReview(update?: FleetAgentUpdate): boolean {
+  return (update?.status === 'verified' || update?.status === 'recovered') && !update.reviewedAt;
 }
 
 function formatTime(value?: number): string {
@@ -166,6 +189,14 @@ export default function FleetPage() {
   });
   const updateMutation = useMutation({
     mutationFn: (id: number) => HttpUtil.post<FleetAgentUpdate>(`/panel/api/fleet/enrollments/${id}/update`, undefined, { silent: true }),
+    onSuccess: (msg) => { if (msg?.success) invalidate(); },
+  });
+  const updateRecoveryMutation = useMutation({
+    mutationFn: (id: number) => HttpUtil.post<FleetAgentUpdate>(`/panel/api/fleet/enrollments/${id}/update/recover`, undefined, { silent: true }),
+    onSuccess: (msg) => { if (msg?.success) invalidate(); },
+  });
+  const updateReviewMutation = useMutation({
+    mutationFn: (id: number) => HttpUtil.post<FleetAgentUpdate>(`/panel/api/fleet/enrollments/${id}/update/review`, undefined, { silent: true }),
     onSuccess: (msg) => { if (msg?.success) invalidate(); },
   });
   const enrollmentStateMutation = useMutation({
@@ -260,6 +291,49 @@ export default function FleetPage() {
     });
   }, [messageApi, modal, t, updateMutation]);
 
+  const requestLocalRecovery = useCallback((row: FleetEnrollment) => {
+    modal.confirm({
+      title: `Recover ${row.name} from its local backup?`,
+      content: (
+        <Space orientation="vertical" size={4}>
+          <Typography.Text>This is an explicit recovery for this one reachable agent.</Typography.Text>
+          <Typography.Text type="secondary">The agent restores only the checksum-bound protected backup it created locally before this update. The panel sends no binary, URL, artifact, path, command, argument, environment, or script.</Typography.Text>
+          <Typography.Text type="secondary">If the updated agent cannot boot or check in, recover it locally on the node instead.</Typography.Text>
+        </Space>
+      ),
+      okText: 'Request local recovery',
+      okType: 'danger',
+      cancelText: t('cancel'),
+      onOk: async () => {
+        const msg = await updateRecoveryMutation.mutateAsync(row.id);
+        if (!msg?.success) {
+          const error = msg?.msg || 'Could not request local recovery.';
+          messageApi.error(error);
+          throw new Error(error);
+        }
+        messageApi.success(`Local-backup recovery requested for ${row.name}.`);
+      },
+    });
+  }, [messageApi, modal, t, updateRecoveryMutation]);
+
+  const reviewVerifiedUpdate = useCallback((row: FleetEnrollment) => {
+    modal.confirm({
+      title: `Review healthy canary ${row.name}?`,
+      content: 'This records your review of the authenticated post-restart version check-in. It does not update any other node; you must explicitly select the next canary after this review.',
+      okText: 'Mark health reviewed',
+      cancelText: t('cancel'),
+      onOk: async () => {
+        const msg = await updateReviewMutation.mutateAsync(row.id);
+        if (!msg?.success) {
+          const error = msg?.msg || 'Could not record the canary review.';
+          messageApi.error(error);
+          throw new Error(error);
+        }
+        messageApi.success(`Healthy canary review recorded for ${row.name}.`);
+      },
+    });
+  }, [messageApi, modal, t, updateReviewMutation]);
+
   const requestEnrollmentStateChange = useCallback((row: FleetEnrollment, enabled: boolean) => {
     const action = enabled ? 'Enable' : 'Disable';
     modal.confirm({
@@ -314,10 +388,15 @@ export default function FleetPage() {
         if (!update) return <Typography.Text type="secondary">No update requested</Typography.Text>;
         return (
           <Space orientation="vertical" size={2}>
-            <Tag color={updateColor(update.status)} icon={update.status === 'pending' || update.status === 'accepted' ? <SyncOutlined spin /> : undefined} style={{ width: 'fit-content', margin: 0 }}>{update.status}</Tag>
+            <Tag color={updateColor(update.status)} icon={updateIsActive(update.status) ? <SyncOutlined spin /> : undefined} style={{ width: 'fit-content', margin: 0 }}>{update.status}</Tag>
             {update.releaseTag && <Typography.Text code style={{ fontSize: 12 }}>{update.releaseTag} · {update.architecture}</Typography.Text>}
+            {update.previousVersion && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Local backup version {update.previousVersion}</Typography.Text>}
             {update.error && <Typography.Text type="danger" style={{ fontSize: 12 }}>{update.error}</Typography.Text>}
-            {update.deadlineAt && (update.status === 'pending' || update.status === 'accepted') && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Deadline {formatTime(update.deadlineAt)}</Typography.Text>}
+            {update.deadlineAt && updateIsActive(update.status) && !update.status.startsWith('recovery_') && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Attestation deadline {formatTime(update.deadlineAt)}</Typography.Text>}
+            {update.verifiedAt && <Typography.Text type="success" style={{ fontSize: 12 }}>Verified after restart {formatTime(update.verifiedAt)}</Typography.Text>}
+            {update.recoveredAt && <Typography.Text type="success" style={{ fontSize: 12 }}>Local backup recovered {formatTime(update.recoveredAt)}</Typography.Text>}
+            {updateNeedsReview(update) && <Typography.Text type="warning" style={{ fontSize: 12 }}>Operator review required before another canary</Typography.Text>}
+            {update.reviewedAt && <Typography.Text type="secondary" style={{ fontSize: 12 }}>Reviewed {formatTime(update.reviewedAt)}</Typography.Text>}
           </Space>
         );
       },
@@ -325,19 +404,27 @@ export default function FleetPage() {
     {
       title: 'Actions',
       align: 'right',
-      width: 350,
+      width: 430,
       render: (_value, row) => {
         const pendingInstallation = !row.agentId && row.enabled && row.status === 'pending';
-        const updateInProgress = row.update?.status === 'pending' || row.update?.status === 'accepted';
+        const updateInProgress = updateIsActive(row.update?.status);
+        const updateNeedsOperatorReview = updateNeedsReview(row.update);
+        const canRecover = row.update?.status === 'restart_pending' || row.update?.status === 'verified' || row.update?.status === 'failed' || row.update?.status === 'recovery_failed';
         const supportsUpdate = agentSupportsOfficialUpdate(row);
         return (
           <Space wrap>
             <Tooltip title={pendingInstallation ? 'Generate a reviewed script to run locally as root on the target node.' : 'Installer is available only while an enrollment is pending.'}>
               <Button size="small" icon={<CodeOutlined />} disabled={!pendingInstallation} onClick={() => openInstaller(row)}>Install</Button>
             </Tooltip>
-            <Tooltip title={supportsUpdate ? 'Queue this single enrolled agent for a pinned official-release update.' : 'This agent has not reported official-update capability. Install or update its Fleet agent first.'}>
-              <Button size="small" type="primary" icon={<CloudDownloadOutlined />} disabled={!row.enabled || !row.agentId || !supportsUpdate || updateInProgress} loading={updateMutation.isPending} onClick={() => requestOfficialUpdate(row)}>Update</Button>
+            <Tooltip title={supportsUpdate ? 'Queue this single enrolled agent for a pinned official-release update. A healthy canary must be reviewed before selecting another agent.' : 'This agent has not reported official-update capability. Install or update its Fleet agent first.'}>
+              <Button size="small" type="primary" icon={<CloudDownloadOutlined />} disabled={!row.enabled || !row.agentId || !supportsUpdate || updateInProgress || updateNeedsOperatorReview} loading={updateMutation.isPending} onClick={() => requestOfficialUpdate(row)}>Update</Button>
             </Tooltip>
+            {updateNeedsOperatorReview && <Tooltip title="Record the operator review of this healthy post-restart attestation before selecting the next canary.">
+              <Button size="small" icon={<SafetyCertificateOutlined />} loading={updateReviewMutation.isPending} onClick={() => reviewVerifiedUpdate(row)}>Review health</Button>
+            </Tooltip>}
+            {canRecover && <Tooltip title="Explicitly restore only the agent's protected local pre-update backup. This requires a reachable agent; a node that cannot boot needs local recovery.">
+              <Button size="small" danger loading={updateRecoveryMutation.isPending} onClick={() => requestLocalRecovery(row)}>Recover local backup</Button>
+            </Tooltip>}
             <Tooltip title={row.enabled ? 'Disable this enrollment. The next reachable agent check-in receives a terminal response.' : 'Re-enable this enrollment so its agent may check in again.'}>
               <Button size="small" danger={row.enabled} icon={<PoweroffOutlined />} loading={enrollmentStateMutation.isPending} onClick={() => requestEnrollmentStateChange(row, !row.enabled)}>{row.enabled ? 'Disable' : 'Enable'}</Button>
             </Tooltip>
@@ -345,12 +432,12 @@ export default function FleetPage() {
         );
       },
     },
-  ], [enrollmentStateMutation.isPending, openInstaller, requestEnrollmentStateChange, requestOfficialUpdate, updateMutation.isPending]);
+  ], [enrollmentStateMutation.isPending, openInstaller, requestEnrollmentStateChange, requestLocalRecovery, requestOfficialUpdate, reviewVerifiedUpdate, updateMutation.isPending, updateRecoveryMutation.isPending, updateReviewMutation.isPending]);
 
   const stats = useMemo<StatItem[]>(() => {
     const online = enrollments.filter((row) => row.status === 'online').length;
     const pendingInstall = enrollments.filter((row) => !row.agentId && row.status === 'pending').length;
-    const activeUpdates = enrollments.filter((row) => row.update?.status === 'pending' || row.update?.status === 'accepted').length;
+    const activeUpdates = enrollments.filter((row) => updateIsActive(row.update?.status)).length;
     return [
       { key: 'agents', icon: <CloudServerOutlined />, tone: 'primary', label: 'Fleet enrollments', value: String(enrollments.length) },
       { key: 'online', icon: <CheckCircleOutlined />, tone: 'success', label: 'Online agents', value: String(online) },
@@ -382,7 +469,7 @@ export default function FleetPage() {
                   <PageHeader
                     eyebrow="NODE CONTROL PLANE"
                     title={t('menu.fleet', 'Fleet')}
-                    subtitle="Create a local one-time installer, then stage verified official-release updates one agent at a time."
+                    subtitle="Create a local one-time installer, then stage one official-release canary through restart attestation and explicit health review."
                     actions={<Space><Button icon={<ReloadOutlined />} loading={enrollmentQuery.isFetching} onClick={() => enrollmentQuery.refetch()}>{t('refresh')}</Button><Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>New enrollment</Button></Space>}
                   />
                   <Alert

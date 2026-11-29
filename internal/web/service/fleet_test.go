@@ -95,7 +95,7 @@ func installerBootstrapToken(t *testing.T, script string) string {
 	return value[:end]
 }
 
-func TestFleetOfficialReleaseUpdateRolloutIsPinnedAndAcknowledged(t *testing.T) {
+func TestFleetOfficialReleaseUpdateRequiresPostRestartAttestationAndReview(t *testing.T) {
 	initPhaseBTestDB(t)
 	oldResolver := fleetOfficialUpdateResolver
 	fleetOfficialUpdateResolver = func(_ context.Context, architecture string) (fleetOfficialUpdate, error) {
@@ -113,7 +113,7 @@ func TestFleetOfficialReleaseUpdateRolloutIsPinnedAndAcknowledged(t *testing.T) 
 	}
 	agentID := "pa_update_agent_123456789"
 	enrolled, err := svc.AgentEnroll(context.Background(), AgentEnrollRequest{
-		BootstrapToken: created.BootstrapToken, AgentID: agentID, Version: "phoenix-agent/test",
+		BootstrapToken: created.BootstrapToken, AgentID: agentID, Version: "phoenix-agent/5.9.52-phoenix",
 		Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
 	})
 	if err != nil {
@@ -123,32 +123,157 @@ func TestFleetOfficialReleaseUpdateRolloutIsPinnedAndAcknowledged(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if queued.Status != "pending" || queued.DeadlineAt <= queued.RequestedAt || queued.ReleaseTag != "v5.9.53-phoenix" || queued.Architecture != "amd64" || queued.ArchiveSHA256 != strings.Repeat("a", 64) {
+	if queued.Status != "pending" || queued.DeadlineAt <= queued.RequestedAt || queued.ReleaseTag != "v5.9.53-phoenix" || queued.PreviousVersion != "phoenix-agent/5.9.52-phoenix" || queued.Architecture != "amd64" || queued.ArchiveSHA256 != strings.Repeat("a", 64) {
 		t.Fatalf("pinned update request = %+v", queued)
 	}
 	checkin, err := svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{
-		AgentID: agentID, Version: "phoenix-agent/test", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
+		AgentID: agentID, Version: "phoenix-agent/5.9.52-phoenix", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
 	})
 	if err != nil || checkin.Update == nil || checkin.Update.RequestedAt != queued.RequestedAt || checkin.Update.ReleaseTag != queued.ReleaseTag || checkin.Update.ArchiveSHA256 != queued.ArchiveSHA256 {
 		t.Fatalf("update instruction = (%+v, %v)", checkin, err)
 	}
-	checkin, err = svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{
-		AgentID: agentID, Version: "phoenix-agent/test", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
-		Update: &AgentUpdateReport{RequestedAt: queued.RequestedAt, Status: "installed"},
-	})
-	if err != nil || checkin.Update != nil {
-		t.Fatalf("installed update acknowledgement = (%+v, %v)", checkin, err)
+	for _, report := range []AgentUpdateReport{
+		{RequestedAt: queued.RequestedAt, Status: "accepted"},
+		{RequestedAt: queued.RequestedAt, Status: "restart_pending"},
+	} {
+		checkin, err = svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{
+			AgentID: agentID, Version: "phoenix-agent/5.9.52-phoenix", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`), Update: &report,
+		})
+		if err != nil {
+			t.Fatalf("pre-restart lifecycle report %q: %v", report.Status, err)
+		}
 	}
 	rows, err := svc.ListEnrollments()
-	if err != nil || len(rows) != 1 || rows[0].Update == nil || rows[0].Update.Status != "installed" || rows[0].Update.AppliedAt == 0 {
-		t.Fatalf("installed update state = (%+v, %v)", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].Update == nil || rows[0].Update.Status != "restart_pending" || rows[0].Update.AppliedAt == 0 || rows[0].Update.VerifiedAt != 0 {
+		t.Fatalf("pre-restart update state = (%+v, %v)", rows, err)
+	}
+	checkin, err = svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{
+		AgentID: agentID, Version: "phoenix-agent/5.9.53-phoenix", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
+		Update: &AgentUpdateReport{RequestedAt: queued.RequestedAt, Status: "confirmed"},
+	})
+	if err != nil || checkin.Update != nil {
+		t.Fatalf("post-restart attestation = (%+v, %v)", checkin, err)
+	}
+	rows, err = svc.ListEnrollments()
+	if err != nil || len(rows) != 1 || rows[0].Update == nil || rows[0].Update.Status != "verified" || rows[0].Update.VerifiedAt == 0 || rows[0].Update.LastReportAt == 0 || rows[0].Update.ReviewedAt != 0 {
+		t.Fatalf("verified update state = (%+v, %v)", rows, err)
+	}
+	if _, err := svc.RequestEnrollmentUpdate(created.Enrollment.ID); err == nil {
+		t.Fatal("unreviewed verified canary could be requeued")
+	}
+	second, err := svc.CreateEnrollment(FleetEnrollmentInput{Name: "next-update-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AgentEnroll(context.Background(), AgentEnrollRequest{BootstrapToken: second.BootstrapToken, AgentID: "pa_next_update_agent_12345", Version: "phoenix-agent/5.9.52-phoenix", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RequestEnrollmentUpdate(second.Enrollment.ID); err == nil {
+		t.Fatal("an operator selected another agent before reviewing the verified canary")
+	}
+	if _, err := svc.ReviewEnrollmentUpdate(created.Enrollment.ID); err != nil {
+		t.Fatalf("verified canary could not be explicitly reviewed: %v", err)
 	}
 	if _, err := svc.RequestEnrollmentUpdate(created.Enrollment.ID); err != nil {
-		t.Fatalf("completed update could not be explicitly requeued: %v", err)
+		t.Fatalf("reviewed update could not be explicitly requeued: %v", err)
 	}
 	disabled, err := svc.SetEnrollmentEnabled(created.Enrollment.ID, false)
 	if err != nil || disabled.Update == nil || disabled.Update.Status != "cancelled" {
 		t.Fatalf("disabling enrollment did not cancel pending update: (%+v, %v)", disabled, err)
+	}
+}
+
+func TestFleetOfficialReleaseUpdateRejectsMismatchedPostRestartVersion(t *testing.T) {
+	initPhaseBTestDB(t)
+	oldResolver := fleetOfficialUpdateResolver
+	fleetOfficialUpdateResolver = func(_ context.Context, architecture string) (fleetOfficialUpdate, error) {
+		return fleetOfficialUpdate{ReleaseTag: "v5.9.53-phoenix", Architecture: architecture, ArchiveSHA256: strings.Repeat("a", 64)}, nil
+	}
+	t.Cleanup(func() { fleetOfficialUpdateResolver = oldResolver })
+	svc := FleetService{}
+	created, err := svc.CreateEnrollment(FleetEnrollmentInput{Name: "mismatch-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled, err := svc.AgentEnroll(context.Background(), AgentEnrollRequest{
+		BootstrapToken: created.BootstrapToken, AgentID: "pa_mismatch_agent_123456", Version: "phoenix-agent/5.9.52-phoenix",
+		Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := svc.RequestEnrollmentUpdate(created.Enrollment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, report := range []AgentUpdateReport{{RequestedAt: queued.RequestedAt, Status: "restart_pending"}, {RequestedAt: queued.RequestedAt, Status: "confirmed"}} {
+		version := "phoenix-agent/5.9.52-phoenix"
+		if report.Status == "confirmed" {
+			version = "phoenix-agent/5.9.51-phoenix"
+		}
+		if _, err := svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{AgentID: "pa_mismatch_agent_123456", Version: version, Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`), Update: &report}); err != nil {
+			t.Fatalf("report %q: %v", report.Status, err)
+		}
+	}
+	rows, err := svc.ListEnrollments()
+	if err != nil || len(rows) != 1 || rows[0].Update == nil || rows[0].Update.Status != "failed" || !strings.Contains(rows[0].Update.Error, "does not match") {
+		t.Fatalf("mismatched post-restart update = (%+v, %v)", rows, err)
+	}
+}
+
+func TestFleetLocalBackupRecoveryIsExplicitAndAttested(t *testing.T) {
+	initPhaseBTestDB(t)
+	oldResolver := fleetOfficialUpdateResolver
+	fleetOfficialUpdateResolver = func(_ context.Context, architecture string) (fleetOfficialUpdate, error) {
+		return fleetOfficialUpdate{ReleaseTag: "v5.9.53-phoenix", Architecture: architecture, ArchiveSHA256: strings.Repeat("a", 64)}, nil
+	}
+	t.Cleanup(func() { fleetOfficialUpdateResolver = oldResolver })
+	svc := FleetService{}
+	created, err := svc.CreateEnrollment(FleetEnrollmentInput{Name: "recovery-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const agentID = "pa_recovery_agent_123456"
+	enrolled, err := svc.AgentEnroll(context.Background(), AgentEnrollRequest{BootstrapToken: created.BootstrapToken, AgentID: agentID, Version: "phoenix-agent/5.9.52-phoenix", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := svc.RequestEnrollmentUpdate(created.Enrollment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, report := range []AgentUpdateReport{{RequestedAt: queued.RequestedAt, Status: "restart_pending"}, {RequestedAt: queued.RequestedAt, Status: "confirmed"}} {
+		version := "phoenix-agent/5.9.52-phoenix"
+		if report.Status == "confirmed" {
+			version = "phoenix-agent/5.9.53-phoenix"
+		}
+		if _, err := svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{AgentID: agentID, Version: version, Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`), Update: &report}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recovery, err := svc.RequestEnrollmentRecovery(created.Enrollment.ID)
+	if err != nil || recovery.Status != "recovery_pending" || recovery.RecoveryRequestedAt == 0 {
+		t.Fatalf("recovery request = (%+v, %v)", recovery, err)
+	}
+	checkin, err := svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{AgentID: agentID, Version: "phoenix-agent/5.9.53-phoenix", Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`)})
+	if err != nil || checkin.Recovery == nil || checkin.Recovery.Source != "local-backup-v1" || checkin.Update != nil {
+		t.Fatalf("recovery instruction = (%+v, %v)", checkin, err)
+	}
+	for _, report := range []AgentUpdateReport{{RequestedAt: queued.RequestedAt, Status: "recovery_accepted"}, {RequestedAt: queued.RequestedAt, Status: "recovery_restart_pending"}, {RequestedAt: queued.RequestedAt, Status: "recovered"}} {
+		version := "phoenix-agent/5.9.53-phoenix"
+		if report.Status == "recovered" {
+			version = "phoenix-agent/5.9.52-phoenix"
+		}
+		if _, err := svc.AgentCheckIn(context.Background(), enrolled.Credential, AgentCheckInRequest{AgentID: agentID, Version: version, Capabilities: json.RawMessage(`{"updates":"official-v1","updateArch":"amd64"}`), Update: &report}); err != nil {
+			t.Fatalf("recovery report %q: %v", report.Status, err)
+		}
+	}
+	rows, err := svc.ListEnrollments()
+	if err != nil || len(rows) != 1 || rows[0].Update == nil || rows[0].Update.Status != "recovered" || rows[0].Update.RecoveredAt == 0 {
+		t.Fatalf("recovered update state = (%+v, %v)", rows, err)
+	}
+	if _, err := svc.ReviewEnrollmentUpdate(created.Enrollment.ID); err != nil {
+		t.Fatalf("recovered agent could not be reviewed: %v", err)
 	}
 }
 
