@@ -166,6 +166,19 @@ func initModels() error {
 		&model.AuditLog{},
 		&model.ResellerVoucher{},
 		&model.ResellerNotification{},
+		// Phase D commercial models. These are additive and remain inactive until
+		// an administrator publishes a product, enables a notifier endpoint or
+		// approves a curated addon.
+		&model.CustomerAccount{},
+		&model.CustomerSession{},
+		&model.ShopProduct{},
+		&model.ShopOrder{},
+		&model.CustomerService{},
+		&model.NotificationEndpoint{},
+		&model.NotificationDelivery{},
+		&model.AddonPublisher{},
+		&model.AddonRelease{},
+		&model.AddonInstallation{},
 	}
 	for _, mdl := range models {
 		var migrateErr error
