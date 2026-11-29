@@ -402,6 +402,15 @@ func (s *Server) startTask(restartXray bool) {
 	// Reseller quota/expiry in-panel notifications (once per episode)
 	s.cron.AddJob("@every 10m", job.NewResellerNotifyJob())
 
+	// Paid customer orders are claimed durably before provisioning. Ambiguous
+	// runtime/database outcomes deliberately remain for operator reconciliation
+	// instead of being retried as a duplicate client creation.
+	s.cron.AddFunc("@every 30s", func() {
+		if err := (service.ShopProductService{}).ProcessDueFulfillments(20); err != nil {
+			logger.Warning("process shop fulfillments failed:", err)
+		}
+	})
+
 	// Durable, signed webhook deliveries. This worker only handles events an
 	// administrator explicitly subscribed to; it does no outbound work on a
 	// default/upgrade installation.

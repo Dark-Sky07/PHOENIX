@@ -53,20 +53,22 @@ func (ShopProduct) TableName() string { return "shop_products" }
 // ShopOrder is the durable customer order. ProductSnapshot is a bounded JSON
 // representation of the chosen product and template at purchase time.
 type ShopOrder struct {
-	ID                int    `json:"id" gorm:"primaryKey;autoIncrement"`
-	PublicID          string `json:"publicId" gorm:"column:public_id;size:64;uniqueIndex;not null"`
-	CustomerAccountID int    `json:"customerAccountId" gorm:"column:customer_account_id;index;not null"`
-	ProductID         int    `json:"productId" gorm:"column:product_id;index;not null"`
-	ProductSnapshot   string `json:"-" gorm:"column:product_snapshot;type:text;not null"`
-	PaymentOrderID    string `json:"paymentOrderId" gorm:"column:payment_order_id;size:64;uniqueIndex;not null"`
-	AmountMinor       int64  `json:"amountMinor" gorm:"column:amount_minor;not null"`
-	Currency          string `json:"currency" gorm:"size:8;not null"`
-	Status            string `json:"status" gorm:"size:32;not null;default:pending_payment;index"`
-	FulfillmentError  string `json:"fulfillmentError,omitempty" gorm:"column:fulfillment_error;size:512"`
-	CreatedAt         int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt         int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
-	PaidAt            int64  `json:"paidAt" gorm:"column:paid_at;not null;default:0"`
-	FulfilledAt       int64  `json:"fulfilledAt" gorm:"column:fulfilled_at;not null;default:0"`
+	ID                    int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	PublicID              string `json:"publicId" gorm:"column:public_id;size:64;uniqueIndex;not null"`
+	CustomerAccountID     int    `json:"customerAccountId" gorm:"column:customer_account_id;index;not null"`
+	ProductID             int    `json:"productId" gorm:"column:product_id;index;not null"`
+	ProductSnapshot       string `json:"-" gorm:"column:product_snapshot;type:text;not null"`
+	PaymentOrderID        string `json:"paymentOrderId" gorm:"column:payment_order_id;size:64;uniqueIndex;not null"`
+	AmountMinor           int64  `json:"amountMinor" gorm:"column:amount_minor;not null"`
+	Currency              string `json:"currency" gorm:"size:8;not null"`
+	Status                string `json:"status" gorm:"size:32;not null;default:pending_payment;index"`
+	FulfillmentError      string `json:"fulfillmentError,omitempty" gorm:"column:fulfillment_error;size:512"`
+	FulfillmentAttempts   int    `json:"fulfillmentAttempts" gorm:"column:fulfillment_attempts;not null;default:0"`
+	FulfillmentLeaseUntil int64  `json:"fulfillmentLeaseUntil" gorm:"column:fulfillment_lease_until;not null;default:0;index"`
+	CreatedAt             int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt             int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	PaidAt                int64  `json:"paidAt" gorm:"column:paid_at;not null;default:0"`
+	FulfilledAt           int64  `json:"fulfilledAt" gorm:"column:fulfilled_at;not null;default:0"`
 }
 
 func (ShopOrder) TableName() string { return "shop_orders" }
@@ -76,7 +78,9 @@ type CustomerService struct {
 	ID                int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	CustomerAccountID int    `json:"customerAccountId" gorm:"column:customer_account_id;index;not null"`
 	ClientEmail       string `json:"clientEmail" gorm:"column:client_email;size:254;uniqueIndex;not null"`
+	ClientSubID       string `json:"-" gorm:"column:client_sub_id;size:64;index;not null;default:''"`
 	ShopOrderID       int    `json:"shopOrderId" gorm:"column:shop_order_id;uniqueIndex;not null"`
+	Status            string `json:"status" gorm:"size:32;not null;default:provisioning;index"`
 	CreatedAt         int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
 	UpdatedAt         int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }

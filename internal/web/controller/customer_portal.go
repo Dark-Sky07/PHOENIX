@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ func NewCustomerPortalController(g *gin.RouterGroup) *CustomerPortalController {
 	g.GET("/api/portal/me", a.me)
 	g.POST("/api/portal/orders", a.createOrder)
 	g.GET("/api/portal/orders", a.listOrders)
+	g.GET("/api/portal/services", a.listServices)
+	g.GET("/api/portal/services/:id/links", a.serviceLinks)
 	g.POST("/api/portal/logout", a.logout)
 	return a
 }
@@ -109,6 +112,29 @@ func (a *CustomerPortalController) listOrders(c *gin.Context) {
 	}
 	orders, err := a.shop.ListOrders(account.ID, 50)
 	jsonObj(c, orders, err)
+}
+
+func (a *CustomerPortalController) listServices(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	rows, err := a.shop.ListCustomerServices(account.ID)
+	jsonObj(c, rows, err)
+}
+
+func (a *CustomerPortalController) serviceLinks(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid customer service"})
+		return
+	}
+	links, err := a.shop.CustomerServiceLinks(account.ID, id, resolveHost(c))
+	jsonObj(c, links, err)
 }
 
 func (a *CustomerPortalController) logout(c *gin.Context) {
