@@ -139,6 +139,17 @@ export const sections: readonly Section[] = [
         summary: 'List the authenticated customer’s own recent orders and fulfillment state. No other customer order can be queried through this endpoint.',
       },
       {
+        method: 'GET',
+        path: '/api/portal/services',
+        summary: 'List only the authenticated customer’s provisioned services and their non-secret lifecycle state. Connection credentials are deliberately absent.',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/services/:id/links',
+        summary: 'Reveal connection links only for one active service owned by the authenticated customer. These links are credentials: do not share or store them in notifications.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Customer service ID.' }],
+      },
+      {
         method: 'POST',
         path: '/api/portal/logout',
         summary: 'Revoke the active portal session. Requires X-Phoenix-Customer-CSRF and rejects a mismatched Origin header.',
