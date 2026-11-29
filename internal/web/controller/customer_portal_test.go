@@ -51,6 +51,15 @@ func TestCustomerPortalOwnsSeparateSessionAndCSRFBoundary(t *testing.T) {
 	if meRec.Code != http.StatusOK || strings.Contains(meRec.Body.String(), "PasswordHash") {
 		t.Fatalf("me = %d %s", meRec.Code, meRec.Body.String())
 	}
+	var meBody struct {
+		Success bool `json:"success"`
+		Obj     struct {
+			CSRF string `json:"csrfToken"`
+		} `json:"obj"`
+	}
+	if err := json.Unmarshal(meRec.Body.Bytes(), &meBody); err != nil || !meBody.Success || meBody.Obj.CSRF == "" || meBody.Obj.CSRF == body.Obj.CSRF {
+		t.Fatalf("me response = %#v, err %v", meBody, err)
+	}
 
 	noCSRF := httptest.NewRequest(http.MethodPost, "/api/portal/logout", nil)
 	noCSRF.AddCookie(cookies[0])
@@ -63,7 +72,7 @@ func TestCustomerPortalOwnsSeparateSessionAndCSRFBoundary(t *testing.T) {
 	logout := httptest.NewRequest(http.MethodPost, "/api/portal/logout", nil)
 	logout.Host = "portal.example.test"
 	logout.Header.Set("Origin", "https://portal.example.test")
-	logout.Header.Set("X-Phoenix-Customer-CSRF", body.Obj.CSRF)
+	logout.Header.Set("X-Phoenix-Customer-CSRF", meBody.Obj.CSRF)
 	logout.AddCookie(cookies[0])
 	logoutRec := httptest.NewRecorder()
 	router.ServeHTTP(logoutRec, logout)
