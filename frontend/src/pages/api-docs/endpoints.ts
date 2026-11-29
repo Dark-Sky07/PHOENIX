@@ -138,6 +138,11 @@ export const sections: readonly Section[] = [
         path: '/api/portal/orders',
         summary: 'List the authenticated customer’s own recent orders and fulfillment state. No other customer order can be queried through this endpoint.',
       },
+      { method: 'GET', path: '/api/portal/receipts', summary: 'List the authenticated customer’s payment receipts. Receipts are payment evidence, not tax invoices, and never expose another customer’s data.' },
+      { method: 'GET', path: '/api/portal/support', summary: 'List only the authenticated customer’s support threads.' },
+      { method: 'POST', path: '/api/portal/support', summary: 'Open a customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.', body: '{\n  "subject": "Need help",\n  "message": "Please help with my service."\n}' },
+      { method: 'GET', path: '/api/portal/support/:id', summary: 'Read one support thread only when it belongs to the current customer.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/api/portal/support/:id/reply', summary: 'Reply to an open customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.', params: [{ name: 'id', in: 'path', type: 'integer' }], body: '{\n  "message": "Thank you."\n}' },
       {
         method: 'GET',
         path: '/api/portal/services',
@@ -207,6 +212,9 @@ export const sections: readonly Section[] = [
       { method: 'POST', path: '/panel/api/commercial/addons/releases', summary: 'Publish a canonical signed declarative addon manifest from an approved publisher. Interactive superadmin required.' },
       { method: 'GET', path: '/panel/api/commercial/addons/installations', summary: 'List explicit addon approval records.' },
       { method: 'POST', path: '/panel/api/commercial/addons/releases/:id/installation', summary: 'Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/support', summary: 'List customer support threads for operator response.' },
+      { method: 'POST', path: '/panel/api/commercial/support/:id/reply', summary: 'Reply to a customer support thread and queue a generic portal notification. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/panel/api/commercial/support/:id/close', summary: 'Close a customer support thread. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
     ],
   },
 
