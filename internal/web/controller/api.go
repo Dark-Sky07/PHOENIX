@@ -119,6 +119,10 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	// template or enrollment is required before any node agent gets state.
 	NewFleetController(api.Group("/fleet"))
 
+	// Commercial administration stays behind the established admin, CSRF,
+	// RBAC, audit, and explicit superadmin confirmation boundaries.
+	NewCommercialController(api.Group("/commercial"))
+
 	// Settings + Xray config management live under the API surface too, so the
 	// same API token drives them. Paths are /panel/api/setting/* and
 	// /panel/api/xray/*.
@@ -211,6 +215,8 @@ func classifyAuditModule(relPath string) string {
 		return "nodes"
 	case strings.HasPrefix(relPath, "/panel/api/fleet"):
 		return "fleet"
+	case strings.HasPrefix(relPath, "/panel/api/commercial"):
+		return "commercial"
 	case strings.HasPrefix(relPath, "/panel/api/xray"):
 		return "xray"
 	case strings.HasPrefix(relPath, "/panel/api/server"):
