@@ -28,6 +28,8 @@ func NewCustomerPortalController(g *gin.RouterGroup) *CustomerPortalController {
 	g.POST("/api/portal/register", a.register)
 	g.POST("/api/portal/login", a.login)
 	g.GET("/api/portal/me", a.me)
+	g.POST("/api/portal/orders", a.createOrder)
+	g.GET("/api/portal/orders", a.listOrders)
 	g.POST("/api/portal/logout", a.logout)
 	return a
 }
@@ -82,6 +84,31 @@ func (a *CustomerPortalController) me(c *gin.Context) {
 		return
 	}
 	jsonObj(c, customerPortalView(account, ""), nil)
+}
+
+func (a *CustomerPortalController) createOrder(c *gin.Context) {
+	account, session, ok := a.session(c)
+	if !ok || !a.sameOriginCSRF(c, session) {
+		return
+	}
+	var form struct {
+		ProductID int `json:"productId"`
+	}
+	if err := c.ShouldBindJSON(&form); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid shop order request"})
+		return
+	}
+	order, err := a.shop.CreateOrder(account.ID, form.ProductID)
+	jsonObj(c, order, err)
+}
+
+func (a *CustomerPortalController) listOrders(c *gin.Context) {
+	account, _, ok := a.session(c)
+	if !ok {
+		return
+	}
+	orders, err := a.shop.ListOrders(account.ID, 50)
+	jsonObj(c, orders, err)
 }
 
 func (a *CustomerPortalController) logout(c *gin.Context) {

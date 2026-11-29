@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/mail"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	cryptoutil "github.com/Dark-Sky07/phoenix/internal/util/crypto"
+	moneycurrency "github.com/Dark-Sky07/phoenix/internal/util/currency"
 	"github.com/Dark-Sky07/phoenix/internal/util/random"
 	"gorm.io/gorm"
 )
@@ -375,4 +378,95 @@ func (AddonCatalogService) SetInstallation(releaseID int, enabled bool) (*model.
 		return nil, err
 	}
 	return &row, nil
+}
+
+// ShopCheckoutOrder is the customer-safe payment handoff. It never exposes the
+// client template, account password, payment webhook secret, or panel settings.
+type ShopCheckoutOrder struct {
+	OrderID     string  `json:"orderId"`
+	PaymentID   string  `json:"paymentId"`
+	Amount      float64 `json:"amount"`
+	AmountMinor int64   `json:"amountMinor"`
+	Currency    string  `json:"currency"`
+	Status      string  `json:"status"`
+	GatewayURL  string  `json:"gatewayUrl,omitempty"`
+	PayInfo     string  `json:"payInfo,omitempty"`
+}
+
+type shopProductSnapshot struct {
+	Product  model.ShopProduct  `json:"product"`
+	Template model.UserTemplate `json:"template"`
+}
+
+// CreateOrder snapshots a reviewed product before the customer sees a payment
+// handoff. A product or template edit after this point cannot change the price
+// or entitlement of this order.
+func (ShopProductService) CreateOrder(accountID, productID int) (*ShopCheckoutOrder, error) {
+	if accountID <= 0 || productID <= 0 {
+		return nil, common.NewError("invalid shop order")
+	}
+	db := database.GetDB()
+	var product model.ShopProduct
+	if err := db.Where("id = ? AND active = ?", productID, true).First(&product).Error; err != nil {
+		return nil, common.NewError("shop product is unavailable")
+	}
+	var template model.UserTemplate
+	if err := db.First(&template, product.TemplateID).Error; err != nil || len(template.InboundIds) == 0 {
+		return nil, common.NewError("shop product template is unavailable")
+	}
+	var account model.CustomerAccount
+	if err := db.Where("id = ? AND state = ?", accountID, "active").First(&account).Error; err != nil {
+		return nil, common.NewError("customer account is unavailable")
+	}
+	snapshot, err := json.Marshal(shopProductSnapshot{Product: product, Template: template})
+	if err != nil || len(snapshot) > commercialMaxBody {
+		return nil, common.NewError("shop product snapshot is invalid")
+	}
+	// Product prices are minor units. Conversion is exact for the bounded
+	// commercial price range and preserves the existing payment webhook shape.
+	amount := float64(product.AmountMinor) / math.Pow10(moneycurrency.FractionDigits(product.Currency))
+	if amount <= 0 || math.IsInf(amount, 0) || math.IsNaN(amount) {
+		return nil, common.NewError("shop product amount is invalid")
+	}
+	paymentID, orderID := "sh_"+random.Seq(18), "shop_"+random.Seq(18)
+	order := model.ShopOrder{PublicID: orderID, CustomerAccountID: account.ID, ProductID: product.ID, ProductSnapshot: string(snapshot), PaymentOrderID: paymentID, AmountMinor: product.AmountMinor, Currency: product.Currency, Status: "pending_payment"}
+	payment := model.PaymentOrder{OrderId: paymentID, Gateway: "shop", TargetType: "shop_product", TargetRef: orderID, Amount: amount, Currency: product.Currency, Status: "pending"}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&payment).Error; err != nil {
+			return err
+		}
+		return tx.Create(&order).Error
+	}); err != nil {
+		return nil, err
+	}
+	cfg, _ := loadCheckoutConfig()
+	out := &ShopCheckoutOrder{OrderID: orderID, PaymentID: paymentID, Amount: amount, AmountMinor: order.AmountMinor, Currency: order.Currency, Status: order.Status}
+	if cfg != nil {
+		out.PayInfo = cfg.payInfo
+		if cfg.gatewayURL != "" {
+			out.GatewayURL = strings.NewReplacer("{orderId}", paymentID, "{amount}", strconv.FormatFloat(amount, 'f', -1, 64), "{ref}", account.Email).Replace(cfg.gatewayURL)
+		}
+	}
+	if out.GatewayURL == "" && out.PayInfo == "" {
+		out.PayInfo = "Contact your provider to complete the payment."
+	}
+	return out, nil
+}
+
+func (ShopProductService) ListOrders(accountID int, limit int) ([]ShopCheckoutOrder, error) {
+	if accountID <= 0 {
+		return nil, common.NewError("invalid customer account")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	var rows []model.ShopOrder
+	if err := database.GetDB().Where("customer_account_id = ?", accountID).Order("id desc").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]ShopCheckoutOrder, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ShopCheckoutOrder{OrderID: row.PublicID, PaymentID: row.PaymentOrderID, AmountMinor: row.AmountMinor, Currency: row.Currency, Amount: float64(row.AmountMinor) / math.Pow10(moneycurrency.FractionDigits(row.Currency)), Status: row.Status})
+	}
+	return out, nil
 }
