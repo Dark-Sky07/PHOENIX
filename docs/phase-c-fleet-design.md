@@ -91,9 +91,12 @@ Authenticated administrator endpoints are mounted below `/panel/api/fleet`:
 * `POST /templates/:id/rollback` moves explicitly requested enrolled agents to
   a prior revision.
 * `GET/POST /enrollments`, `POST /enrollments/:id/installer`,
-  `POST /enrollments/:id/update`, `POST /enrollments/:id/rotate`, and
-  `POST /enrollments/:id/disable` manage
-  the agent lifecycle. Create and rotate responses contain the plaintext
+  `POST /enrollments/:id/update`, `POST /enrollments/:id/update/recover`,
+  `POST /enrollments/:id/update/review`, `POST /enrollments/:id/rotate`, and
+  `POST /enrollments/:id/disable` manage the agent lifecycle. The update,
+  recovery, and review routes are bodyless enum-only actions: none accepts an
+  artifact, URL, filesystem path, command, script, argument, environment, or
+  version selection. Create and rotate responses contain the plaintext
   bootstrap/agent credential exactly once; later reads only expose
   `hasCredential`. The installer endpoint reissues a pending enrollment's
   one-time bootstrap token and returns a reviewed **local** bootstrap script;
@@ -164,31 +167,59 @@ selection; the panel cannot choose it. A self-signed panel can be pinned with
 the optional base64 certificate SHA-256 supplied to the installer request.
 
 For a previously enrolled Fleet node, a recent superadmin can explicitly
-request `POST /enrollments/:id/update`. This is deliberately a one-agent
-canary operation; the operator repeats it only for the next reviewed cohort.
+request `POST /enrollments/:id/update`. This is deliberately a **one-agent**
+canary operation. The control plane will not queue another enrollment while a
+canary is active, failed/unresolved, or healthy but not explicitly reviewed.
+After a `verified` or `recovered` health state, a recent superadmin must call
+`POST /enrollments/:id/update/review`; that records review only and never
+selects or starts a subsequent node. The next node remains a separate explicit
+operator action. Broader cohorts are deferred; when added they will be capped
+at five explicitly selected agents and retain this review gate.
+
 When queued, the panel resolves the latest official numeric release **once**
-and records its release tag, the enrolled agent's declared architecture, and
-the corresponding official archive SHA-256. The agent receives only that
-pinned identity/digest plus the enum `official-release-v1`; it constructs the
-fixed GitHub asset path itself and refuses any URL, binary, path, argument,
-environment, command, or source supplied by the panel.
+and durably records its release tag, the agent's pre-update reported version,
+declared architecture, corresponding official archive SHA-256, acknowledgement
+deadline, bounded status/error, and transition timestamps. The agent receives
+only that pinned identity/digest plus the enum `official-release-v1`; it
+constructs the fixed GitHub asset path itself and refuses any URL, binary,
+path, argument, environment, command, or source supplied by the panel.
 
 The agent checks both the published sidecar and downloaded archive against the
-panel-pinned digest, extracts only `x-ui/x-ui`, and atomically replaces only
-its installer-owned `/usr/local/bin/x-ui`. It persists bounded `accepted`,
-`installed`, or 512-byte `failed` status. A request accepts acknowledgement for
-at most 30 minutes; a later agent check-in marks an unacknowledged request as
-failed. After success, the agent exits so systemd restarts the new binary to
-acknowledge it. A download, checksum, layout, or write failure leaves the
-running binary untouched; a disabled enrollment
-cancels an outstanding request. There is no arbitrary rollback artifact: a
-new explicit request is another pinned official-release rollout, while the
-atomic replacement provides failure rollback before a version is installed.
+panel-pinned digest, extracts only `x-ui/x-ui`, and captures the protected
+current `/usr/local/bin/x-ui` bytes at the fixed local path
+`/etc/x-ui/phoenix-agent-update-backup` before atomically replacing the
+installer-owned binary. It stores a SHA-256 of that local backup only in its
+owner-only state file. The lifecycle is bounded and durable:
 
-All queueing actions are covered by the panel's standard redacted mutation
-audit trail under the `fleet` module; it records actor, target enrollment, and
-HTTP status. Pinned metadata remains visible in enrollment state without ever
-recording agent credentials.
+1. `accepted` records a retryable request before the download.
+2. `restart_pending` means the verified bytes were installed and systemd must
+   restart; it is **not** success.
+3. After restart, the agent sends `confirmed` only when its running embedded
+   version equals the pinned release. The panel independently compares the
+   authenticated check-in version before recording `verified`.
+4. `failed` records bounded download, validation, timeout, or version-mismatch
+   evidence. Legacy `installed` acknowledgements remain visible only as
+   unverified compatibility evidence and should be requeued.
+
+A request has a 30-minute acknowledgement/attestation deadline. A download,
+checksum, layout, or write failure leaves the running binary untouched; a
+disabled enrollment cancels an active lifecycle. The panel never infers success
+from the pre-restart replacement alone.
+
+A reachable agent with `restart_pending`, `verified`, or a bounded failure can
+receive a separately confirmed bodyless
+`POST /enrollments/:id/update/recover`. It receives only `local-backup-v1` and
+will restore **only** the checksum-bound fixed local backup, then restart and
+attest that its previous recorded version is running before the panel records
+`recovered`. Recovery has no artifact download or selection field. If the new
+binary cannot boot or cannot check in, no remote protocol can run: an operator
+must perform recovery locally on that node from the protected local backup.
+
+All queue, recovery, and review actions are covered by the panel's standard
+redacted mutation audit trail under the `fleet` module; it records actor,
+target enrollment, and HTTP status. Pinned metadata and bounded lifecycle
+evidence remain visible in enrollment state without ever recording agent
+credentials.
 
 The existing **Nodes → Update Panel** action remains the backward-compatible
 update path for legacy direct nodes: it invokes the already-authenticated

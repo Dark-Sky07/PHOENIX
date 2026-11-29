@@ -36,6 +36,9 @@ const (
 	defaultPollInterval      = 15 * time.Second
 	maxAgentResponse         = 128 * 1024
 	maxOfficialUpdateArchive = 200 * 1024 * 1024
+	// This backup path is fixed in the agent binary. It cannot be selected by
+	// an operator, the panel, an instruction, or a recovery response.
+	officialUpdateBackupPath = "/etc/x-ui/phoenix-agent-update-backup"
 )
 
 // ErrRestartRequired is returned only after a verified official binary has
@@ -70,10 +73,16 @@ type State struct {
 	UpdatedAt       int64                      `json:"updatedAt"`
 }
 
+// updateState is durable, local-only lifecycle evidence. BackupSHA256 binds
+// recovery to the byte-for-byte local binary captured before this one update;
+// it is never supplied by the panel.
 type updateState struct {
-	RequestedAt int64  `json:"requestedAt"`
-	Status      string `json:"status"`
-	Error       string `json:"error,omitempty"`
+	RequestedAt     int64  `json:"requestedAt"`
+	Status          string `json:"status"`
+	Error           string `json:"error,omitempty"`
+	ReleaseTag      string `json:"releaseTag,omitempty"`
+	PreviousVersion string `json:"previousVersion,omitempty"`
+	BackupSHA256    string `json:"backupSha256,omitempty"`
 }
 
 type Agent struct {
@@ -184,6 +193,14 @@ func (a *Agent) SyncOnce(ctx context.Context) error {
 		return a.enroll(ctx)
 	}
 
+	// Convert a durable pre-restart lifecycle marker into a post-restart
+	// attestation before the check-in request is constructed. A successful
+	// response proves both the intended running version and healthy outbound
+	// control-plane reachability; pre-restart installation alone never does.
+	if err := a.preparePersistedUpdateLifecycle(); err != nil {
+		return err
+	}
+
 	// A restarted agent must re-establish any previously acknowledged managed
 	// tunnel before it tells the panel that revision is still healthy.
 	if a.state.DesiredActive && a.state.DesiredState != nil {
@@ -255,10 +272,60 @@ func (a *Agent) SyncOnce(ctx context.Context) error {
 	if err := a.saveState(); err != nil {
 		return err
 	}
-	if response.Update != nil && !response.Disabled {
+	if !response.Disabled && response.Recovery != nil {
+		return a.applyLocalRecovery(ctx, response.Recovery)
+	}
+	if !response.Disabled && response.Update != nil {
 		return a.applyOfficialUpdate(ctx, response.Update)
 	}
 	return nil
+}
+
+// preparePersistedUpdateLifecycle turns only locally persisted transition
+// markers into the appropriate post-restart report. It is intentionally
+// conservative: interrupted installs and mismatched versions fail closed and
+// remain recoverable only through the fixed local backup path.
+func (a *Agent) preparePersistedUpdateLifecycle() error {
+	update := a.state.Update
+	if update == nil {
+		return nil
+	}
+	changed := false
+	switch update.Status {
+	case "backup_ready", "restart_pending":
+		if agentVersionMatchesRelease(update.ReleaseTag) {
+			update.Status = "confirmed"
+			update.Error = ""
+		} else {
+			update.Status = "failed"
+			update.Error = "post-restart agent version does not match the pinned official release"
+		}
+		changed = true
+	case "recovery_restart_pending":
+		if agentVersionMatches(update.PreviousVersion) {
+			update.Status = "recovered"
+			update.Error = ""
+		} else {
+			update.Status = "recovery_failed"
+			update.Error = "post-recovery agent version does not match the protected local backup"
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	a.state.UpdatedAt = time.Now().UnixMilli()
+	return a.saveState()
+}
+
+func agentVersionMatchesRelease(releaseTag string) bool {
+	return agentVersionMatches(strings.TrimPrefix(releaseTag, "v"))
+}
+
+func agentVersionMatches(expected string) bool {
+	actual := strings.TrimPrefix(strings.TrimSpace(agentVersion()), "phoenix-agent/")
+	expected = strings.TrimPrefix(strings.TrimSpace(expected), "phoenix-agent/")
+	return actual != "" && expected != "" && actual == expected
 }
 
 func (a *Agent) applyOfficialUpdate(ctx context.Context, instruction *service.AgentUpdateInstruction) error {
@@ -270,25 +337,163 @@ func (a *Agent) applyOfficialUpdate(ctx context.Context, instruction *service.Ag
 		a.state.UpdatedAt = time.Now().UnixMilli()
 		return a.saveState()
 	}
-	if a.state.Update != nil && a.state.Update.RequestedAt == instruction.RequestedAt && a.state.Update.Status == "installed" {
-		return nil
+	if a.state.Update != nil && a.state.Update.RequestedAt == instruction.RequestedAt {
+		switch a.state.Update.Status {
+		case "backup_ready", "restart_pending", "confirmed", "recovery_accepted", "recovery_restart_pending", "recovered":
+			return nil
+		}
 	}
-	a.state.Update = &updateState{RequestedAt: instruction.RequestedAt, Status: "accepted"}
+
+	// Persist and report acceptance before downloading. This makes a panel
+	// outage or process loss a bounded, retryable lifecycle state rather than a
+	// silent update attempt.
+	a.state.Update = &updateState{
+		RequestedAt: instruction.RequestedAt, Status: "accepted", ReleaseTag: instruction.ReleaseTag,
+		PreviousVersion: agentVersion(),
+	}
 	a.state.UpdatedAt = time.Now().UnixMilli()
 	if err := a.saveState(); err != nil {
 		return err
 	}
-	if err := updateFromOfficialRelease(ctx, a.config.UpdateBinaryPath, instruction.ReleaseTag, a.updateArch, instruction.ArchiveSHA256); err != nil {
-		a.state.Update = &updateState{RequestedAt: instruction.RequestedAt, Status: "failed", Error: truncateError(err)}
+	if err := a.reportUpdateLifecycle(ctx); err != nil {
+		return err
+	}
+
+	binary, err := officialBinaryFromRelease(ctx, instruction.ReleaseTag, a.updateArch, instruction.ArchiveSHA256)
+	if err != nil {
+		a.state.Update.Status = "failed"
+		a.state.Update.Error = truncateError(err)
+		a.state.UpdatedAt = time.Now().UnixMilli()
+		if saveErr := a.saveState(); saveErr != nil {
+			return saveErr
+		}
+		return a.reportUpdateLifecycle(ctx)
+	}
+
+	// Capture and checksum the old protected binary before replacing it. The
+	// checksum is retained only in the owner-only state file and binds later
+	// recovery to these exact local bytes, not to any panel-supplied artifact.
+	backupDigest, err := createLocalUpdateBackup(a.config.UpdateBinaryPath, officialUpdateBackupPath)
+	if err != nil {
+		a.state.Update.Status = "failed"
+		a.state.Update.Error = truncateError(err)
+		a.state.UpdatedAt = time.Now().UnixMilli()
+		if saveErr := a.saveState(); saveErr != nil {
+			return saveErr
+		}
+		return a.reportUpdateLifecycle(ctx)
+	}
+	a.state.Update.Status = "backup_ready"
+	a.state.Update.BackupSHA256 = backupDigest
+	a.state.Update.Error = ""
+	a.state.UpdatedAt = time.Now().UnixMilli()
+	if err := a.saveState(); err != nil {
+		return err
+	}
+	if err := atomicInstallBinary(a.config.UpdateBinaryPath, binary); err != nil {
+		a.state.Update.Status = "failed"
+		a.state.Update.Error = truncateError(err)
+		a.state.UpdatedAt = time.Now().UnixMilli()
+		if saveErr := a.saveState(); saveErr != nil {
+			return saveErr
+		}
+		return a.reportUpdateLifecycle(ctx)
+	}
+	a.state.Update.Status = "restart_pending"
+	a.state.Update.Error = ""
+	a.state.UpdatedAt = time.Now().UnixMilli()
+	if err := a.saveState(); err != nil {
+		return err
+	}
+	// Failure to report this final pre-restart marker must not leave the new
+	// binary running indefinitely. The durable marker lets the restarted agent
+	// attest directly; the service verifies that report against the pinned tag.
+	_ = a.reportUpdateLifecycle(ctx)
+	return ErrRestartRequired
+}
+
+// applyLocalRecovery restores only the agent's fixed local pre-update backup.
+// The panel can send the closed "local-backup-v1" enum, but it cannot name,
+// upload, replace, or otherwise influence the bytes being restored.
+func (a *Agent) applyLocalRecovery(ctx context.Context, instruction *service.AgentRecoveryInstruction) error {
+	if instruction == nil || instruction.Source != "local-backup-v1" || instruction.RequestedAt <= 0 || a.state.Update == nil || a.state.Update.RequestedAt != instruction.RequestedAt {
+		return errors.New("official updater rejected the local recovery instruction")
+	}
+	update := a.state.Update
+	if !validLocalRecoveryInstruction(instruction, update) || a.config.UpdateBinaryPath == "" {
+		update.Status = "recovery_failed"
+		update.Error = "protected local update backup is unavailable for recovery"
+		a.state.UpdatedAt = time.Now().UnixMilli()
+		if err := a.saveState(); err != nil {
+			return err
+		}
+		return a.reportUpdateLifecycle(ctx)
+	}
+	switch update.Status {
+	case "recovery_restart_pending", "recovered":
+		return nil
+	}
+	update.Status = "recovery_accepted"
+	update.Error = ""
+	a.state.UpdatedAt = time.Now().UnixMilli()
+	if err := a.saveState(); err != nil {
+		return err
+	}
+	if err := a.reportUpdateLifecycle(ctx); err != nil {
+		return err
+	}
+	if err := restoreLocalUpdateBackup(a.config.UpdateBinaryPath, officialUpdateBackupPath, update.BackupSHA256); err != nil {
+		update.Status = "recovery_failed"
+		update.Error = truncateError(err)
+		a.state.UpdatedAt = time.Now().UnixMilli()
+		if saveErr := a.saveState(); saveErr != nil {
+			return saveErr
+		}
+		return a.reportUpdateLifecycle(ctx)
+	}
+	update.Status = "recovery_restart_pending"
+	update.Error = ""
+	a.state.UpdatedAt = time.Now().UnixMilli()
+	if err := a.saveState(); err != nil {
+		return err
+	}
+	_ = a.reportUpdateLifecycle(ctx)
+	return ErrRestartRequired
+}
+
+func validLocalRecoveryInstruction(instruction *service.AgentRecoveryInstruction, update *updateState) bool {
+	return instruction != nil && instruction.Source == "local-backup-v1" && instruction.RequestedAt > 0 &&
+		update != nil && update.RequestedAt == instruction.RequestedAt && update.BackupSHA256 != "" &&
+		(update.Status == "restart_pending" || update.Status == "confirmed" || update.Status == "failed" || update.Status == "recovery_accepted" || update.Status == "recovery_failed")
+}
+
+// reportUpdateLifecycle uses an ordinary authenticated check-in so it is
+// authenticated, size-bounded, and durable at the panel. It deliberately
+// ignores desired-state work in this narrow report, but it persists any
+// credential rotation before the next request.
+func (a *Agent) reportUpdateLifecycle(ctx context.Context) error {
+	if a.state.Update == nil {
+		return nil
+	}
+	request := service.AgentCheckInRequest{
+		AgentID: a.state.AgentID, Version: agentVersion(), Capabilities: a.capabilities(),
+		AppliedRevision: a.state.AppliedRevision, ApplyError: a.state.ApplyError,
+		Tunnels: a.tunnels.Reports(),
+		Update:  &service.AgentUpdateReport{RequestedAt: a.state.Update.RequestedAt, Status: a.state.Update.Status, Error: a.state.Update.Error},
+	}
+	var response service.AgentCheckInResponse
+	if err := a.post(ctx, "/panel/agent/v1/checkin", a.state.Credential, request, &response); err != nil {
+		return err
+	}
+	if response.Disabled {
+		return errors.New("fleet enrollment was disabled during update lifecycle")
+	}
+	if response.Credential != "" {
+		a.state.Credential = response.Credential
 		a.state.UpdatedAt = time.Now().UnixMilli()
 		return a.saveState()
 	}
-	a.state.Update = &updateState{RequestedAt: instruction.RequestedAt, Status: "installed"}
-	a.state.UpdatedAt = time.Now().UnixMilli()
-	if err := a.saveState(); err != nil {
-		return err
-	}
-	return ErrRestartRequired
+	return nil
 }
 
 func validateOfficialUpdateConfig(binaryPath string) error {
@@ -332,41 +537,48 @@ func validOfficialArchitecture(arch string) bool {
 	}
 }
 
+// updateFromOfficialRelease remains a small testable convenience for the fixed
+// official source. The Fleet lifecycle uses officialBinaryFromRelease first so
+// it can persist a local verified backup before replacing the executable.
 func updateFromOfficialRelease(ctx context.Context, binaryPath, tag, arch, expectedSHA256 string) error {
+	binary, err := officialBinaryFromRelease(ctx, tag, arch, expectedSHA256)
+	if err != nil {
+		return err
+	}
+	return atomicInstallBinary(binaryPath, binary)
+}
+
+func officialBinaryFromRelease(ctx context.Context, tag, arch, expectedSHA256 string) ([]byte, error) {
 	if !officialReleaseTagRE.MatchString(tag) || !validOfficialArchitecture(arch) {
-		return errors.New("official update metadata is invalid")
+		return nil, errors.New("official update metadata is invalid")
 	}
 	expected, err := hex.DecodeString(expectedSHA256)
 	if err != nil || len(expected) != sha256.Size {
-		return errors.New("official update digest is invalid")
+		return nil, errors.New("official update digest is invalid")
 	}
 	const repo = "Dark-Sky07/PHOENIX"
 	archive := "x-ui-linux-" + arch + ".tar.gz"
 	base := "https://github.com/" + repo + "/releases/download/" + tag + "/"
 	checksum, err := downloadLimited(ctx, base+archive+".sha256", 4096)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sidecarDigest, err := checksumForArchive(checksum, archive)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if subtle.ConstantTimeCompare(expected, sidecarDigest) != 1 {
-		return errors.New("official archive checksum does not match the panel-pinned release")
+		return nil, errors.New("official archive checksum does not match the panel-pinned release")
 	}
 	payload, err := downloadLimited(ctx, base+archive, maxOfficialUpdateArchive)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	actual := sha256.Sum256(payload)
 	if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
-		return errors.New("official archive checksum verification failed")
+		return nil, errors.New("official archive checksum verification failed")
 	}
-	binary, err := phoenixBinaryFromArchive(payload)
-	if err != nil {
-		return err
-	}
-	return atomicInstallBinary(binaryPath, binary)
+	return phoenixBinaryFromArchive(payload)
 }
 
 func downloadLimited(ctx context.Context, rawURL string, maximum int64) ([]byte, error) {
@@ -477,6 +689,96 @@ func atomicInstallBinary(binaryPath string, binary []byte) error {
 		return err
 	}
 	return os.Rename(tmpName, binaryPath)
+}
+
+func createLocalUpdateBackup(binaryPath, backupPath string) (string, error) {
+	if filepath.Clean(binaryPath) == filepath.Clean(backupPath) {
+		return "", errors.New("official update backup path is invalid")
+	}
+	binary, err := readProtectedBinary(binaryPath, maxOfficialUpdateArchive)
+	if err != nil {
+		return "", err
+	}
+	backupDir := filepath.Dir(backupPath)
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return "", fmt.Errorf("create official update backup directory: %w", err)
+	}
+	dirInfo, err := os.Stat(backupDir)
+	if err != nil {
+		return "", fmt.Errorf("stat official update backup directory: %w", err)
+	}
+	if !dirInfo.IsDir() || dirInfo.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("official update backup directory is not protected")
+	}
+	tmp, err := os.CreateTemp(backupDir, ".phoenix-agent-backup-*")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o700); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if _, err := tmp.Write(binary); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpName, backupPath); err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(binary)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func restoreLocalUpdateBackup(binaryPath, backupPath, expectedSHA256 string) error {
+	expected, err := hex.DecodeString(expectedSHA256)
+	if err != nil || len(expected) != sha256.Size {
+		return errors.New("protected local update backup digest is invalid")
+	}
+	backupInfo, err := os.Lstat(backupPath)
+	if err != nil || !backupInfo.Mode().IsRegular() || backupInfo.Mode().Perm()&0o077 != 0 {
+		return errors.New("protected local update backup is invalid")
+	}
+	binary, err := readProtectedBinary(backupPath, maxOfficialUpdateArchive)
+	if err != nil {
+		return fmt.Errorf("read protected local update backup: %w", err)
+	}
+	actual := sha256.Sum256(binary)
+	if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
+		return errors.New("protected local update backup checksum verification failed")
+	}
+	return atomicInstallBinary(binaryPath, binary)
+}
+
+func readProtectedBinary(path string, maximum int64) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat protected binary: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || info.Size() <= 0 || info.Size() > maximum {
+		return nil, errors.New("protected binary is invalid")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, maximum+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) == 0 || int64(len(body)) > maximum {
+		return nil, errors.New("protected binary is invalid")
+	}
+	return body, nil
 }
 
 func (a *Agent) enroll(ctx context.Context) error {

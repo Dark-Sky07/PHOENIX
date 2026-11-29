@@ -139,6 +139,131 @@ func TestLocalUpdateArchitectureIsEnumOnly(t *testing.T) {
 	}
 }
 
+func TestPersistedRestartPendingUpdateReportsPostRestartConfirmation(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "agent.json")
+	persisted, err := json.Marshal(State{
+		AgentID: "pa_update_confirm_123456789", Credential: strings.Repeat("c", 43),
+		Update: &updateState{RequestedAt: 123, Status: "restart_pending", ReleaseTag: "v5.0.0-phoenix", PreviousVersion: "phoenix-agent/4.9.0-phoenix", BackupSHA256: strings.Repeat("a", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, persisted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var request service.AgentCheckInRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode check-in: %v", err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(service.AgentCheckInResponse{})
+	}))
+	defer server.Close()
+	agent, err := New(Config{PanelURL: server.URL, StatePath: statePath, TunnelDir: t.TempDir(), AllowHTTP: true, PollInterval: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agent.tunnels.Close()
+	if err := agent.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if request.Update == nil || request.Update.Status != "confirmed" || request.Update.Error != "" || agent.state.Update == nil || agent.state.Update.Status != "confirmed" {
+		t.Fatalf("post-restart update confirmation = (%+v, %+v)", request.Update, agent.state.Update)
+	}
+}
+
+func TestPersistedRestartPendingUpdateFailsClosedOnVersionMismatch(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "agent.json")
+	persisted, err := json.Marshal(State{
+		AgentID: "pa_update_mismatch_123456789", Credential: strings.Repeat("c", 43),
+		Update: &updateState{RequestedAt: 123, Status: "restart_pending", ReleaseTag: "v9.9.9-phoenix", PreviousVersion: "phoenix-agent/5.0.0-phoenix", BackupSHA256: strings.Repeat("a", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, persisted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var request service.AgentCheckInRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode check-in: %v", err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(service.AgentCheckInResponse{})
+	}))
+	defer server.Close()
+	agent, err := New(Config{PanelURL: server.URL, StatePath: statePath, TunnelDir: t.TempDir(), AllowHTTP: true, PollInterval: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agent.tunnels.Close()
+	if err := agent.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if request.Update == nil || request.Update.Status != "failed" || request.Update.Error == "" || agent.state.Update == nil || agent.state.Update.Status != "failed" {
+		t.Fatalf("mismatched post-restart update = (%+v, %+v)", request.Update, agent.state.Update)
+	}
+}
+
+func TestLocalRecoveryInstructionIsClosedAndStateBound(t *testing.T) {
+	state := &updateState{RequestedAt: 44, Status: "confirmed", BackupSHA256: strings.Repeat("a", 64)}
+	valid := &service.AgentRecoveryInstruction{RequestedAt: 44, Source: "local-backup-v1"}
+	if !validLocalRecoveryInstruction(valid, state) {
+		t.Fatal("state-bound local recovery instruction was rejected")
+	}
+	for _, mutate := range []func(*service.AgentRecoveryInstruction){
+		func(value *service.AgentRecoveryInstruction) { value.Source = "https://example.invalid/backup" },
+		func(value *service.AgentRecoveryInstruction) { value.RequestedAt = 45 },
+	} {
+		copy := *valid
+		mutate(&copy)
+		if validLocalRecoveryInstruction(&copy, state) {
+			t.Fatalf("unsafe or stale recovery instruction was accepted: %+v", copy)
+		}
+	}
+	state.BackupSHA256 = ""
+	if validLocalRecoveryInstruction(valid, state) {
+		t.Fatal("recovery instruction without a local backup binding was accepted")
+	}
+}
+
+func TestLocalUpdateBackupRecoveryRequiresItsRecordedDigest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binaryPath := filepath.Join(dir, "x-ui")
+	backupPath := filepath.Join(dir, "agent-update-backup")
+	oldBinary := []byte("known-good-agent")
+	if err := os.WriteFile(binaryPath, oldBinary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := createLocalUpdateBackup(binaryPath, backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicInstallBinary(binaryPath, []byte("new-agent")); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreLocalUpdateBackup(binaryPath, backupPath, digest); err != nil {
+		t.Fatalf("verified local backup was not restored: %v", err)
+	}
+	body, err := os.ReadFile(binaryPath)
+	if err != nil || string(body) != string(oldBinary) {
+		t.Fatalf("restored binary = %q, %v", body, err)
+	}
+	if err := os.WriteFile(backupPath, []byte("tampered"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreLocalUpdateBackup(binaryPath, backupPath, digest); err == nil {
+		t.Fatal("tampered local backup was restored")
+	}
+}
+
 func TestAgentRehydratesActiveDesiredStateFromProtectedState(t *testing.T) {
 	desired := testDesiredState(3, nil)
 	statePath := filepath.Join(t.TempDir(), "agent.json")
