@@ -3436,6 +3436,77 @@
         }
       }
     },
+    "/api/portal/services": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List only the authenticated customer’s provisioned services and their non-secret lifecycle state. Connection credentials are deliberately absent.",
+        "operationId": "get_api_portal_services",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/services/{id}/links": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Reveal connection links only for one active service owned by the authenticated customer. These links are credentials: do not share or store them in notifications.",
+        "operationId": "get_api_portal_services_id_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Customer service ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portal/logout": {
       "post": {
         "tags": [

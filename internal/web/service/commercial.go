@@ -532,3 +532,249 @@ func (ShopProductService) ProcessPayment(p PaymentWebhookPayload) (*model.Paymen
 	}
 	return &result, nil
 }
+
+const (
+	shopFulfillmentLease       = 10 * time.Minute
+	shopOrderPaidPending       = "paid_pending_fulfillment"
+	shopOrderFulfilling        = "fulfilling"
+	shopOrderReconciliation    = "fulfillment_reconciliation_required"
+	customerServiceProvision   = "provisioning"
+	customerServiceActive      = "active"
+	customerServiceReconciling = "reconciliation_required"
+)
+
+// CustomerServiceView intentionally omits the subscription identity and
+// connection links. Those credentials are returned only from the separately
+// authorized link endpoint after the ownership check below.
+type CustomerServiceView struct {
+	ID          int    `json:"id"`
+	OrderID     string `json:"orderId"`
+	Status      string `json:"status"`
+	CreatedAt   int64  `json:"createdAt"`
+	FulfilledAt int64  `json:"fulfilledAt"`
+}
+
+// ListCustomerServices returns only the services owned by the portal account.
+func (ShopProductService) ListCustomerServices(accountID int) ([]CustomerServiceView, error) {
+	if accountID <= 0 {
+		return nil, common.NewError("invalid customer account")
+	}
+	var rows []CustomerServiceView
+	err := database.GetDB().Table((model.CustomerService{}).TableName()+" AS cs").
+		Select("cs.id, so.public_id AS order_id, cs.status, cs.created_at, so.fulfilled_at").
+		Joins("JOIN shop_orders AS so ON so.id = cs.shop_order_id").
+		Where("cs.customer_account_id = ?", accountID).
+		Order("cs.id DESC").
+		Find(&rows).Error
+	return rows, err
+}
+
+// CustomerServiceLinks exposes a customer's own connection links only after
+// both the account and the durable service ownership mapping have been checked.
+func (ShopProductService) CustomerServiceLinks(accountID, serviceID int, host string) ([]string, error) {
+	if accountID <= 0 || serviceID <= 0 {
+		return nil, common.NewError("invalid customer service")
+	}
+	var row model.CustomerService
+	if err := database.GetDB().Where("id = ? AND customer_account_id = ? AND status = ?", serviceID, accountID, customerServiceActive).First(&row).Error; err != nil {
+		return nil, common.NewError("customer service is unavailable")
+	}
+	links, err := (&InboundService{}).GetAllClientLinks(host, row.ClientEmail)
+	if err != nil {
+		return nil, common.NewError("customer service links are temporarily unavailable")
+	}
+	return links, nil
+}
+
+// ProcessDueFulfillments durably claims paid orders before it changes client
+// runtime state. Provisioning spans runtime and SQL and cannot be made one
+// transaction: ambiguity is deliberately retained for administrator review,
+// never retried automatically against a possibly-created client.
+func (ShopProductService) ProcessDueFulfillments(limit int) error {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	db := database.GetDB()
+	if db == nil {
+		return nil
+	}
+	var candidates []model.ShopOrder
+	if err := db.Where("status = ?", shopOrderPaidPending).Order("id ASC").Limit(limit).Find(&candidates).Error; err != nil {
+		return err
+	}
+	for _, candidate := range candidates {
+		now := time.Now()
+		claim := db.Model(&model.ShopOrder{}).Where("id = ? AND status = ?", candidate.ID, shopOrderPaidPending).Updates(map[string]any{
+			"status":                  shopOrderFulfilling,
+			"fulfillment_attempts":    candidate.FulfillmentAttempts + 1,
+			"fulfillment_lease_until": now.Add(shopFulfillmentLease).UnixMilli(),
+			"fulfillment_error":       "",
+		})
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected != 1 {
+			continue
+		}
+		if err := (ShopProductService{}).fulfillClaimedOrder(candidate.ID); err != nil {
+			// A claimed fulfillment cannot be safely replayed. Record a concise
+			// operator-facing state and continue with other independently paid
+			// orders; do not make the scheduler spin on one order.
+			if recordErr := markShopFulfillmentReconciliation(candidate.ID); recordErr != nil {
+				return recordErr
+			}
+		}
+	}
+	return nil
+}
+
+func (ShopProductService) fulfillClaimedOrder(orderID int) error {
+	db := database.GetDB()
+	var order model.ShopOrder
+	if err := db.Where("id = ? AND status = ?", orderID, shopOrderFulfilling).First(&order).Error; err != nil {
+		return common.NewError("shop fulfillment claim is unavailable")
+	}
+	var snapshot shopProductSnapshot
+	if err := json.Unmarshal([]byte(order.ProductSnapshot), &snapshot); err != nil || !validShopFulfillmentSnapshot(order, snapshot) {
+		return common.NewError("shop order snapshot requires reconciliation")
+	}
+	mapping, err := ensureCustomerServiceIntent(&order)
+	if err != nil {
+		return err
+	}
+	if mapping.Status != customerServiceProvision {
+		return common.NewError("shop customer service requires reconciliation")
+	}
+	client := clientFromShopTemplate(mapping, snapshot.Template)
+	inboundSvc := InboundService{}
+	needRestart, err := (&ClientService{}).Create(&inboundSvc, &ClientCreatePayload{Client: client, InboundIds: snapshot.Template.InboundIds})
+	if err != nil {
+		return err
+	}
+	if needRestart {
+		(&XrayService{}).SetToNeedRestart()
+	}
+	now := time.Now().UnixMilli()
+	return db.Transaction(func(tx *gorm.DB) error {
+		serviceUpdate := tx.Model(&model.CustomerService{}).Where("id = ? AND status = ?", mapping.ID, customerServiceProvision).Update("status", customerServiceActive)
+		if serviceUpdate.Error != nil || serviceUpdate.RowsAffected != 1 {
+			if serviceUpdate.Error != nil {
+				return serviceUpdate.Error
+			}
+			return common.NewError("shop service state requires reconciliation")
+		}
+		orderUpdate := tx.Model(&model.ShopOrder{}).Where("id = ? AND status = ?", order.ID, shopOrderFulfilling).Updates(map[string]any{
+			"status":                  "fulfilled",
+			"fulfilled_at":            now,
+			"fulfillment_lease_until": int64(0),
+			"fulfillment_error":       "",
+		})
+		if orderUpdate.Error != nil {
+			return orderUpdate.Error
+		}
+		if orderUpdate.RowsAffected != 1 {
+			return common.NewError("shop fulfillment state requires reconciliation")
+		}
+		return nil
+	})
+}
+
+func validShopFulfillmentSnapshot(order model.ShopOrder, snapshot shopProductSnapshot) bool {
+	if snapshot.Product.ID != order.ProductID || snapshot.Product.AmountMinor != order.AmountMinor || snapshot.Product.Currency != order.Currency ||
+		snapshot.Template.Id != snapshot.Product.TemplateID || len(snapshot.Template.InboundIds) == 0 || len(snapshot.Template.InboundIds) > 32 ||
+		snapshot.Template.TotalGB < 0 || snapshot.Template.TotalGB > 1<<60 || snapshot.Template.ExpireDurationDays < 0 || snapshot.Template.ExpireDurationDays > 36500 ||
+		snapshot.Template.ActivateBeforeDays < 0 || snapshot.Template.ActivateBeforeDays > 36500 || snapshot.Template.LimitIP < 0 || snapshot.Template.LimitDevice < 0 ||
+		len(snapshot.Template.Group) > 128 {
+		return false
+	}
+	seen := make(map[int]struct{}, len(snapshot.Template.InboundIds))
+	for _, id := range snapshot.Template.InboundIds {
+		if id <= 0 {
+			return false
+		}
+		if _, exists := seen[id]; exists {
+			return false
+		}
+		seen[id] = struct{}{}
+	}
+	return true
+}
+
+func ensureCustomerServiceIntent(order *model.ShopOrder) (*model.CustomerService, error) {
+	if order == nil || order.ID <= 0 || order.CustomerAccountID <= 0 || order.PublicID == "" {
+		return nil, common.NewError("shop fulfillment intent is invalid")
+	}
+	db := database.GetDB()
+	var row model.CustomerService
+	err := db.Where("shop_order_id = ?", order.ID).First(&row).Error
+	if err == nil {
+		if row.CustomerAccountID != order.CustomerAccountID {
+			return nil, common.NewError("shop service ownership requires reconciliation")
+		}
+		return &row, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	row = model.CustomerService{
+		CustomerAccountID: order.CustomerAccountID,
+		ClientEmail:       "customer-" + order.PublicID + "@shop.invalid",
+		ClientSubID:       "cs_" + random.Seq(30),
+		ShopOrderID:       order.ID,
+		Status:            customerServiceProvision,
+	}
+	if err := db.Create(&row).Error; err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func clientFromShopTemplate(mapping *model.CustomerService, template model.UserTemplate) model.Client {
+	client := model.Client{
+		Email:       mapping.ClientEmail,
+		SubID:       mapping.ClientSubID,
+		Enable:      true,
+		Security:    "auto",
+		TotalGB:     template.TotalGB,
+		LimitIP:     template.LimitIP,
+		LimitDevice: template.LimitDevice,
+		Reset:       template.Reset,
+		RenewalMode: template.RenewalMode,
+		RenewalDay:  template.RenewalDay,
+		Group:       template.Group,
+		Comment:     "customer shop service",
+	}
+	now := time.Now()
+	if template.DelayedStart {
+		client.ExpiryTime = -int64(template.ExpireDurationDays) * int64(24*time.Hour/time.Millisecond)
+		if template.ActivateBeforeDays > 0 {
+			client.ActivateBefore = now.Add(time.Duration(template.ActivateBeforeDays) * 24 * time.Hour).UnixMilli()
+		}
+	} else if template.ExpireDurationDays > 0 {
+		client.ExpiryTime = now.Add(time.Duration(template.ExpireDurationDays) * 24 * time.Hour).UnixMilli()
+	}
+	return client
+}
+
+func markShopFulfillmentReconciliation(orderID int) error {
+	if orderID <= 0 {
+		return common.NewError("invalid shop fulfillment")
+	}
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.CustomerService{}).Where("shop_order_id = ? AND status = ?", orderID, customerServiceProvision).Update("status", customerServiceReconciling).Error; err != nil {
+			return err
+		}
+		result := tx.Model(&model.ShopOrder{}).Where("id = ? AND status = ?", orderID, shopOrderFulfilling).Updates(map[string]any{
+			"status":                  shopOrderReconciliation,
+			"fulfillment_lease_until": int64(0),
+			"fulfillment_error":       "provisioning requires operator reconciliation",
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.NewError("shop fulfillment claim is unavailable")
+		}
+		return nil
+	})
+}

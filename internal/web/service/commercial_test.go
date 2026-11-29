@@ -187,3 +187,111 @@ func TestShopPaymentIsAmountBoundAndIdempotent(t *testing.T) {
 		t.Fatalf("orders = %+v, %v", orders, err)
 	}
 }
+
+func TestShopFulfillmentClaimsOnceCreatesOwnedService(t *testing.T) {
+	initCommercialTestDB(t)
+	db := database.GetDB()
+	inbound := &model.Inbound{Tag: "shop-fulfillment", Enable: true, Port: 24443, Protocol: model.VLESS, Settings: `{"clients":[]}`}
+	if err := db.Create(inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	template := model.UserTemplate{Name: "fulfillment template", InboundIds: []int{inbound.Id}, TotalGB: 10 * 1024 * 1024 * 1024, ExpireDurationDays: 30}
+	if err := db.Create(&template).Error; err != nil {
+		t.Fatal(err)
+	}
+	product, err := (ShopProductService{}).Create(&model.ShopProduct{Slug: "fulfillment-plan", Name: "Fulfillment", TemplateID: template.Id, Currency: "USD", AmountMinor: 1299, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := (CustomerPortalService{}).Register("fulfillment@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := (CustomerPortalService{}).Register("not-owner@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := (ShopProductService{}).CreateOrder(owner.ID, product.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (ShopProductService{}).ProcessPayment(PaymentWebhookPayload{OrderId: order.PaymentID, Amount: 12.99}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (ShopProductService{}).ProcessDueFulfillments(10); err != nil {
+		t.Fatal(err)
+	}
+	var persisted model.ShopOrder
+	if err := db.Where("public_id = ?", order.OrderID).First(&persisted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Status != "fulfilled" || persisted.FulfilledAt == 0 || persisted.FulfillmentAttempts != 1 {
+		t.Fatalf("fulfilled order = %+v", persisted)
+	}
+	var serviceRow model.CustomerService
+	if err := db.Where("shop_order_id = ?", persisted.ID).First(&serviceRow).Error; err != nil {
+		t.Fatal(err)
+	}
+	if serviceRow.Status != customerServiceActive || serviceRow.ClientSubID == "" {
+		t.Fatalf("customer service = %+v", serviceRow)
+	}
+	var client model.ClientRecord
+	if err := db.Where("email = ? AND sub_id = ?", serviceRow.ClientEmail, serviceRow.ClientSubID).First(&client).Error; err != nil {
+		t.Fatalf("provisioned client missing: %v", err)
+	}
+	services, err := (ShopProductService{}).ListCustomerServices(owner.ID)
+	if err != nil || len(services) != 1 || services[0].ID != serviceRow.ID || services[0].OrderID != order.OrderID {
+		t.Fatalf("owner services = %+v, %v", services, err)
+	}
+	otherServices, err := (ShopProductService{}).ListCustomerServices(other.ID)
+	if err != nil || len(otherServices) != 0 {
+		t.Fatalf("other services = %+v, %v", otherServices, err)
+	}
+	if err := (ShopProductService{}).ProcessDueFulfillments(10); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&model.CustomerService{}).Where("shop_order_id = ?", persisted.ID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("service replay count = %d, %v", count, err)
+	}
+}
+
+func TestShopFulfillmentRequiresReconciliationOnProvisioningFailure(t *testing.T) {
+	initCommercialTestDB(t)
+	template := model.UserTemplate{Name: "unavailable fulfillment template", InboundIds: []int{999999}}
+	if err := database.GetDB().Create(&template).Error; err != nil {
+		t.Fatal(err)
+	}
+	product, err := (ShopProductService{}).Create(&model.ShopProduct{Slug: "unavailable-plan", Name: "Unavailable", TemplateID: template.Id, Currency: "USD", AmountMinor: 1299, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := (CustomerPortalService{}).Register("unavailable@example.test", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := (ShopProductService{}).CreateOrder(owner.ID, product.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (ShopProductService{}).ProcessPayment(PaymentWebhookPayload{OrderId: order.PaymentID, Amount: 12.99}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (ShopProductService{}).ProcessDueFulfillments(10); err != nil {
+		t.Fatal(err)
+	}
+	var persisted model.ShopOrder
+	if err := database.GetDB().Where("public_id = ?", order.OrderID).First(&persisted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Status != shopOrderReconciliation || persisted.FulfillmentError == "" || persisted.FulfillmentAttempts != 1 {
+		t.Fatalf("failed fulfillment = %+v", persisted)
+	}
+	var mapped model.CustomerService
+	if err := database.GetDB().Where("shop_order_id = ?", persisted.ID).First(&mapped).Error; err != nil {
+		t.Fatal(err)
+	}
+	if mapped.Status != customerServiceReconciling {
+		t.Fatalf("failure mapping = %+v", mapped)
+	}
+}
