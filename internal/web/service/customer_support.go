@@ -98,6 +98,26 @@ func (CustomerSupportService) ListAdmin(limit int) ([]model.CustomerSupportTicke
 	var rows []model.CustomerSupportTicket
 	return rows, database.GetDB().Order("id DESC").Limit(limit).Find(&rows).Error
 }
+
+// GetAdmin returns the complete conversation for a single customer ticket.
+// This is deliberately separate from Get, whose account predicate is the
+// customer ownership boundary. The controller keeps this operator view behind
+// the panel's administrator and interactive-superadmin protections.
+func (CustomerSupportService) GetAdmin(id int) (*CustomerSupportThread, error) {
+	if id <= 0 {
+		return nil, common.NewError("invalid support ticket")
+	}
+	var ticket model.CustomerSupportTicket
+	if err := database.GetDB().First(&ticket, id).Error; err != nil {
+		return nil, common.NewError("support ticket is unavailable")
+	}
+	var messages []model.CustomerSupportMessage
+	if err := database.GetDB().Where("ticket_id = ?", id).Order("id ASC").Find(&messages).Error; err != nil {
+		return nil, err
+	}
+	return &CustomerSupportThread{Ticket: ticket, Messages: messages}, nil
+}
+
 func (CustomerSupportService) ReplyAdmin(id int, message string) (*model.CustomerSupportMessage, error) {
 	message, err := validCustomerSupportText(message, 4096)
 	if err != nil {

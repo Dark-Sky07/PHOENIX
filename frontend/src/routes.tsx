@@ -22,6 +22,7 @@ const CheckoutPage = lazy(() => import('@/pages/checkout/CheckoutPage'));
 const ResellerSignupPage = lazy(() => import('@/pages/checkout/ResellerSignupPage'));
 const ResellerDepositPage = lazy(() => import('@/pages/checkout/ResellerDepositPage'));
 const CustomerPortalPage = lazy(() => import('@/pages/portal/CustomerPortalPage'));
+const CommercialPage = lazy(() => import('@/pages/commercial/CommercialPage'));
 
 function withSuspense(node: React.ReactNode) {
   return <Suspense fallback={null}>{node}</Suspense>;
@@ -92,6 +93,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: 'resellers',
         element: <AdminOnly>{withSuspense(<ResellersPage />)}</AdminOnly>,
+      },
+      {
+        path: 'commercial',
+        element: <AdminOnly>{withSuspense(<CommercialPage />)}</AdminOnly>,
       },
       {
         path: 'resellers/reconciliation',

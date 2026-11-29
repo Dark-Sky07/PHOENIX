@@ -125,7 +125,7 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/api/portal/me',
-        summary: 'Return the logged-in customer identity only. It does not expose password hashes, panel authority, or service secrets.',
+        summary: 'Return the logged-in customer identity and rotate a fresh portal CSRF token after a page reload. It does not expose password hashes, panel authority, or service secrets.',
       },
       {
         method: 'POST',
@@ -212,7 +212,8 @@ export const sections: readonly Section[] = [
       { method: 'POST', path: '/panel/api/commercial/addons/releases', summary: 'Publish a canonical signed declarative addon manifest from an approved publisher. Interactive superadmin required.' },
       { method: 'GET', path: '/panel/api/commercial/addons/installations', summary: 'List explicit addon approval records.' },
       { method: 'POST', path: '/panel/api/commercial/addons/releases/:id/installation', summary: 'Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
-      { method: 'GET', path: '/panel/api/commercial/support', summary: 'List customer support threads for operator response.' },
+      { method: 'GET', path: '/panel/api/commercial/support', summary: 'List customer support-thread metadata for operator triage.' },
+      { method: 'GET', path: '/panel/api/commercial/support/:id', summary: 'Read one customer support conversation before responding. Interactive superadmin required; customer message content is never sent through notifier deliveries.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
       { method: 'POST', path: '/panel/api/commercial/support/:id/reply', summary: 'Reply to a customer support thread and queue a generic portal notification. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
       { method: 'POST', path: '/panel/api/commercial/support/:id/close', summary: 'Close a customer support thread. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
     ],
