@@ -273,6 +273,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/api/reseller-deposit/status", controller.HandlePublicResellerDepositStatus)
 	// Anonymous public pages: SPA shells without the /panel login gate.
 	g.GET("/panel/checkout", controller.PublicPanelSPA)
+	g.GET("/panel/portal", controller.PublicPanelSPA)
 	g.GET("/panel/reseller-signup", controller.PublicPanelSPA)
 	g.GET("/panel/reseller-deposit", controller.PublicPanelSPA)
 	s.api = controller.NewAPIController(g)
