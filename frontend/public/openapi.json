@@ -3344,7 +3344,7 @@
         "tags": [
           "Customer Portal foundation"
         ],
-        "summary": "Return the logged-in customer identity only. It does not expose password hashes, panel authority, or service secrets.",
+        "summary": "Return the logged-in customer identity and rotate a fresh portal CSRF token after a page reload. It does not expose password hashes, panel authority, or service secrets.",
         "operationId": "get_api_portal_me",
         "responses": {
           "200": {
@@ -4427,8 +4427,49 @@
         "tags": [
           "Commercial administration"
         ],
-        "summary": "List customer support threads for operator response.",
+        "summary": "List customer support-thread metadata for operator triage.",
         "operationId": "get_panel_api_commercial_support",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support/{id}": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Read one customer support conversation before responding. Interactive superadmin required; customer message content is never sent through notifier deliveries.",
+        "operationId": "get_panel_api_commercial_support_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful response",

@@ -136,6 +136,28 @@ func (CustomerPortalService) VerifyCSRF(session *model.CustomerSession, raw stri
 	return session != nil && strings.TrimSpace(raw) != "" && cryptoutil.HashTokenSHA256(raw) == session.CSRFHash
 }
 
+// RefreshCSRF issues a new opaque CSRF token for an existing portal session.
+// The raw token is returned only to the browser that already proved possession
+// of the HttpOnly session cookie; the database continues to store only its
+// digest. This lets a long-lived customer session recover safely after a page
+// reload without accepting cookie-only state-changing requests.
+func (CustomerPortalService) RefreshCSRF(session *model.CustomerSession) (string, error) {
+	if session == nil || session.ID <= 0 || strings.TrimSpace(session.SessionHash) == "" {
+		return "", common.NewError("customer session is unavailable")
+	}
+	raw := random.Seq(48)
+	digest := cryptoutil.HashTokenSHA256(raw)
+	result := database.GetDB().Model(&model.CustomerSession{}).Where("id = ? AND session_hash = ?", session.ID, session.SessionHash).Update("csrf_hash", digest)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected != 1 {
+		return "", common.NewError("customer session is unavailable")
+	}
+	session.CSRFHash = digest
+	return raw, nil
+}
+
 func (CustomerPortalService) Logout(token string) {
 	if strings.TrimSpace(token) != "" {
 		_ = database.GetDB().Where("session_hash = ?", cryptoutil.HashTokenSHA256(token)).Delete(&model.CustomerSession{}).Error
