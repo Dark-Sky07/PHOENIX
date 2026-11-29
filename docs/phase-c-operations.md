@@ -51,16 +51,34 @@ migration contract.
 7. Deploy a specific revision to that pool. Inspect the enrollment
    `desiredRevision`, `appliedRevision`, `status`, and `lastError` before
    targeting the next pool. Creating a newer revision never deploys it.
-8. To update a Fleet node, select one canary enrollment and call
+8. To update a Fleet node, select **one** canary enrollment and call
    `POST /panel/api/fleet/enrollments/:id/update` with an empty body. The
-   panel records a numeric official release tag plus the matching
-   architecture-specific archive SHA-256 at queue time. The acknowledgement
-   deadline is 30 minutes. Wait for its `update` status to become `installed`
-   or `failed` before selecting the next explicit
-   cohort. A failure leaves the existing binary running; resolve the bounded
-   error and issue a new explicit update request. There is no release URL,
-   version, binary, argument, environment, upload, or rollback-artifact
-   parameter.
+   panel records a numeric official release tag, the agent's pre-update
+   version, and matching architecture-specific archive SHA-256 at queue time.
+   The attestation deadline is 30 minutes. Treat `restart_pending` only as
+   proof that systemd should restart the agent—not as update success. Wait for
+   `verified`, which requires an authenticated post-restart check-in whose
+   version equals the pinned release. Inspect the bounded timestamps/error,
+   then call `POST /panel/api/fleet/enrollments/:id/update/review` with an
+   empty body to record the operator review. That action never queues another
+   node automatically. For a later stage, call
+   `POST /panel/api/fleet/enrollments/update/cohort` with only
+   `{ "enrollmentIds": [ ... ] }`, selecting one to five enabled agents that
+   report the same architecture as the reviewed initial canary. The panel
+   copies that canary's exact stored tag and SHA-256 rather than resolving a
+   newer release. Repeating the same selection returns the existing cohort;
+   it never adds agents. Wait for every cohort member to independently attest
+   healthy post-restart state and explicitly review each one before selecting a
+   later cohort.
+9. If a reachable agent needs recovery, explicitly call
+   `POST /panel/api/fleet/enrollments/:id/update/recover` with an empty body.
+   It restores only its fixed checksum-bound local backup and must attest its
+   previous version after restart before becoming `recovered`; review that
+   healthy state before proceeding. The panel cannot supply a release URL,
+   version, binary, argument, environment, upload, path, command, script, or
+   rollback artifact. If the new binary does not boot or cannot check in,
+   recover locally on the node instead; outbound Fleet has no safe way to
+   execute a remote repair on an offline process.
 
 The agent never runs a command received from the panel. It has a built-in
 supervised `cloudflared` adapter for `cloudflared` tunnel contracts, but the
@@ -97,7 +115,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-# Atomic rename needs the parent directory; the agent hardcodes x-ui as target.
+# The updater hardcodes x-ui as target and its protected local backup below
+# /etc/x-ui; no panel response selects either path.
 ReadWritePaths=/etc/x-ui /usr/local/bin
 
 [Install]
@@ -125,8 +144,17 @@ inbound, client, or traffic record.
   agent's protected state before its next check-in. If an agent loses both its
   state and credential, create a fresh enrollment; bootstrap values cannot be
   recovered from the panel.
-* To roll back, deploy a previous immutable revision to the affected explicit
-  enrollment list or pool. Do not edit history.
+* To roll back desired configuration, deploy a previous immutable revision to
+  the affected explicit enrollment list or pool. Do not edit history.
+* To recover an **agent binary**, use the bodyless Fleet recovery endpoint only
+  when the agent can still check in. It has no request values and restores only
+  `/etc/x-ui/phoenix-agent-update-backup` after verifying the SHA-256 retained
+  in `/etc/x-ui/phoenix-agent.json`; it does not fetch an older release. For a
+  non-booting or unreachable agent, use local root console access to inspect
+  those protected files and restore that existing backup according to the
+  release runbook. Do not download, upload, or substitute a rollback binary
+  from the panel. Restart `phoenix-fleet-agent` afterward and wait for the
+  `recovered` version attestation, then explicitly review it.
 * Disabling an enrollment prevents normal desired-state delivery. A reachable
   agent receives the terminal response on its next poll, stops managed
   connectors, and removes generated connector files; its protected staged state
