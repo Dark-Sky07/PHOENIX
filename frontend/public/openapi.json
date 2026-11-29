@@ -3507,6 +3507,203 @@
         }
       }
     },
+    "/api/portal/notifications/endpoints": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List only the current customer’s notification destinations. Encrypted addresses and verification secrets are never returned.",
+        "operationId": "get_api_portal_notifications_endpoints",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Add a disabled Email, Telegram chat ID, or E.164 SMS destination and queue a short-lived verification proof. Requires the customer CSRF header and same-origin request.",
+        "operationId": "post_api_portal_notifications_endpoints",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "channel": "email",
+                "address": "customer@example.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/notifications/endpoints/{id}/verify": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Confirm control of a destination using its six-digit, 15-minute verification proof. Five invalid attempts expire the proof.",
+        "operationId": "post_api_portal_notifications_endpoints_id_verify",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Notification destination ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "code": "123456"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/notifications/endpoints/{id}/delete": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Remove one customer-owned notification destination and its delivery history. Requires the customer CSRF header and same-origin request.",
+        "operationId": "post_api_portal_notifications_endpoints_id_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Notification destination ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/notifications/deliveries": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List delivery state for the current customer only. Notification bodies and destination addresses are intentionally not exposed.",
+        "operationId": "get_api_portal_notifications_deliveries",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portal/logout": {
       "post": {
         "tags": [

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Col, Divider, Form, Input, List, Modal, Result, Row, Space, Spin, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Col, Divider, Form, Input, List, Modal, Result, Row, Select, Space, Spin, Tag, Typography, message } from 'antd';
 import { CheckCircleOutlined, LinkOutlined, LoginOutlined, LogoutOutlined, SafetyCertificateOutlined, ShoppingCartOutlined, UserAddOutlined } from '@ant-design/icons';
 
 import { HttpUtil, currencyFractionDigits, formatMoney } from '@/utils';
@@ -9,6 +9,8 @@ interface PortalAccount { id: number; email: string; state: string; emailVerifie
 interface Product { id: number; slug: string; name: string; description?: string; currency: string; amountMinor: number; active: boolean }
 interface Order { orderId: string; paymentId: string; amount: number; amountMinor: number; currency: string; status: string; gatewayUrl?: string; payInfo?: string }
 interface CustomerService { id: number; orderId: string; status: string; createdAt: number; fulfilledAt: number }
+interface NotificationEndpoint { id: number; channel: string; enabled: boolean; verifiedAt: number; verificationExpiresAt?: number; createdAt: number }
+interface NotificationDelivery { id: number; endpointId: number; channel: string; event: string; subject: string; status: string; attempts: number; lastError?: string; createdAt: number; deliveredAt: number }
 
 const csrfHeaders = (csrf: string) => ({ headers: { 'X-Phoenix-Customer-CSRF': csrf, 'Content-Type': 'application/json' }, silent: true });
 
@@ -50,6 +52,14 @@ export default function CustomerPortalPage() {
     },
     retry: false,
   });
+  const endpoints = useQuery({
+    queryKey: ['customer-portal', 'notification-endpoints'], enabled: Boolean(account),
+    queryFn: async () => { const result = await HttpUtil.get<NotificationEndpoint[]>('/api/portal/notifications/endpoints', undefined, { silent: true }); if (!result.success || !result.obj) throw new Error(result.msg || 'Notification destinations are unavailable.'); return result.obj; }, retry: false,
+  });
+  const deliveries = useQuery({
+    queryKey: ['customer-portal', 'notification-deliveries'], enabled: Boolean(account),
+    queryFn: async () => { const result = await HttpUtil.get<NotificationDelivery[]>('/api/portal/notifications/deliveries', undefined, { silent: true }); if (!result.success || !result.obj) throw new Error(result.msg || 'Notification history is unavailable.'); return result.obj; }, retry: false,
+  });
 
   async function authenticate(kind: 'login' | 'register', values: { email: string; password: string }) {
     setBusy(true);
@@ -89,10 +99,39 @@ export default function CustomerPortalPage() {
     } finally { setBusy(false); }
   }
 
+  async function addEndpoint(values: { channel: string; address: string }) {
+    if (!csrf) return;
+    setBusy(true);
+    try {
+      const result = await HttpUtil.post<NotificationEndpoint>('/api/portal/notifications/endpoints', values, csrfHeaders(csrf));
+      if (!result.success) { messageApi.error(result.msg || 'Notification destination could not be added.'); return; }
+      messageApi.success('Verification code queued. Enter it below after it arrives.');
+      queryClient.invalidateQueries({ queryKey: ['customer-portal', 'notification-endpoints'] }); queryClient.invalidateQueries({ queryKey: ['customer-portal', 'notification-deliveries'] });
+    } finally { setBusy(false); }
+  }
+
+  async function verifyEndpoint(id: number, code: string) {
+    setBusy(true);
+    try {
+      const result = await HttpUtil.post(`/api/portal/notifications/endpoints/${id}/verify`, { code }, csrfHeaders(csrf));
+      if (!result.success) { messageApi.error(result.msg || 'Verification failed.'); return; }
+      messageApi.success('Notification destination verified.'); queryClient.invalidateQueries({ queryKey: ['customer-portal', 'notification-endpoints'] });
+    } finally { setBusy(false); }
+  }
+
+  async function deleteEndpoint(id: number) {
+    setBusy(true);
+    try {
+      const result = await HttpUtil.post(`/api/portal/notifications/endpoints/${id}/delete`, undefined, csrfHeaders(csrf));
+      if (!result.success) { messageApi.error(result.msg || 'Destination could not be removed.'); return; }
+      queryClient.invalidateQueries({ queryKey: ['customer-portal', 'notification-endpoints'] }); queryClient.invalidateQueries({ queryKey: ['customer-portal', 'notification-deliveries'] });
+    } finally { setBusy(false); }
+  }
+
   async function logout() {
     const result = await HttpUtil.post('/api/portal/logout', undefined, csrfHeaders(csrf));
     if (result.success) {
-      setAccount(null); setCSRF(''); setLinks(null); queryClient.removeQueries({ queryKey: ['customer-portal', 'orders'] }); queryClient.removeQueries({ queryKey: ['customer-portal', 'services'] }); messageApi.success('You have been signed out.');
+      setAccount(null); setCSRF(''); setLinks(null); queryClient.removeQueries({ queryKey: ['customer-portal', 'orders'] }); queryClient.removeQueries({ queryKey: ['customer-portal', 'services'] }); queryClient.removeQueries({ queryKey: ['customer-portal', 'notification-endpoints'] }); queryClient.removeQueries({ queryKey: ['customer-portal', 'notification-deliveries'] }); messageApi.success('You have been signed out.');
     } else messageApi.error(result.msg || 'Sign-out failed.');
   }
 
@@ -117,6 +156,17 @@ export default function CustomerPortalPage() {
           </Card></Col>)}
         </Row> : <Card title="Your orders" extra={<Button onClick={() => orders.refetch()}>Refresh</Button>}>
           {orders.isLoading ? <Spin /> : orders.data?.length ? <List dataSource={orders.data} renderItem={(order) => <List.Item><List.Item.Meta title={<Space><Typography.Text code>{order.orderId}</Typography.Text><Tag color={order.status === 'fulfilled' ? 'green' : 'blue'}>{order.status.replaceAll('_', ' ')}</Tag></Space>} description={`${formatMoney(order.amount, order.currency)} · payment ${order.paymentId}`} /></List.Item>} /> : <Result icon={<CheckCircleOutlined />} title="No orders yet" subTitle="Choose a service below to create your first secure order." />}
+        </Card>}
+
+        {account && <Card title="Notifications" extra={<Button onClick={() => { void endpoints.refetch(); void deliveries.refetch(); }}>Refresh</Button>}>
+          <Alert type="info" showIcon message="Choose where we can send order and service updates" description="Email, Telegram chat IDs, and SMS numbers are encrypted. A verification code proves you control each destination." style={{ marginBottom: 16 }} />
+          <Form layout="inline" onFinish={(values) => void addEndpoint(values)} style={{ marginBottom: 16 }}>
+            <Form.Item name="channel" rules={[{ required: true }]}><Select style={{ minWidth: 130 }} placeholder="Channel" options={[{ value: 'email', label: 'Email' }, { value: 'telegram', label: 'Telegram chat ID' }, { value: 'sms', label: 'SMS' }]} /></Form.Item>
+            <Form.Item name="address" rules={[{ required: true }]}><Input style={{ minWidth: 260 }} placeholder="Email, chat ID, or +E.164 number" /></Form.Item>
+            <Button type="primary" htmlType="submit" loading={busy}>Add destination</Button>
+          </Form>
+          {endpoints.isLoading ? <Spin /> : <List size="small" dataSource={endpoints.data || []} locale={{ emptyText: 'No notification destinations yet.' }} renderItem={(endpoint) => <List.Item actions={[endpoint.enabled ? <Button danger size="small" loading={busy} onClick={() => void deleteEndpoint(endpoint.id)}>Remove</Button> : <Form layout="inline" onFinish={(values) => void verifyEndpoint(endpoint.id, values.code)}><Form.Item name="code" rules={[{ required: true, len: 6 }]}><Input size="small" maxLength={6} placeholder="6-digit code" /></Form.Item><Button size="small" htmlType="submit" loading={busy}>Verify</Button></Form>]}><List.Item.Meta title={<Space><Tag color={endpoint.channel === 'email' ? 'blue' : endpoint.channel === 'telegram' ? 'cyan' : 'purple'}>{endpoint.channel}</Tag><Tag color={endpoint.enabled ? 'green' : 'orange'}>{endpoint.enabled ? 'verified' : 'verification pending'}</Tag></Space>} description={endpoint.enabled ? 'Enabled for customer order and service updates.' : 'Code expires in 15 minutes.'} /></List.Item>} />}
+          {deliveries.data?.length ? <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>Latest delivery: {deliveries.data[0].event.replaceAll('.', ' ')} · {deliveries.data[0].status}{deliveries.data[0].lastError ? ` · ${deliveries.data[0].lastError}` : ''}</Typography.Paragraph> : null}
         </Card>}
 
         {account && <Card title="Your services" extra={<Button onClick={() => services.refetch()}>Refresh</Button>}>
