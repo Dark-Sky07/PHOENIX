@@ -789,7 +789,7 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 				logger.Warning("AddClientTraffic sync clients: GetClients failed", gcErr)
 				continue
 			}
-			if syncErr := s.clientService.SyncInbound(tx, ib.Id, cs); syncErr != nil {
+			if syncErr := s.clientService.SyncInboundPreservingExisting(tx, ib.Id, cs); syncErr != nil {
 				logger.Warning("AddClientTraffic sync clients: SyncInbound failed", syncErr)
 			}
 		}
@@ -988,16 +988,18 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 					if wasDisabled[key] {
 						traffics[traffic_index].Enable = true
 						c["enable"] = true
-						clientsToAdd = append(clientsToAdd,
-							struct {
-								protocol string
-								tag      string
-								client   map[string]any
-							}{
-								protocol: string(inbounds[inbound_index].Protocol),
-								tag:      inbounds[inbound_index].Tag,
-								client:   c,
-							})
+						if !isNativeProtocol(inbounds[inbound_index].Protocol) {
+							clientsToAdd = append(clientsToAdd,
+								struct {
+									protocol string
+									tag      string
+									client   map[string]any
+								}{
+									protocol: string(inbounds[inbound_index].Protocol),
+									tag:      inbounds[inbound_index].Tag,
+									client:   c,
+								})
+						}
 					}
 					clients[client_index] = any(c)
 					break
@@ -1247,6 +1249,11 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 		}
 		for _, client := range clients {
 			if transferEmailKey(client.Email) == transferEmailKey(clientEmail) && client.Enable {
+				if isNativeProtocol(inbound.Protocol) {
+					// NativeSidecarJob observes the re-enabled traffic row on its
+					// next reconcile; it has no Xray AddUser counterpart.
+					break
+				}
 				rt, push, dirty, perr := s.nodePushPlan(inbound)
 				if perr != nil {
 					return false, perr
@@ -1321,7 +1328,7 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 		Update("last_traffic_reset_time", now).Error
 
 	inbound, err := s.GetInbound(id)
-	if err == nil && inbound != nil && inbound.NodeID != nil {
+	if err == nil && inbound != nil && inbound.NodeID != nil && !isNativeProtocol(inbound.Protocol) {
 		if rt, rterr := s.runtimeFor(inbound); rterr == nil {
 			if e := rt.ResetClientTraffic(context.Background(), inbound, clientEmail); e != nil {
 				logger.Warning("ResetClientTraffic: remote propagation to", rt.Name(), "failed:", e)
@@ -1384,7 +1391,7 @@ func (s *InboundService) ResetInboundTraffic(id int) error {
 		}
 
 		inbound, err := s.GetInbound(id)
-		if err == nil && inbound != nil && inbound.NodeID != nil {
+		if err == nil && inbound != nil && inbound.NodeID != nil && !isNativeProtocol(inbound.Protocol) {
 			if rt, rterr := s.runtimeFor(inbound); rterr == nil {
 				if e := rt.ResetInboundTraffic(context.Background(), inbound); e != nil {
 					logger.Warning("ResetInboundTraffic: remote propagation to", rt.Name(), "failed:", e)
@@ -1473,6 +1480,12 @@ func (s *InboundService) delDepletedClientsLocked(id int) (err error) {
 	}
 	updates := make([]runtimeUpdate, 0, len(inbounds))
 	removedEmails := make(map[string]struct{})
+	// Native settings require a non-empty active credential envelope. Quota
+	// enforcement already turns off their shared traffic rows, which causes
+	// DesiredNativeInstances to withdraw them from sing-box. Retain the last
+	// persisted credential rather than making an invalid sidecar document or
+	// deleting the disabling evidence from client_traffics.
+	retainedNativeEmails := make(map[string]struct{})
 	for _, inbound := range inbounds {
 		var settings map[string]any
 		if err = json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
@@ -1480,6 +1493,21 @@ func (s *InboundService) delDepletedClientsLocked(id int) (err error) {
 		}
 		rawClients, ok := settings["clients"].([]any)
 		if !ok {
+			continue
+		}
+		if isNativeProtocol(inbound.Protocol) {
+			for _, rawClient := range rawClients {
+				client, ok := rawClient.(map[string]any)
+				if !ok {
+					continue
+				}
+				email, _ := client["email"].(string)
+				if key := transferEmailKey(email); key != "" {
+					if _, depleted := depletedEmails[key]; depleted {
+						retainedNativeEmails[key] = struct{}{}
+					}
+				}
+			}
 			continue
 		}
 
@@ -1537,6 +1565,9 @@ func (s *InboundService) delDepletedClientsLocked(id int) (err error) {
 	}
 	emails := make([]string, 0, len(selected))
 	for email := range selected {
+		if _, retained := retainedNativeEmails[email]; retained {
+			continue
+		}
 		emails = append(emails, email)
 	}
 	if len(emails) == 0 {
@@ -1606,6 +1637,11 @@ func (s *InboundService) delDepletedClientsLocked(id int) (err error) {
 	// the removed settings/link and must not be driven through the Xray API.
 	var runtimeErr error
 	for _, change := range updates {
+		if isNativeProtocol(change.old.Protocol) || isNativeProtocol(change.new.Protocol) {
+			// Native sidecar state is reconciled by NativeSidecarJob from the
+			// committed, normalized row; it is never an Xray runtime inbound.
+			continue
+		}
 		if change.old.Protocol == model.OpenVPN && change.old.NodeID == nil {
 			continue
 		}
