@@ -113,7 +113,19 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Build the pinned managed sing-box release variant
-        run: scripts/build-singbox-sidecar.sh /tmp/phoenix-sing-box
+        shell: bash
+        run: |
+          set -o pipefail
+          if scripts/build-singbox-sidecar.sh /tmp/phoenix-sing-box 2>&1 | tee /tmp/singbox-sidecar-build.log; then
+            exit 0
+          fi
+          python3 - <<'PYLOG'
+          from pathlib import Path
+          output = Path('/tmp/singbox-sidecar-build.log').read_text(errors='replace')[-4000:]
+          output = output.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
+          print(f'::error title=sing-box-sidecar-build-output::{output}')
+          PYLOG
+          exit 1
       - name: Check every rendered managed-native protocol against the bundle
         env:
           PHOENIX_SING_BOX_BINARY: /tmp/phoenix-sing-box
