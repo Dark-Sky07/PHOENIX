@@ -113,8 +113,12 @@ fi
     go build -trimpath -tags "$SING_BOX_BUILD_TAGS" -ldflags '-s -w' -o "$OUTPUT_PATH" ./cmd/sing-box
 
     if has_build_tag with_naive_outbound; then
-        cronet_dir=$(go list -m -f '{{.Dir}}' github.com/sagernet/cronet-go)
-        cronet_library="$cronet_dir/lib/${TARGET_OS}_${TARGET_ARCH}/libcronet.so"
+        # The Go module separates each large prebuilt Cronet artifact from the
+        # binding source module. Resolve the version pinned by sing-box's own
+        # go.sum rather than guessing a matching revision from the source tag.
+        cronet_module="github.com/sagernet/cronet-go/lib/${TARGET_OS}_${TARGET_ARCH}"
+        cronet_dir=$(go list -m -f '{{.Dir}}' "$cronet_module")
+        cronet_library="$cronet_dir/libcronet.so"
         if [ ! -s "$cronet_library" ]; then
             echo "missing published Cronet library for ${TARGET_OS}/${TARGET_ARCH}: $cronet_library" >&2
             exit 1
