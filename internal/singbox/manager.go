@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/xray"
@@ -102,7 +101,7 @@ func (m *Manager) Reconcile(ctx context.Context, instances []Instance) error {
 	cmd.Dir = m.stateDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureManagedProcess(cmd)
 	if e = cmd.Start(); e != nil {
 		_ = cover.stop()
 		return fmt.Errorf("start sing-box: %w", e)
@@ -170,17 +169,17 @@ func (m *Manager) stopLocked() error {
 		m.stats = nil
 	}
 	if m.command != nil && m.command.Process != nil {
-		_ = syscall.Kill(-m.command.Process.Pid, syscall.SIGTERM)
+		_ = terminateManagedProcess(m.command.Process)
 		done := make(chan error, 1)
 		go func() { done <- m.command.Wait() }()
 		select {
 		case e := <-done:
-			if !expectedStopError(e) {
+			if !expectedManagedStopError(e) {
 				ret = e
 			}
 		case <-time.After(8 * time.Second):
-			_ = syscall.Kill(-m.command.Process.Pid, syscall.SIGKILL)
-			if e := <-done; !expectedStopError(e) {
+			_ = killManagedProcess(m.command.Process)
+			if e := <-done; !expectedManagedStopError(e) {
 				ret = e
 			}
 		}
@@ -195,18 +194,6 @@ func (m *Manager) stopLocked() error {
 	m.fingerprint = ""
 	return ret
 }
-func expectedStopError(err error) bool {
-	if err == nil {
-		return true
-	}
-	var exited *exec.ExitError
-	if !errors.As(err, &exited) {
-		return false
-	}
-	status, ok := exited.Sys().(syscall.WaitStatus)
-	return ok && status.Signaled() && (status.Signal() == syscall.SIGTERM || status.Signal() == syscall.SIGKILL)
-}
-
 func (m *Manager) Close() error { m.mu.Lock(); defer m.mu.Unlock(); return m.stopLocked() }
 
 type Traffic struct {
