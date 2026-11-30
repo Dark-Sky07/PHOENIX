@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# Build the reproducible sing-box variant required by PHOENIX's managed
-# AnyTLS, Naive, and ShadowTLS listeners.
+# Build the reproducible, CGO-free sing-box variant required by PHOENIX's
+# managed AnyTLS, Naive, and ShadowTLS listeners.
 #
 # Upstream's documented default build tags omit with_v2ray_api, which the
 # panel uses for its closed loopback-only traffic collector. Build the required
@@ -11,11 +11,9 @@ set -eu
 
 SING_BOX_VERSION="${SING_BOX_VERSION:-1.14.6}"
 SING_BOX_SHA256="${SING_BOX_SHA256:-46ba93259c6e3301f85a7b492aa9c061157ed215da52f1b7d73b0f4cdf9c809d}"
-SING_BOX_BUILD_TAGS="${SING_BOX_BUILD_TAGS:-with_quic,with_naive_outbound,with_v2ray_api}"
-# glibc creates a portable, CGO-free binary plus a colocated libcronet.so.
-# musl links the matching static Cronet archive into the executable, which is
-# what PHOENIX's release archives and Alpine Docker images ship.
-SING_BOX_CRONET_LIBC="${SING_BOX_CRONET_LIBC:-glibc}"
+# Naive outbound uses Cronet. with_purego keeps the sing-box executable
+# portable while the matching published libcronet.so is placed beside it.
+SING_BOX_BUILD_TAGS="${SING_BOX_BUILD_TAGS:-with_quic,with_naive_outbound,with_v2ray_api,with_purego}"
 
 if [ "$#" -ne 1 ] || [ -z "$1" ]; then
     echo "usage: $0 OUTPUT_PATH" >&2
@@ -77,14 +75,6 @@ append_build_tag() {
 TARGET_OS="${GOOS:-$(go env GOOS)}"
 TARGET_ARCH="${GOARCH:-$(go env GOARCH)}"
 TARGET_ARM="${GOARM:-$(go env GOARM)}"
-case "$SING_BOX_CRONET_LIBC" in
-    glibc|musl) ;;
-    *)
-        echo "unsupported SING_BOX_CRONET_LIBC $SING_BOX_CRONET_LIBC; use glibc or musl" >&2
-        exit 64
-        ;;
-esac
-
 NAIVE_OUTBOUND_SUPPORTED=false
 case "$TARGET_OS/$TARGET_ARCH" in
     linux/amd64|linux/386|linux/arm64)
@@ -92,7 +82,7 @@ case "$TARGET_OS/$TARGET_ARCH" in
         ;;
     linux/arm)
         # Cronet's published Linux ARM artifact is ARMv7. Do not package an
-        # ARMv7 implementation inside a v5/v6 release where it cannot execute.
+        # ARMv7 library inside a v5/v6 release where it could not execute.
         case "$TARGET_ARM" in
             7|8|9) NAIVE_OUTBOUND_SUPPORTED=true ;;
         esac
@@ -102,43 +92,27 @@ esac
 if has_build_tag with_naive_outbound && [ "$NAIVE_OUTBOUND_SUPPORTED" != true ]; then
     echo "Naive outbound is not published for ${TARGET_OS}/${TARGET_ARCH}${TARGET_ARM:+/v$TARGET_ARM}; building the managed inbound sidecar without it" >&2
     remove_build_tag with_naive_outbound
+    remove_build_tag with_purego
 fi
-
-# The panel never uses Naive as an outbound, but we deliberately compile the
-# client schema too. It lets CI reject a subscription shape that a bundled
-# sing-box cannot parse. Cronet offers distinct build contracts for glibc and
-# musl; keep them explicit instead of accidentally linking the wrong ABI.
-BUILD_CGO=0
-CRONET_DYNAMIC=false
 if has_build_tag with_naive_outbound; then
-    case "$SING_BOX_CRONET_LIBC" in
-        glibc)
-            append_build_tag with_purego
-            CRONET_DYNAMIC=true
-            ;;
-        musl)
-            remove_build_tag with_purego
-            append_build_tag with_musl
-            BUILD_CGO=1
-            ;;
-    esac
+    append_build_tag with_purego
 fi
 
-# An unsupported target contains no Naive outbound code or Cronet library. It
-# still has all managed listeners (including Naive inbound) and can serve the
-# panel's subscription documents; only the irrelevant local client outbound is
-# omitted. Remove stale adjacent dynamic assets on repeat builds.
-if [ "$CRONET_DYNAMIC" != true ]; then
+# The main panel has CGO enabled for SQLite. The sidecar stays CGO-free so the
+# exact same pinned source can be built for every Linux release target without
+# a host libc or a cross compiler. On targets with a published Cronet shared
+# object, it is copied beside sing-box; Cronet searches that directory lazily
+# only when a Naive outbound is instantiated.
+if ! has_build_tag with_naive_outbound; then
     rm -f "$OUTPUT_DIR/libcronet.so"
 fi
-
 (
     cd "$SOURCE_DIR"
     export GOTOOLCHAIN=local
-    export CGO_ENABLED="$BUILD_CGO"
+    export CGO_ENABLED=0
     go build -trimpath -tags "$SING_BOX_BUILD_TAGS" -ldflags '-s -w' -o "$OUTPUT_PATH" ./cmd/sing-box
 
-    if [ "$CRONET_DYNAMIC" = true ]; then
+    if has_build_tag with_naive_outbound; then
         cronet_dir=$(go list -m -f '{{.Dir}}' github.com/sagernet/cronet-go)
         cronet_library="$cronet_dir/lib/${TARGET_OS}_${TARGET_ARCH}/libcronet.so"
         if [ ! -s "$cronet_library" ]; then
