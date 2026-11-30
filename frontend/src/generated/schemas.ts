@@ -1978,7 +1978,10 @@ export const SCHEMAS: Record<string, unknown> = {
           "openvpn",
           "l2tp",
           "masque",
-          "tuic"
+          "tuic",
+          "shadowtls",
+          "anytls",
+          "naive"
         ],
         "example": "vless",
         "type": "string"
