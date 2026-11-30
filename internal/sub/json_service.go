@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
+	"github.com/Dark-Sky07/phoenix/internal/singbox"
 	"github.com/Dark-Sky07/phoenix/internal/util/json_util"
 	"github.com/Dark-Sky07/phoenix/internal/util/random"
 )
@@ -70,8 +71,13 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 	var configArray []json_util.RawMessage
 
 	seenEmails := make(map[string]struct{})
-	// Prepare Inbounds
+	// Prepare Inbounds. Native sidecar protocols have sing-box outbounds but
+	// no Xray outbound representation; do not emit a partial/invalid Xray JSON
+	// profile or count their traffic in this format's header.
 	for _, inbound := range inbounds {
+		if singbox.IsNative(inbound.Protocol) {
+			continue
+		}
 		clients := s.SubService.matchingClients(inbound, subId)
 		if len(clients) == 0 {
 			continue

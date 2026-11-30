@@ -537,6 +537,42 @@ export function genTrojanLink(input: GenTrojanLinkInput): string {
   return url.toString();
 }
 
+export interface GenAnyTLSLinkInput {
+  inbound: Inbound;
+  address: string;
+  port?: number;
+  remark?: string;
+  clientPassword: string;
+}
+
+// AnyTLS has a compact URI contract: password in userinfo, then the managed
+// listener endpoint. Certificate selection is intentionally server-owned, so
+// no filesystem material or arbitrary TLS settings ride in a share link.
+export function genAnyTLSLink(input: GenAnyTLSLinkInput): string {
+  const { inbound, address, port = inbound.port, remark = '', clientPassword } = input;
+  if (inbound.protocol !== 'anytls' || !clientPassword) return '';
+  return `anytls://${encodeURIComponent(clientPassword)}@${formatUrlHost(address)}:${port}#${encodeURIComponent(remark)}`;
+}
+
+export interface GenNaiveLinkInput {
+  inbound: Inbound;
+  address: string;
+  port?: number;
+  remark?: string;
+  username: string;
+  clientPassword: string;
+}
+
+// Naive's importers split raw userinfo at ':' before percent-decoding, so
+// escape username and password separately. TCP is HTTPS; the sidecar's UDP
+// mode maps to the Naive QUIC scheme.
+export function genNaiveLink(input: GenNaiveLinkInput): string {
+  const { inbound, address, port = inbound.port, remark = '', username, clientPassword } = input;
+  if (inbound.protocol !== 'naive' || !username || !clientPassword) return '';
+  const scheme = inbound.settings.network === 'udp' ? 'naive+quic' : 'naive+https';
+  return `${scheme}://${encodeURIComponent(username)}:${encodeURIComponent(clientPassword)}@${formatUrlHost(address)}:${port}#${encodeURIComponent(remark)}`;
+}
+
 export interface GenShadowsocksLinkInput {
   inbound: Inbound;
   address: string;
@@ -1148,6 +1184,9 @@ export function getInboundClients(inbound: Inbound): ClientShape[] | null {
       return (inbound.settings.clients ?? []) as ClientShape[];
     case 'tuic':
       return (inbound.settings.clients ?? []) as ClientShape[];
+    case 'anytls':
+    case 'naive':
+      return (inbound.settings.clients ?? []) as ClientShape[];
     case 'shadowsocks': {
       const isMultiUser = inbound.settings.method !== '2022-blake3-chacha20-poly1305';
       return isMultiUser ? ((inbound.settings.clients ?? []) as ClientShape[]) : null;
@@ -1225,6 +1264,17 @@ export function genLink(input: GenLinkInput): string {
         clientUuid: client.uuid ?? client.id ?? '',
         clientPassword: client.password ?? '',
         externalProxy,
+      });
+    case 'anytls':
+      return genAnyTLSLink({ inbound, address, port, remark, clientPassword: client.password ?? '' });
+    case 'naive':
+      return genNaiveLink({
+        inbound,
+        address,
+        port,
+        remark,
+        username: client.email ?? '',
+        clientPassword: client.password ?? '',
       });
     default:
       return '';

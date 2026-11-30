@@ -11,6 +11,8 @@ interface SubSettings {
   subURI: string;
   subJsonURI: string;
   subJsonEnable: boolean;
+  subSingboxURI: string;
+  subSingboxEnable: boolean;
 }
 
 interface SubLinksModalProps {
@@ -27,6 +29,7 @@ interface Row {
   subId: string;
   link: string;
   jsonLink: string;
+  singboxLink: string;
 }
 
 export default function SubLinksModal({
@@ -39,8 +42,10 @@ export default function SubLinksModal({
   const { t } = useTranslation();
   const [messageApi, messageContextHolder] = message.useMessage();
 
-  const enabled = !!subSettings?.enable && !!subSettings?.subURI;
-  const jsonEnabled = !!subSettings?.subJsonEnable && !!subSettings?.subJsonURI;
+  const textEnabled = !!subSettings?.enable && !!subSettings?.subURI;
+  const jsonEnabled = textEnabled && !!subSettings?.subJsonEnable && !!subSettings?.subJsonURI;
+  const singboxEnabled = !!subSettings?.subSingboxEnable && !!subSettings?.subSingboxURI;
+  const enabled = textEnabled || singboxEnabled;
 
   const rows = useMemo<Row[]>(() => {
     if (!enabled) return [];
@@ -53,16 +58,17 @@ export default function SubLinksModal({
         key: email,
         email,
         subId: c.subId,
-        link: subSettings!.subURI + c.subId,
+        link: textEnabled ? subSettings!.subURI + c.subId : '',
         jsonLink: jsonEnabled ? subSettings!.subJsonURI + c.subId : '',
+        singboxLink: singboxEnabled ? subSettings!.subSingboxURI + c.subId : '',
       });
     }
     return out;
-  }, [emails, clients, enabled, jsonEnabled, subSettings]);
+  }, [emails, clients, enabled, textEnabled, jsonEnabled, singboxEnabled, subSettings]);
 
   const allText = useMemo(
-    () => rows.map((r) => (jsonEnabled ? `${r.email}\t${r.link}\t${r.jsonLink}` : `${r.email}\t${r.link}`)).join('\n'),
-    [rows, jsonEnabled],
+    () => rows.map((r) => [r.email, r.link, r.jsonLink, r.singboxLink].filter(Boolean).join('\t')).join('\n'),
+    [rows],
   );
 
   async function copy(text: string, label?: string) {
@@ -101,8 +107,8 @@ export default function SubLinksModal({
       key: 'link',
       ellipsis: true,
       render: (link: string) => (
-        <Tooltip title={link} placement="topLeft">
-          <Typography.Text copyable={false} ellipsis>{link}</Typography.Text>
+        <Tooltip title={link || undefined} placement="topLeft">
+          <Typography.Text copyable={false} ellipsis>{link || '—'}</Typography.Text>
         </Tooltip>
       ),
     },
@@ -111,7 +117,13 @@ export default function SubLinksModal({
       key: 'actions',
       width: 64,
       render: (_v, row) => (
-        <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => copy(row.link, t('copied'))} />
+        <Button
+          size="small"
+          type="text"
+          icon={<CopyOutlined />}
+          disabled={!row.link}
+          onClick={() => copy(row.link, t('copied'))}
+        />
       ),
     },
   ];
@@ -121,6 +133,19 @@ export default function SubLinksModal({
       title: t('pages.clients.subJsonLinkColumn'),
       dataIndex: 'jsonLink',
       key: 'jsonLink',
+      ellipsis: true,
+      render: (link: string) => (
+        <Tooltip title={link} placement="topLeft">
+          <Typography.Text copyable={false} ellipsis>{link}</Typography.Text>
+        </Tooltip>
+      ),
+    });
+  }
+  if (singboxEnabled) {
+    columns.splice(2, 0, {
+      title: 'sing-box',
+      dataIndex: 'singboxLink',
+      key: 'singboxLink',
       ellipsis: true,
       render: (link: string) => (
         <Tooltip title={link} placement="topLeft">

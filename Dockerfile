@@ -10,6 +10,27 @@ COPY internal/web/translation /src/internal/web/translation
 RUN npm run build
 
 # ========================================================
+# Stage: managed sing-box sidecar
+# ========================================================
+# This target-platform stage deliberately compiles the closed sidecar natively
+# under Buildx/QEMU. The upstream default build-tag list omits v2ray_api,
+# which PHOENIX traffic accounting requires, so this feature set is explicit.
+FROM --platform=$TARGETPLATFORM golang:1.26-alpine AS singbox
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+WORKDIR /src
+RUN apk add --no-cache build-base ca-certificates curl tar
+COPY scripts/build-singbox-sidecar.sh /usr/local/bin/build-singbox-sidecar
+RUN case "$TARGETARCH/$TARGETVARIANT" in \
+      arm/v5) export GOARM=5 ;; \
+      arm/v6) export GOARM=6 ;; \
+      arm/v7) export GOARM=7 ;; \
+    esac; \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
+    SING_BOX_CRONET_LIBC=musl build-singbox-sidecar /out/sing-box
+
+# ========================================================
 # Stage: Builder
 # ========================================================
 FROM golang:1.26-alpine AS builder
@@ -87,6 +108,10 @@ RUN apk add --no-cache --update \
   && apk del .pppvpn-build-deps
 
 COPY --from=builder /app/build/ /app/
+# Copy the entire sidecar output. Current musl images contain the statically
+# linked sing-box executable; this also keeps the package contract safe if an
+# architecture needs an adjacent runtime asset in a future pinned build.
+COPY --from=singbox /out/ /app/bin/
 COPY --from=builder /app/DockerEntrypoint.sh /app/
 COPY --from=builder /app/x-ui.sh /usr/bin/x-ui
 COPY --from=builder /app/x-ui.sh /usr/bin/phoenix
@@ -103,6 +128,7 @@ RUN rm -f /etc/fail2ban/jail.d/alpine-ssh.conf \
 RUN chmod +x \
   /app/DockerEntrypoint.sh \
   /app/x-ui \
+  /app/bin/sing-box \
   /usr/bin/x-ui \
   /usr/bin/phoenix
 

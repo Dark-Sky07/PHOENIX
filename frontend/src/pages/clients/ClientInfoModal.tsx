@@ -28,6 +28,9 @@ const INBOUND_PROTOCOL_COLORS: Record<string, string> = {
   openvpn: 'red',
   l2tp: 'cyan',
   tuic: 'orange',
+  anytls: 'blue',
+  naive: 'cyan',
+  shadowtls: 'purple',
 };
 
 const INBOUND_CHIP_LIMIT = 1;
@@ -39,6 +42,8 @@ interface SubSettings {
   subJsonEnable: boolean;
   subClashURI: string;
   subClashEnable: boolean;
+  subSingboxURI: string;
+  subSingboxEnable: boolean;
 }
 
 interface ClientInfoModalProps {
@@ -74,6 +79,8 @@ const DEFAULT_SUB: SubSettings = {
   subJsonEnable: false,
   subClashURI: '',
   subClashEnable: false,
+  subSingboxURI: '',
+  subSingboxEnable: false,
 };
 
 type L2TPOption = NonNullable<InboundOption['l2tp']>;
@@ -320,14 +327,20 @@ export default function ClientInfoModal({
     return subSettings.subClashURI + client.subId;
   }, [client?.subId, subSettings?.subClashEnable, subSettings?.subClashURI]);
 
-  const hasXraySubscriptionInbound = useMemo(
+  const subSingboxLink = useMemo(() => {
+    if (!client?.subId) return '';
+    if (!subSettings?.subSingboxEnable || !subSettings?.subSingboxURI) return '';
+    return subSettings.subSingboxURI + client.subId;
+  }, [client?.subId, subSettings?.subSingboxEnable, subSettings?.subSingboxURI]);
+
+  const hasSubscriptionInbound = useMemo(
     () => (client?.inboundIds ?? []).some((id) => {
       const protocol = (inboundsById[id]?.protocol || '').toLowerCase();
       return protocol !== '' && protocol !== 'openvpn' && protocol !== 'l2tp';
     }),
     [client?.inboundIds, inboundsById],
   );
-  const showSubscription = !!(subSettings?.enable && client?.subId && hasXraySubscriptionInbound);
+  const showSubscription = !!(client?.subId && hasSubscriptionInbound && (subLink || subJsonLink || subClashLink || subSingboxLink));
 
   async function copyValue(text: string) {
     if (!text) return;
@@ -619,7 +632,7 @@ export default function ClientInfoModal({
               </tbody>
             </table>
 
-            {links.length > 0 && hasXraySubscriptionInbound && (
+            {links.length > 0 && hasSubscriptionInbound && (
               <>
                 <Divider>{t('pages.inbounds.copyLink')}</Divider>
                 {links.map((link, idx) => {
@@ -808,36 +821,38 @@ export default function ClientInfoModal({
               </>
             )}
 
-            {showSubscription && subLink && (
+            {showSubscription && (
               <>
                 <Divider>{t('subscription.title')}</Divider>
-                <div className="link-row">
-                  <Tag color="green" className="link-row-tag">SUB</Tag>
-                  <a
-                    href={subLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="link-row-title link-row-title-anchor"
-                    title={subLink}
-                  >
-                    {client.subId}
-                  </a>
-                  <div className="link-row-actions">
-                    <Tooltip title={t('copy')}>
-                      <Button size="small" icon={<CopyOutlined />} onClick={() => copyValue(subLink)} />
-                    </Tooltip>
-                    <Popover
-                      trigger="click"
-                      placement="left"
-                      destroyOnHidden
-                      content={<QrPanel value={subLink} remark={`${client.email} — ${t('subscription.title')}`} size={220} />}
+                {subLink && (
+                  <div className="link-row">
+                    <Tag color="green" className="link-row-tag">SUB</Tag>
+                    <a
+                      href={subLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="link-row-title link-row-title-anchor"
+                      title={subLink}
                     >
-                      <Tooltip title={t('pages.clients.qrCode')}>
-                        <Button size="small" icon={<QrcodeOutlined />} />
+                      {client.subId}
+                    </a>
+                    <div className="link-row-actions">
+                      <Tooltip title={t('copy')}>
+                        <Button size="small" icon={<CopyOutlined />} onClick={() => copyValue(subLink)} />
                       </Tooltip>
-                    </Popover>
+                      <Popover
+                        trigger="click"
+                        placement="left"
+                        destroyOnHidden
+                        content={<QrPanel value={subLink} remark={`${client.email} — ${t('subscription.title')}`} size={220} />}
+                      >
+                        <Tooltip title={t('pages.clients.qrCode')}>
+                          <Button size="small" icon={<QrcodeOutlined />} />
+                        </Tooltip>
+                      </Popover>
+                    </div>
                   </div>
-                </div>
+                )}
                 {subJsonLink && (
                   <div className="link-row">
                     <Tag color="purple" className="link-row-tag">JSON</Tag>
@@ -890,6 +905,37 @@ export default function ClientInfoModal({
                         placement="left"
                         destroyOnHidden
                         content={<QrPanel value={subClashLink} remark={`${client.email} — Clash / Mihomo`} size={220} />}
+                      >
+                        <Tooltip title={t('pages.clients.qrCode')}>
+                          <Button size="small" icon={<QrcodeOutlined />} />
+                        </Tooltip>
+                      </Popover>
+                    </div>
+                  </div>
+                )}
+                {subSingboxLink && (
+                  <div className="link-row">
+                    <Tooltip title="sing-box">
+                      <Tag color="blue" className="link-row-tag">SING-BOX</Tag>
+                    </Tooltip>
+                    <a
+                      href={subSingboxLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="link-row-title link-row-title-anchor"
+                      title={subSingboxLink}
+                    >
+                      {client.subId}
+                    </a>
+                    <div className="link-row-actions">
+                      <Tooltip title={t('copy')}>
+                        <Button size="small" icon={<CopyOutlined />} onClick={() => copyValue(subSingboxLink)} />
+                      </Tooltip>
+                      <Popover
+                        trigger="click"
+                        placement="left"
+                        destroyOnHidden
+                        content={<QrPanel value={subSingboxLink} remark={`${client.email} — sing-box`} size={220} />}
                       >
                         <Tooltip title={t('pages.clients.qrCode')}>
                           <Button size="small" icon={<QrcodeOutlined />} />
