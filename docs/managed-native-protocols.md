@@ -8,17 +8,16 @@ do not accept arbitrary sing-box JSON.
 
 - Linux release archives include `bin/sing-box`, built from pinned
   sing-box `v1.14.6` source with
-  `with_quic,with_naive_outbound,with_v2ray_api,with_musl`.
+  `with_quic,with_naive_outbound,with_v2ray_api,with_purego`.
 - The build is source-hash verified and explicitly enables `v2ray_api`, which
   is absent from the upstream documented default build-tag list but required by
   PHOENIX's loopback-only accounting collector.
 - On `amd64`, `386`, `arm64`, and ARMv7, release archives and Docker images
-  link the matching pinned musl Cronet archive into `sing-box` for the Naive
-  **outbound** implementation. A standalone glibc build instead keeps its
-  matching `libcronet.so` beside the executable. ARMv5/ARMv6 and s390x use the
-  same managed listener build without that upstream-unsupported client-only
-  component; all three managed inbounds and PHOENIX's subscription service
-  remain available there.
+  include the matching pinned `bin/libcronet.so` beside `sing-box` for the
+  Naive **outbound** implementation. It must not be removed. ARMv5/ARMv6 and
+  s390x use the same managed listener build without that upstream-unsupported
+  client-only component; all three managed inbounds and PHOENIX's subscription
+  service remain available there.
 - Docker images build and include the same pinned feature set for their target
   platform.
 - Windows panel builds do not run managed native listeners. The backend rejects

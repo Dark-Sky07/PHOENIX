@@ -133,10 +133,10 @@ jobs:
           # Upstream's documented default build tags omit v2ray_api, while
           # PHOENIX's managed native sidecar needs it for closed loopback-only
           # accounting. Build the pinned minimal variant from verified source.
-          # The builder follows the active GOOS/GOARCH/GOARM target and links
-          # the matching static musl Cronet archive only where upstream
-          # publishes Naive outbound support.
-          SING_BOX_CRONET_LIBC=musl ../../scripts/build-singbox-sidecar.sh sing-box
+          # The builder follows the active GOOS/GOARCH/GOARM target and adds
+          # the matching purego Cronet runtime only where upstream publishes
+          # Naive outbound support.
+          ../../scripts/build-singbox-sidecar.sh sing-box
 
           # Download the highest published Xray-core release so each panel
           # bundle ships with the same current core across architectures.
