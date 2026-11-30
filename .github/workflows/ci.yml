@@ -18,6 +18,7 @@ on:
       - "phoenix.sh"
       - "x-ui.sh"
       - ".nvmrc"
+      - "Dockerfile"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/docker.yml"
@@ -37,6 +38,7 @@ on:
       - "phoenix.sh"
       - "x-ui.sh"
       - ".nvmrc"
+      - "Dockerfile"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/docker.yml"
@@ -101,6 +103,27 @@ jobs:
           print(f'::error title=go-test-output::{output}')
           PYLOG
           exit 1
+
+  native-sidecar-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install the release-equivalent musl toolchain
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build the pinned managed sing-box release variant
+        env:
+          SING_BOX_CRONET_LIBC: musl
+          CC: musl-gcc
+        run: scripts/build-singbox-sidecar.sh /tmp/phoenix-sing-box
+      - name: Check every rendered managed-native protocol against the bundle
+        env:
+          PHOENIX_SING_BOX_BINARY: /tmp/phoenix-sing-box
+        run: go test ./internal/singbox -run '^TestRenderedConfigChecksWithBundledSingBox$' -count=1 -v
+
   openvpn-config-parser:
     runs-on: ubuntu-latest
     steps:

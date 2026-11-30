@@ -229,7 +229,7 @@ export default function AppSidebar() {
   useEffect(() => () => {
     window.dispatchEvent(new CustomEvent('phoenix-branding-change', { detail: { theme: 'default', color: '' } }));
   }, []);
-  const showSubFormats = !!(allSetting.subJsonEnable || allSetting.subClashEnable);
+  const showSubFormats = !!(allSetting.subJsonEnable || allSetting.subClashEnable || allSetting.subSingboxEnable);
 
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
   const [drawerOpen, setDrawerOpen] = useState(false);
