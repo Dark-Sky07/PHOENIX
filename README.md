@@ -5,7 +5,7 @@
 # 🔥 PHOENIX (ققنوس)
 
 **Reborn from Fire & Ash — Unified Multi-Protocol Proxy & VPN Sovereignty Panel**  
-**Xray-core · OpenVPN · L2TP/IPsec · AmneziaWG · TUIC v5 · MASQUE · XDRIVE · Multi-Reseller Engine**
+**Xray-core · Managed sing-box (AnyTLS / Naive / ShadowTLS v3) · OpenVPN · L2TP/IPsec · AmneziaWG · TUIC v5 · MASQUE · XDRIVE · Multi-Reseller Engine**
 
 English · [فارسی](README.fa_IR.md)
 
@@ -28,16 +28,17 @@ This is the canonical automatic installer. It resolves the newest PHOENIX releas
 </div>
 
 > [!NOTE]
-> Inspired by the myth of the **Phoenix (ققنوس)** — the immortal bird that ignites in solar flame and rises anew from obsidian ash — **PHOENIX** unifies Xray-core, OpenVPN, L2TP/IPsec, AmneziaWG, TUIC v5, MASQUE, and Reseller (نمایندگی) governance in one self-healing control plane while preserving existing database (`/etc/x-ui/x-ui.db`) and service paths for seamless production upgrades.
+> Inspired by the myth of the **Phoenix (ققنوس)** — the immortal bird that ignites in solar flame and rises anew from obsidian ash — **PHOENIX** unifies Xray-core, managed sing-box native protocols (AnyTLS, Naive, and ShadowTLS v3), OpenVPN, L2TP/IPsec, AmneziaWG, TUIC v5, MASQUE, and Reseller (نمایندگی) governance in one self-healing control plane while preserving existing database (`/etc/x-ui/x-ui.db`) and service paths for seamless production upgrades.
 
 ---
 
-## :sparkles: PHOENIX Architecture & Capabilities (`v5.0.0-phoenix`)
+## :sparkles: PHOENIX Architecture & Capabilities (`v5.9.58-phoenix` release baseline)
 
 | Category | Capability |
 | --- | --- |
 | 🔥 **PHOENIX Identity & Theme** | **Solar Flame & Obsidian Ash Design System** — Three custom themes (**Solar Dawn** Light, **Obsidian Ash** Dark, **Eternal Ember** Ultra-Dark OLED), custom PHOENIX golden-flame crest & armored emblem, interactive two-column Login Showcase with animated rising embers, installable **PWA**, and **`Ctrl+K` / `⌘K` Command Palette**. |
 | 💻 **`phoenix` CLI Menu** | **`phoenix` Management Command** (`phoenix`, `phoenix status`, `phoenix settings`, `phoenix update`, `phoenix log`, `phoenix restart`) installed to `/usr/bin/phoenix` alongside backward-compatible `/usr/bin/x-ui`, with automatic startup self-healing (`ensurePhoenixCLI`). |
+| 📊 **Operational Dashboard & Accounting Safety** | **Live host, service and managed-native observability** — a responsive, customizable Overview combines resource/network telemetry, update state, service controls and contextual fail-closed accounting notices. Its read-only **Managed Native Protocols** card verifies the local sing-box statistics API before it reports a listener as running; pending, unsupported and error states are never presented as healthy. |
 | 🌐 **Unified Multi-Protocol Core** | **Xray-core + managed native sidecars/daemons** — `VLESS` (REALITY / XHTTP), `VMess`, `Trojan`, `Shadowsocks 2022`, `Hysteria2`, `WireGuard`, **XDRIVE**, **MASQUE**, **AnyTLS**, **Naive**, **ShadowTLS v3**, embedded **TUIC v5** (QUIC), embedded **AmneziaWG 3.1**, host **OpenVPN** daemons (`.ovpn` auto-PKI), host **L2TP/IPsec** (`strongSwan` + `xl2tpd`), and **MTProto (`mtg`)**. |
 | 🔀 **OpenVPN & L2TP Xray Relay** | **Loopback DNAT + Dual TCP/DNS `dokodemo-door` Relay** — Per-inbound *Route through Xray* toggle + direct **Target Outbound (`outboundTag`)** selector. Routes OpenVPN and L2TP client TCP traffic and UDP/TCP DNS queries through any Xray outbound (WARP, Windscribe, proxies, balancers) using universal `nat PREROUTING DNAT` + `SO_ORIGINAL_DST` (no `xt_TPROXY` kernel module required), while preserving PKI certificates and client attachments on inbound edits. |
 | 👥 **Multi-Reseller Engine (نمایندگی)** | **Shared Inbounds, Wallets, Vouchers & Templates** — Assign any inbound simultaneously to **multiple resellers** (`inbound_resellers`) with strict per-client isolation (`reseller_clients`), reseller credit wallets & traffic tariffs, **Gift/Voucher Codes (`PHOENIX-XXXX-XXXX-XXXX`)**, **Client Templates** with fixed pricing (`price`), and full sales/ledger reporting. |
@@ -48,7 +49,7 @@ This is the canonical automatic installer. It resolves the newest PHOENIX releas
 
 ### Managed native sidecar protocols
 
-AnyTLS, Naive, and ShadowTLS v3 run through PHOENIX's bundled, managed sing-box sidecar on Linux. Their settings are closed to a certificate selector and per-client credentials; raw sidecar/Xray stream configuration is intentionally not accepted. Enable the **sing-box subscription** for ShadowTLS: it needs an atomic Shadowsocks-over-ShadowTLS chain and therefore has no unsafe standalone URI. See [managed native protocol operations](docs/managed-native-protocols.md) for the release, certificate, subscription, and diagnostic contract.
+AnyTLS, Naive, and ShadowTLS v3 run through PHOENIX's bundled, managed sing-box sidecar on Linux. Their settings are closed to a certificate selector and per-client credentials; raw sidecar/Xray stream configuration is intentionally not accepted. Enable the **sing-box subscription** for ShadowTLS: it needs an atomic Shadowsocks-over-ShadowTLS chain and therefore has no unsafe standalone URI. The Overview's **Managed Native Protocols** widget is observability-only: use **Inbounds** to make declarative changes, never direct sidecar process or JSON controls. See [managed native protocol operations](docs/managed-native-protocols.md) for the release, certificate, subscription, and diagnostic contract.
 
 ### OpenVPN installation and host checklist
 
@@ -279,7 +280,7 @@ And the reseller's own endpoints (reachable with a reseller session):
 
 ## :camera: Screenshots
 
-Panel pages inherited from PHOENIX v3.3.1 (the reseller pages follow the same design):
+Representative PHOENIX `v5.9.58-phoenix` interface screenshots. The Overview, managed native status and reseller workflows continue to evolve beyond these captures:
 
 <details>
 <summary>Click to expand</summary>
@@ -313,11 +314,11 @@ Panel pages inherited from PHOENIX v3.3.1 (the reseller pages follow the same de
 
 ---
 
-## Features
+## Core capabilities
 
-Inherited from PHOENIX v3.3.1, untouched:
+PHOENIX `v5.9.58-phoenix` combines the following maintained capabilities:
 
-- **Multi-protocol inbounds** — VLESS, VMess, Trojan, Shadowsocks, WireGuard, Hysteria2, HTTP, SOCKS (Mixed), Dokodemo-door / Tunnel, and TUN. Native AmneziaWG is documented above as an PHOENIX addition.
+- **Multi-protocol service plane** — Xray inbounds (VLESS, VMess, Trojan, Shadowsocks, WireGuard, Hysteria2, HTTP, SOCKS/Mixed, Dokodemo-door/Tunnel and TUN), native AmneziaWG, and managed sing-box AnyTLS, Naive and ShadowTLS v3 listeners. The native sidecar remains intentionally separate from Xray and accepts only panel-owned settings.
 - **Modern transports & security** — TCP (Raw), mKCP, WebSocket, gRPC, HTTPUpgrade, and XHTTP, secured with TLS, XTLS, and REALITY.
 - **Fallbacks** — serve multiple protocols on a single port (e.g. VLESS and Trojan on 443) using Xray's fallback support.
 - **Per-client management** — traffic quotas, expiry dates, IP limits, live online status, and one-click share links, QR codes, and subscriptions.
@@ -327,7 +328,7 @@ Inherited from PHOENIX v3.3.1, untouched:
 - **Built-in subscription server** with multiple output formats and [custom page templates](docs/custom-subscription-templates.md).
 - **Telegram bot** for remote monitoring and management.
 - **RESTful API** with in-panel Swagger documentation.
-- **Phase B operations** — portable DNS-01/wildcard certificates, safe cached routing rule-set catalogs, protected Prometheus metrics, customizable administrator dashboards, and OIDC SSO. See the [operations guide](docs/phase-b-operations.md).
+- **Operations dashboard & safety** — portable DNS-01/wildcard certificates, safe cached routing rule-set catalogs, protected Prometheus metrics, a customizable administrator dashboard, OIDC SSO and contextual accounting/reconciliation protection. See the [operations guide](docs/phase-b-operations.md).
 - **Flexible storage** — SQLite (default) or PostgreSQL.
 - **13 UI languages** with dark and light themes.
 - **Fail2ban integration** for enforcing per-client IP limits.
@@ -424,10 +425,8 @@ are the authoritative references.
 
 ## Credits & License
 
-- **Upstream project:** [Dark-Sky07/PHOENIX](https://github.com/Dark-Sky07/PHOENIX) — this repository is a fork of
-  **PHOENIX v3.3.1** and inherits its design, documentation and licence. Thanks to
-  [alireza0](https://github.com/alireza0/) and every upstream contributor.
-- **Added here:** reseller (نمایندگی) controls, native AmneziaWG, OpenVPN and L2TP/IPsec integrations, traffic/quota lifecycle support, safe release/update handling, PHOENIX branding, and the fork-aware latest-release installer.
+- **Historical upstream foundation:** PHOENIX originated from the `v3.3.1` code line and retains its GPL-3.0 heritage. The current `v5.9.58-phoenix` release line is independently maintained and documented here. Thanks to [alireza0](https://github.com/alireza0/) and every upstream contributor.
+- **PHOENIX additions:** multi-reseller controls, native AmneziaWG, managed sing-box AnyTLS/Naive/ShadowTLS v3, OpenVPN and L2TP/IPsec integrations, protected traffic/quota lifecycle handling, operational dashboard safety, release/update hardening, PHOENIX branding, and the fork-aware latest-release installer.
 - **Licence:** [GPL-3.0](LICENSE) — same as upstream.
 
 ## Acknowledgment
