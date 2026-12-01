@@ -147,6 +147,19 @@ func (m *Manager) healthLocked(ctx context.Context) error {
 	}
 	return m.stats.Health(ctx)
 }
+
+// Healthy verifies that the managed process and its local statistics API are
+// reachable. It is intentionally read-only: callers can report a conservative
+// runtime state without triggering a reload or changing traffic baselines.
+func (m *Manager) Healthy(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.command == nil || m.command.Process == nil {
+		return errors.New("sing-box is not running")
+	}
+	return m.healthLocked(ctx)
+}
+
 func (m *Manager) CaptureTraffic() ([]*Traffic, []*ClientTraffic, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
