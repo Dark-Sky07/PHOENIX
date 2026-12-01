@@ -40,10 +40,12 @@ func (j *NativeSidecarJob) Run() {
 		return
 	}
 	if err := j.replayNativeJournal(); err != nil {
+		service.RecordNativeSidecarOperationalError(err)
 		logger.Warning("native sidecar: recover traffic journal failed; reconciliation deferred:", err)
 		return
 	}
 	if _, disabled, err := j.captureAndApply(); err != nil {
+		service.RecordNativeSidecarOperationalError(err)
 		logger.Warning("native sidecar: collect traffic failed; reconciliation deferred:", err)
 		return
 	} else if disabled {
@@ -51,6 +53,7 @@ func (j *NativeSidecarJob) Run() {
 	}
 	instances, err := j.inboundService.DesiredNativeInstances()
 	if err != nil {
+		service.RecordNativeSidecarDesiredError(err)
 		logger.Warning("native sidecar: load desired inbounds failed:", err)
 		return
 	}

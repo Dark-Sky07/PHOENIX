@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/config"
 	"github.com/Dark-Sky07/phoenix/internal/database"
@@ -24,9 +25,28 @@ type NativeSidecarTraffic struct {
 	Clients  []*xray.ClientTraffic
 }
 
+// NativeSidecarStatus is the dashboard-safe view of the closed sing-box
+// runtime. It intentionally exposes only reconciliation state and aggregate
+// listener/credential counts: never generated config, certificate paths, API
+// addresses, passwords, or any arbitrary sing-box detail.
+type NativeSidecarStatus struct {
+	Supported        bool         `json:"supported"`
+	State            ProcessState `json:"state"`
+	ErrorMsg         string       `json:"errorMsg"`
+	InboundCount     int          `json:"inboundCount"`
+	ClientCount      int          `json:"clientCount"`
+	LastReconciledAt int64        `json:"lastReconciledAt"`
+}
+
+const nativeSidecarStatusError = "managed native runtime needs administrator review; inspect panel logs"
+
 var nativeSidecarRuntime struct {
 	sync.Mutex
-	manager *singbox.Manager
+	manager          *singbox.Manager
+	inboundCount     int
+	clientCount      int
+	lastError        string
+	lastReconciledAt int64
 }
 
 func isNativeProtocol(protocol model.Protocol) bool { return singbox.IsNative(protocol) }
@@ -131,10 +151,97 @@ func (s *InboundService) DesiredNativeInstances() ([]singbox.Instance, error) {
 	return instances, nil
 }
 
+// NativeSidecarRuntimeStatus returns a deliberately small operational
+// snapshot for the dashboard. A status poll never asks the sidecar to reload
+// or exposes its generated configuration; reconciliation remains the sole
+// owner of process lifecycle.
+func NativeSidecarRuntimeStatus() NativeSidecarStatus {
+	status := NativeSidecarStatus{Supported: runtime.GOOS == "linux", State: Unknown}
+	if !status.Supported {
+		status.State = Stop
+		return status
+	}
+	nativeSidecarRuntime.Lock()
+	defer nativeSidecarRuntime.Unlock()
+	status.InboundCount = nativeSidecarRuntime.inboundCount
+	status.ClientCount = nativeSidecarRuntime.clientCount
+	status.ErrorMsg = nativeSidecarRuntime.lastError
+	status.LastReconciledAt = nativeSidecarRuntime.lastReconciledAt
+	if status.LastReconciledAt == 0 {
+		return status
+	}
+	if status.ErrorMsg != "" {
+		status.State = Error
+		return status
+	}
+	if status.InboundCount == 0 || nativeSidecarRuntime.manager == nil {
+		return status
+	}
+	// A successful reconciliation is not enough to call a process healthy: it
+	// may have exited after its last job tick. Probe only the local, managed
+	// statistics API under a short deadline and fail closed in the dashboard.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := nativeSidecarRuntime.manager.Healthy(ctx); err != nil {
+		status.State = Error
+		status.ErrorMsg = nativeSidecarStatusError
+		return status
+	}
+	status.State = Running
+	return status
+}
+
+func nativeSidecarClientCount(instances []singbox.Instance) int {
+	count := 0
+	for _, instance := range instances {
+		for _, client := range instance.Settings.Clients {
+			if client.Enable {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func recordNativeSidecarReconcile(instances []singbox.Instance, reconcileErr error) {
+	nativeSidecarRuntime.Lock()
+	defer nativeSidecarRuntime.Unlock()
+	nativeSidecarRuntime.inboundCount = len(instances)
+	nativeSidecarRuntime.clientCount = nativeSidecarClientCount(instances)
+	nativeSidecarRuntime.lastReconciledAt = time.Now().UnixMilli()
+	if reconcileErr != nil {
+		nativeSidecarRuntime.lastError = nativeSidecarStatusError
+	} else {
+		nativeSidecarRuntime.lastError = ""
+	}
+}
+
+// RecordNativeSidecarOperationalError preserves failures that occur before
+// reconciliation (for example traffic capture or loading a certificate) in
+// the same bounded dashboard surface as process/config failures. The raw
+// error remains in server logs, never in the public status payload.
+func RecordNativeSidecarOperationalError(err error) {
+	if err == nil || runtime.GOOS != "linux" {
+		return
+	}
+	nativeSidecarRuntime.Lock()
+	defer nativeSidecarRuntime.Unlock()
+	nativeSidecarRuntime.lastError = nativeSidecarStatusError
+}
+
+// RecordNativeSidecarDesiredError is retained as the explicit desired-state
+// call site for errors while deriving managed instances.
+func RecordNativeSidecarDesiredError(err error) {
+	RecordNativeSidecarOperationalError(err)
+}
+
 // ReconcileNativeSidecar serializes every direct process/config mutation. It
 // is called only by NativeSidecarJob and during final shutdown; web mutation
 // handlers merely persist desired state and let the job reconcile it.
-func ReconcileNativeSidecar(ctx context.Context, instances []singbox.Instance) error {
+func ReconcileNativeSidecar(ctx context.Context, instances []singbox.Instance) (resultErr error) {
+	// This defer runs after the runtime mutex below is released, avoiding a
+	// second lock acquisition while publishing the dashboard snapshot.
+	defer func() { recordNativeSidecarReconcile(instances, resultErr) }()
 	if runtime.GOOS != "linux" {
 		if len(instances) == 0 {
 			return nil
