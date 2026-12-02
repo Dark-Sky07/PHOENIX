@@ -14,6 +14,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/pppvpn"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	"github.com/Dark-Sky07/phoenix/internal/util/random"
+	"github.com/Dark-Sky07/phoenix/internal/web/runtime"
 	"github.com/Dark-Sky07/phoenix/internal/xray"
 
 	"gorm.io/gorm"
@@ -35,6 +36,18 @@ func clientsFromSettings(settings map[string]any) []any {
 // for every other protocol so the existing Xray runtime path is unchanged.
 func reconcilePPPVPNRuntime(inbound *model.Inbound) error {
 	if inbound == nil || inbound.NodeID != nil {
+		return nil
+	}
+	if isNativeProtocol(inbound.Protocol) {
+		before := inbound.Settings
+		if err := normalizeNativeInboundSettings(inbound); err != nil {
+			return fmt.Errorf("normalize native sidecar settings: %w", err)
+		}
+		if inbound.Settings != before {
+			if err := database.GetDB().Model(&model.Inbound{}).Where("id = ?", inbound.Id).Update("settings", inbound.Settings).Error; err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	if inbound.Enable && (inbound.Protocol == model.L2TP || inbound.Protocol == model.SSTP || inbound.Protocol == model.PPTP) {
@@ -150,6 +163,15 @@ func (s *ClientService) delInboundClients(inboundSvc *InboundService, inboundId 
 		return false, err
 	}
 	oldInbound.Settings = string(newSettings)
+	if isNativeProtocol(oldInbound.Protocol) {
+		// A native sidecar inbound must always retain at least one enabled
+		// credential. Validate a copy before deleting accounting state; SyncInbound
+		// will canonicalize the persisted row after it has rebuilt client links.
+		candidate := *oldInbound
+		if err := normalizeNativeInboundSettings(&candidate); err != nil {
+			return false, err
+		}
+	}
 
 	var sharedSet map[string]bool
 	if !keepTraffic {
@@ -194,7 +216,7 @@ func (s *ClientService) delInboundClients(inboundSvc *InboundService, inboundId 
 					return needRestart || localRemovalAttempted, err
 				}
 			}
-			if r.needApiDel && oldInbound.NodeID == nil {
+			if r.needApiDel && oldInbound.NodeID == nil && !isNativeProtocol(oldInbound.Protocol) {
 				localRemovalAttempted = true
 				rt, rterr := inboundSvc.runtimeFor(oldInbound)
 				if rterr != nil {
@@ -204,7 +226,7 @@ func (s *ClientService) delInboundClients(inboundSvc *InboundService, inboundId 
 				}
 			}
 		}
-		if oldInbound.NodeID != nil && len(email) > 0 {
+		if oldInbound.NodeID != nil && len(email) > 0 && !isNativeProtocol(oldInbound.Protocol) {
 			rt, push, dirty, perr := inboundSvc.nodePushPlan(oldInbound)
 			if perr != nil {
 				return needRestart || localRemovalAttempted, perr
@@ -437,6 +459,10 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 			if client.PublicKey == "" {
 				return false, common.NewError("wireguard client requires a key")
 			}
+		case model.AnyTLS, model.Naive, model.ShadowTLS:
+			if client.Password == "" {
+				return false, common.NewErrorf("%s client password is required", oldInbound.Protocol)
+			}
 		case "tuic":
 			if client.ID == "" {
 				return false, common.NewError("empty client ID")
@@ -540,13 +566,19 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 	}()
 
 	needRestart = false
-	rt, push, dirty, perr := inboundSvc.nodePushPlan(oldInbound)
-	if perr != nil {
-		err = perr
-		return false, err
-	}
-	if dirty {
-		markDirty = true
+	var rt runtime.Runtime
+	push := false
+	if !isNativeProtocol(oldInbound.Protocol) {
+		var dirty bool
+		var perr error
+		rt, push, dirty, perr = inboundSvc.nodePushPlan(oldInbound)
+		if perr != nil {
+			err = perr
+			return false, err
+		}
+		if dirty {
+			markDirty = true
+		}
 	}
 	if oldInbound.NodeID == nil {
 		for _, client := range clients {
@@ -556,37 +588,39 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 				}
 			}
 		}
-		if !push {
-			needRestart = true
-		} else if oldInbound.Protocol == model.TUIC {
-			// TUIC is reconciled via applyLocalTuic after commit.
-		} else {
-			for _, client := range clients {
-				if len(client.Email) == 0 {
-					needRestart = true
-					continue
-				}
-				if !client.Enable {
-					continue
-				}
-				cipher := ""
-				if oldInbound.Protocol == "shadowsocks" {
-					cipher = oldSettings["method"].(string)
-				}
-				err1 := rt.AddUser(context.Background(), oldInbound, map[string]any{
-					"email":    client.Email,
-					"id":       client.ID,
-					"auth":     client.Auth,
-					"security": client.Security,
-					"flow":     client.Flow,
-					"password": client.Password,
-					"cipher":   cipher,
-				})
-				if err1 == nil {
-					logger.Debug("Client added on", rt.Name(), ":", client.Email)
-				} else {
-					logger.Debug("Error in adding client on", rt.Name(), ":", err1)
-					needRestart = true
+		if !isNativeProtocol(oldInbound.Protocol) {
+			if !push {
+				needRestart = true
+			} else if oldInbound.Protocol == model.TUIC {
+				// TUIC is reconciled via applyLocalTuic after commit.
+			} else {
+				for _, client := range clients {
+					if len(client.Email) == 0 {
+						needRestart = true
+						continue
+					}
+					if !client.Enable {
+						continue
+					}
+					cipher := ""
+					if oldInbound.Protocol == "shadowsocks" {
+						cipher = oldSettings["method"].(string)
+					}
+					err1 := rt.AddUser(context.Background(), oldInbound, map[string]any{
+						"email":    client.Email,
+						"id":       client.ID,
+						"auth":     client.Auth,
+						"security": client.Security,
+						"flow":     client.Flow,
+						"password": client.Password,
+						"cipher":   cipher,
+					})
+					if err1 == nil {
+						logger.Debug("Client added on", rt.Name(), ":", client.Email)
+					} else {
+						logger.Debug("Error in adding client on", rt.Name(), ":", err1)
+						needRestart = true
+					}
 				}
 			}
 		}
@@ -597,7 +631,7 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 					return false, err
 				}
 			}
-			if push {
+			if !isNativeProtocol(oldInbound.Protocol) && push {
 				remoteRuntimeAttempted = true
 				if err1 := rt.AddClient(context.Background(), oldInbound, client); err1 != nil {
 					logger.Warning("Error in adding client on", rt.Name(), ":", err1)
@@ -676,6 +710,11 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 	case "hysteria":
 		newClientId = clients[0].Auth
 	case "wireguard", "amneziawg":
+		newClientId = clients[0].Email
+	case model.AnyTLS, model.Naive, model.ShadowTLS:
+		if clients[0].Password == "" {
+			return false, common.NewErrorf("%s client password is required", oldInbound.Protocol)
+		}
 		newClientId = clients[0].Email
 	case "tuic":
 		if clients[0].Password == "" {
@@ -945,59 +984,61 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 	}
 	needRestart = false
 	if len(oldEmail) > 0 {
-		rt, push, dirty, perr := inboundSvc.nodePushPlan(oldInbound)
-		if perr != nil {
-			err = perr
-			return false, err
-		}
-		if dirty {
-			markDirty = true
-		}
-		if oldInbound.NodeID == nil {
-			if !push {
-				needRestart = true
-			} else {
-				if oldClients[clientIndex].Enable {
-					localRuntimeAttempted = true
-					err1 := rt.RemoveUser(context.Background(), oldInbound, oldEmail)
-					if err1 == nil {
-						logger.Debug("Old client deleted on", rt.Name(), ":", oldEmail)
-					} else {
-						logger.Debug("Error in deleting client on", rt.Name(), ":", err1)
-						needRestart = true
-					}
-				}
-				// A failed removal can mean the old handler or its sessions are
-				// still active (including a retry returning not-found after a
-				// timeout). Do not install a new credential before recovery.
-				if clients[0].Enable && !needRestart {
-					localRuntimeAttempted = true
-					cipher := ""
-					if oldInbound.Protocol == "shadowsocks" {
-						cipher = oldSettings["method"].(string)
-					}
-					err1 := rt.AddUser(context.Background(), oldInbound, map[string]any{
-						"email":    clients[0].Email,
-						"id":       clients[0].ID,
-						"security": clients[0].Security,
-						"flow":     clients[0].Flow,
-						"auth":     clients[0].Auth,
-						"password": clients[0].Password,
-						"cipher":   cipher,
-					})
-					if err1 == nil {
-						logger.Debug("Client edited on", rt.Name(), ":", clients[0].Email)
-					} else {
-						logger.Debug("Error in adding client on", rt.Name(), ":", err1)
-						needRestart = true
-					}
-				}
+		if !isNativeProtocol(oldInbound.Protocol) {
+			rt, push, dirty, perr := inboundSvc.nodePushPlan(oldInbound)
+			if perr != nil {
+				err = perr
+				return false, err
 			}
-		} else if push {
-			remoteRuntimeAttempted = true
-			if err1 := rt.UpdateUser(context.Background(), oldInbound, oldEmail, clients[0]); err1 != nil {
-				logger.Warning("Error in updating client on", rt.Name(), ":", err1)
+			if dirty {
 				markDirty = true
+			}
+			if oldInbound.NodeID == nil {
+				if !push {
+					needRestart = true
+				} else {
+					if oldClients[clientIndex].Enable {
+						localRuntimeAttempted = true
+						err1 := rt.RemoveUser(context.Background(), oldInbound, oldEmail)
+						if err1 == nil {
+							logger.Debug("Old client deleted on", rt.Name(), ":", oldEmail)
+						} else {
+							logger.Debug("Error in deleting client on", rt.Name(), ":", err1)
+							needRestart = true
+						}
+					}
+					// A failed removal can mean the old handler or its sessions are
+					// still active (including a retry returning not-found after a
+					// timeout). Do not install a new credential before recovery.
+					if clients[0].Enable && !needRestart {
+						localRuntimeAttempted = true
+						cipher := ""
+						if oldInbound.Protocol == "shadowsocks" {
+							cipher = oldSettings["method"].(string)
+						}
+						err1 := rt.AddUser(context.Background(), oldInbound, map[string]any{
+							"email":    clients[0].Email,
+							"id":       clients[0].ID,
+							"security": clients[0].Security,
+							"flow":     clients[0].Flow,
+							"auth":     clients[0].Auth,
+							"password": clients[0].Password,
+							"cipher":   cipher,
+						})
+						if err1 == nil {
+							logger.Debug("Client edited on", rt.Name(), ":", clients[0].Email)
+						} else {
+							logger.Debug("Error in adding client on", rt.Name(), ":", err1)
+							needRestart = true
+						}
+					}
+				}
+			} else if push {
+				remoteRuntimeAttempted = true
+				if err1 := rt.UpdateUser(context.Background(), oldInbound, oldEmail, clients[0]); err1 != nil {
+					logger.Warning("Error in updating client on", rt.Name(), ":", err1)
+					markDirty = true
+				}
 			}
 		}
 	} else {
@@ -1076,6 +1117,15 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 	}
 
 	oldInbound.Settings = string(newSettings)
+	if isNativeProtocol(oldInbound.Protocol) {
+		// Reject removal of the final enabled native credential before any
+		// statistics or link row is changed, without discarding the generic
+		// canonical payload for surviving clients.
+		candidate := *oldInbound
+		if err := normalizeNativeInboundSettings(&candidate); err != nil {
+			return false, err
+		}
+	}
 
 	emailShared, err := inboundSvc.emailUsedByOtherInbounds(email, inboundId)
 	if err != nil {
@@ -1115,7 +1165,7 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 			}
 		}
 
-		if needApiDel {
+		if needApiDel && !isNativeProtocol(oldInbound.Protocol) {
 			rt, push, dirty, perr := inboundSvc.nodePushPlan(oldInbound)
 			if perr != nil {
 				return false, perr

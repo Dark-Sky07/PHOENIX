@@ -9,6 +9,7 @@ import (
 	yaml "github.com/goccy/go-yaml"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
+	"github.com/Dark-Sky07/phoenix/internal/singbox"
 	"github.com/Dark-Sky07/phoenix/internal/tuic"
 )
 
@@ -34,6 +35,12 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 
 	seenEmails := make(map[string]struct{})
 	for _, inbound := range inbounds {
+		// Clash/Mihomo has no compatible managed-native representation.
+		// AnyTLS, Naive and ShadowTLS remain available through the sing-box
+		// document (and AnyTLS/Naive text links), never as malformed YAML.
+		if singbox.IsNative(inbound.Protocol) {
+			continue
+		}
 		clients := s.SubService.matchingClients(inbound, subId)
 		if len(clients) == 0 {
 			continue

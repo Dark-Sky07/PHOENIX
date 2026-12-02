@@ -573,7 +573,7 @@ func (s *ClientService) bulkAdjustInboundClients(
 	oldInbound.Settings = string(newSettings)
 
 	markDirty := false
-	if oldInbound.NodeID != nil {
+	if oldInbound.NodeID != nil && !isNativeProtocol(oldInbound.Protocol) {
 		rt, push, dirty, perr := inboundSvc.nodePushPlan(oldInbound)
 		if perr != nil {
 			for email := range foundEmails {
@@ -1019,6 +1019,18 @@ func (s *ClientService) bulkDelInboundClients(
 		return res
 	}
 	oldInbound.Settings = string(newSettings)
+	if isNativeProtocol(oldInbound.Protocol) {
+		// Do not persist an invalid native sidecar inbound after bulk deletion.
+		// Report every selected credential as skipped before any accounting
+		// state has been touched.
+		candidate := *oldInbound
+		if err := normalizeNativeInboundSettings(&candidate); err != nil {
+			for email := range foundEmails {
+				res.perEmailSkipped[email] = err.Error()
+			}
+			return res
+		}
+	}
 
 	foundList := make([]string, 0, len(foundEmails))
 	for email := range foundEmails {
@@ -1064,7 +1076,10 @@ func (s *ClientService) bulkDelInboundClients(
 	markDirty := false
 	localRuntimeAttempted := false
 	remoteRuntimeAttempted := false
-	if oldInbound.NodeID == nil {
+	if isNativeProtocol(oldInbound.Protocol) {
+		// Native sidecar credentials are reconciled asynchronously; never send
+		// them through Xray's per-user API.
+	} else if oldInbound.NodeID == nil {
 		rt, rterr := inboundSvc.runtimeFor(oldInbound)
 		if rterr != nil {
 			res.needRestart = true

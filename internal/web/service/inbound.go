@@ -508,6 +508,14 @@ func (s *InboundService) GetClients(inbound *model.Inbound) ([]model.Client, err
 	return clients, nil
 }
 
+// GetLinkedClients returns canonical client records attached to an inbound.
+// Native sidecar settings intentionally omit generic client fields; callers
+// that need subscription, quota, or ownership metadata must use this relation
+// instead of treating settings.clients as the source of truth.
+func (s *InboundService) GetLinkedClients(inboundID int) ([]model.Client, error) {
+	return s.clientService.ListForInbound(nil, inboundID)
+}
+
 func (s *InboundService) GetAllEmails() ([]string, error) {
 	db := database.GetDB()
 	var emails []string
@@ -942,11 +950,22 @@ func (s *InboundService) AddInboundPreservingExistingClients(inbound *model.Inbo
 }
 
 func (s *InboundService) addInbound(inbound *model.Inbound, preserveExistingClients bool) (*model.Inbound, bool, error) {
+	var nativeCanonicalClients []model.Client
+	if inbound != nil && isNativeProtocol(inbound.Protocol) {
+		var captureErr error
+		nativeCanonicalClients, captureErr = s.GetClients(inbound)
+		if captureErr != nil {
+			return inbound, false, captureErr
+		}
+	}
 	if inbound != nil && inbound.Protocol == model.L2TP {
 		l2tpInboundMu.Lock()
 		defer l2tpInboundMu.Unlock()
 	}
 	if err := normalizeTuicSettings(inbound); err != nil {
+		return inbound, false, err
+	}
+	if err := normalizeNativeInboundSettings(inbound); err != nil {
 		return inbound, false, err
 	}
 	// Normalize streamSettings based on protocol
@@ -1026,7 +1045,7 @@ func (s *InboundService) addInbound(inbound *model.Inbound, preserveExistingClie
 	// Ensure created_at and updated_at on clients in settings. Import-preserving
 	// flows keep the canonical destination timestamps in the payload; updating
 	// them here would make a harmless association import look like a client edit.
-	if !preserveExistingClients && len(clients) > 0 {
+	if !preserveExistingClients && len(clients) > 0 && !isNativeProtocol(inbound.Protocol) {
 		var settings map[string]any
 		if err2 := json.Unmarshal([]byte(inbound.Settings), &settings); err2 == nil && settings != nil {
 			now := time.Now().Unix() * 1000
@@ -1081,6 +1100,10 @@ func (s *InboundService) addInbound(inbound *model.Inbound, preserveExistingClie
 			}
 			if client.Email == "" {
 				return inbound, false, common.NewError("empty client email")
+			}
+		case model.AnyTLS, model.Naive, model.ShadowTLS:
+			if client.Email == "" || client.Password == "" {
+				return inbound, false, common.NewErrorf("%s clients require email and password", inbound.Protocol)
 			}
 		default:
 			if client.ID == "" {
@@ -1177,10 +1200,17 @@ func (s *InboundService) addInbound(inbound *model.Inbound, preserveExistingClie
 		}
 	}
 
+	clientsForSync := clients
+	if isNativeProtocol(inbound.Protocol) {
+		// normalizeNativeInboundSettings removes generic bookkeeping from the
+		// persisted envelope; retain the pre-normalization input only for
+		// creating previously unseen canonical client records.
+		clientsForSync = nativeCanonicalClients
+	}
 	if preserveExistingClients {
-		err = s.clientService.SyncInboundPreservingExisting(tx, inbound.Id, clients)
+		err = s.clientService.SyncInboundPreservingExisting(tx, inbound.Id, clientsForSync)
 	} else {
-		err = s.clientService.SyncInbound(tx, inbound.Id, clients)
+		err = s.clientService.SyncInbound(tx, inbound.Id, clientsForSync)
 	}
 	if err != nil {
 		return inbound, false, err
@@ -1195,7 +1225,9 @@ func (s *InboundService) addInbound(inbound *model.Inbound, preserveExistingClie
 	}
 
 	needRestart := false
-	if inbound.Enable {
+	// Native sidecar reconciliation is owned by NativeSidecarJob; never send
+	// these protocol names to Xray's runtime API.
+	if inbound.Enable && !isNativeProtocol(inbound.Protocol) {
 		rt, push, dirty, perr := s.nodePushPlan(inbound)
 		if perr != nil {
 			err = perr
@@ -1263,7 +1295,7 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 		l2tpInboundMu.Lock()
 		defer l2tpInboundMu.Unlock()
 	}
-	if loadErr == nil {
+	if loadErr == nil && !isNativeProtocol(ib.Protocol) {
 		shouldPushToRuntime := ib.NodeID != nil || ib.Enable || ib.Protocol == model.L2TP || ib.Protocol == model.SSTP || ib.Protocol == model.PPTP
 		if shouldPushToRuntime {
 			rt, push, dirty, perr := s.nodePushPlan(&ib)
@@ -1388,6 +1420,14 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 	if inbound.Protocol == model.OpenVPN && inbound.NodeID != nil {
 		return false, common.NewError("openvpn is supported only on the local Linux host")
 	}
+	if isNativeProtocol(inbound.Protocol) {
+		// The next NativeSidecarJob tick owns the stop/start boundary. A toggle
+		// must not call Xray's inbound API or cause an unrelated Xray restart.
+		if err := database.GetDB().Model(&model.Inbound{}).Where("id = ?", id).Update("enable", enable).Error; err != nil {
+			return false, err
+		}
+		return false, nil
+	}
 
 	// Resolve the plan before persisting the toggle. Otherwise a missing node
 	// can leave the DB changed without applying or scheduling runtime recovery,
@@ -1486,6 +1526,14 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	if inbound == nil {
 		return nil, false, errors.New("inbound is required")
 	}
+	var nativeCanonicalClients []model.Client
+	if isNativeProtocol(inbound.Protocol) {
+		var captureErr error
+		nativeCanonicalClients, captureErr = s.GetClients(inbound)
+		if captureErr != nil {
+			return inbound, false, captureErr
+		}
+	}
 	oldInbound, err := s.GetInbound(inbound.Id)
 	if err != nil {
 		return inbound, false, err
@@ -1496,6 +1544,9 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		preserveDaemonInboundClients(inbound, oldInbound.Settings)
 	}
 	if err := normalizeTuicSettings(inbound); err != nil {
+		return inbound, false, err
+	}
+	if err := normalizeNativeInboundSettings(inbound); err != nil {
 		return inbound, false, err
 	}
 	// Normalize streamSettings based on protocol
@@ -1677,6 +1728,11 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 			}
 		}
 	}
+	// Parent inbound edits add generic client timestamps above. Collapse them
+	// again before persistence so the sidecar sees only its closed client form.
+	if err := normalizeNativeInboundSettings(inbound); err != nil {
+		return inbound, false, err
+	}
 
 	oldInbound.Total = inbound.Total
 	oldInbound.Remark = inbound.Remark
@@ -1712,67 +1768,71 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	inbound.Tag = oldInbound.Tag
 
 	needRestart := false
-	rt, push, dirty, perr := s.nodePushPlan(oldInbound)
-	if perr != nil {
-		err = perr
-		return inbound, false, err
-	}
-	if dirty {
-		markDirty = true
-	}
-	if oldInbound.NodeID == nil {
-		if !push {
-			needRestart = true
-		} else if oldRuntime.Protocol == model.TUIC || oldInbound.Protocol == model.TUIC ||
-			oldRuntime.Protocol == model.OpenVPN || oldInbound.Protocol == model.OpenVPN ||
-			oldRuntime.Protocol == model.L2TP || oldInbound.Protocol == model.L2TP ||
-			oldRuntime.Protocol == model.SSTP || oldInbound.Protocol == model.SSTP ||
-			oldRuntime.Protocol == model.PPTP || oldInbound.Protocol == model.PPTP {
-			oldSnapshot := oldRuntime
-			oldSnapshot.Tag = tag
-			payload := oldInbound
-			if oldInbound.Enable && (oldInbound.Protocol == model.TUIC || oldInbound.Protocol == model.OpenVPN || oldInbound.Protocol == model.L2TP || oldInbound.Protocol == model.SSTP || oldInbound.Protocol == model.PPTP) {
-				built, bErr := s.buildInboundForLocalRuntime(tx, oldInbound)
-				if bErr != nil {
-					err = fmt.Errorf("build filtered daemon settings: %w", bErr)
-					return inbound, false, err
-				}
-				payload = built
-			}
-			if err2 := rt.UpdateInbound(context.Background(), &oldSnapshot, payload); err2 != nil {
-				logger.Debug("Unable to update daemon/TUIC inbound on", rt.Name(), ":", err2)
-				needRestart = true
-			}
-		} else {
-			oldSnapshot := oldRuntime
-			oldSnapshot.Tag = tag
-			if err2 := rt.DelInbound(context.Background(), &oldSnapshot); err2 == nil {
-				logger.Debug("Old inbound deleted on", rt.Name(), ":", tag)
-			}
-			if inbound.Enable {
-				runtimeInbound, err2 := s.buildRuntimeInboundForAPI(tx, oldInbound)
-				if err2 != nil {
-					logger.Debug("Unable to prepare runtime inbound config:", err2)
-					needRestart = true
-				} else if err2 := rt.AddInbound(context.Background(), runtimeInbound); err2 == nil {
-					logger.Debug("Updated inbound added on", rt.Name(), ":", oldInbound.Tag)
-				} else {
-					logger.Debug("Unable to update inbound on", rt.Name(), ":", err2)
-					needRestart = true
-				}
-			}
+	// Native inbounds are never Xray runtime objects. Their persisted desired
+	// state is reconciled solely by NativeSidecarJob after this transaction.
+	if !isNativeProtocol(oldRuntime.Protocol) && !isNativeProtocol(oldInbound.Protocol) {
+		rt, push, dirty, perr := s.nodePushPlan(oldInbound)
+		if perr != nil {
+			err = perr
+			return inbound, false, err
 		}
-	} else if push {
-		oldSnapshot := oldRuntime
-		oldSnapshot.Tag = tag
-		if !inbound.Enable {
-			if err2 := rt.DelInbound(context.Background(), &oldSnapshot); err2 != nil {
-				logger.Warning("Unable to disable inbound on", rt.Name(), ":", err2)
+		if dirty {
+			markDirty = true
+		}
+		if oldInbound.NodeID == nil {
+			if !push {
+				needRestart = true
+			} else if oldRuntime.Protocol == model.TUIC || oldInbound.Protocol == model.TUIC ||
+				oldRuntime.Protocol == model.OpenVPN || oldInbound.Protocol == model.OpenVPN ||
+				oldRuntime.Protocol == model.L2TP || oldInbound.Protocol == model.L2TP ||
+				oldRuntime.Protocol == model.SSTP || oldInbound.Protocol == model.SSTP ||
+				oldRuntime.Protocol == model.PPTP || oldInbound.Protocol == model.PPTP {
+				oldSnapshot := oldRuntime
+				oldSnapshot.Tag = tag
+				payload := oldInbound
+				if oldInbound.Enable && (oldInbound.Protocol == model.TUIC || oldInbound.Protocol == model.OpenVPN || oldInbound.Protocol == model.L2TP || oldInbound.Protocol == model.SSTP || oldInbound.Protocol == model.PPTP) {
+					built, bErr := s.buildInboundForLocalRuntime(tx, oldInbound)
+					if bErr != nil {
+						err = fmt.Errorf("build filtered daemon settings: %w", bErr)
+						return inbound, false, err
+					}
+					payload = built
+				}
+				if err2 := rt.UpdateInbound(context.Background(), &oldSnapshot, payload); err2 != nil {
+					logger.Debug("Unable to update daemon/TUIC inbound on", rt.Name(), ":", err2)
+					needRestart = true
+				}
+			} else {
+				oldSnapshot := oldRuntime
+				oldSnapshot.Tag = tag
+				if err2 := rt.DelInbound(context.Background(), &oldSnapshot); err2 == nil {
+					logger.Debug("Old inbound deleted on", rt.Name(), ":", tag)
+				}
+				if inbound.Enable {
+					runtimeInbound, err2 := s.buildRuntimeInboundForAPI(tx, oldInbound)
+					if err2 != nil {
+						logger.Debug("Unable to prepare runtime inbound config:", err2)
+						needRestart = true
+					} else if err2 := rt.AddInbound(context.Background(), runtimeInbound); err2 == nil {
+						logger.Debug("Updated inbound added on", rt.Name(), ":", oldInbound.Tag)
+					} else {
+						logger.Debug("Unable to update inbound on", rt.Name(), ":", err2)
+						needRestart = true
+					}
+				}
+			}
+		} else if push {
+			oldSnapshot := oldRuntime
+			oldSnapshot.Tag = tag
+			if !inbound.Enable {
+				if err2 := rt.DelInbound(context.Background(), &oldSnapshot); err2 != nil {
+					logger.Warning("Unable to disable inbound on", rt.Name(), ":", err2)
+					markDirty = true
+				}
+			} else if err2 := rt.UpdateInbound(context.Background(), &oldSnapshot, oldInbound); err2 != nil {
+				logger.Warning("Unable to update inbound on", rt.Name(), ":", err2)
 				markDirty = true
 			}
-		} else if err2 := rt.UpdateInbound(context.Background(), &oldSnapshot, oldInbound); err2 != nil {
-			logger.Warning("Unable to update inbound on", rt.Name(), ":", err2)
-			markDirty = true
 		}
 	}
 
@@ -1792,7 +1852,13 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		err = gcErr
 		return inbound, false, err
 	}
-	if err = s.clientService.SyncInbound(tx, oldInbound.Id, newClients); err != nil {
+	clientsForSync := newClients
+	if isNativeProtocol(oldInbound.Protocol) {
+		// Use the original request's generic data only to seed new canonical
+		// records; the native boundary preserves existing canonical metadata.
+		clientsForSync = nativeCanonicalClients
+	}
+	if err = s.clientService.SyncInbound(tx, oldInbound.Id, clientsForSync); err != nil {
 		return inbound, false, err
 	}
 	// (Re)generate the Xray config whenever routing was or is now enabled, so the

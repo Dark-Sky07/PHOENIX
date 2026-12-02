@@ -7,7 +7,7 @@
 # 🔥 PHOENIX (ققنوس)
 
 **برخاسته از آتش و خاکستر — پنل یکپارچه و جاودان مدیریت سرورهای پراکسی و VPN**  
-**Xray-core · OpenVPN · L2TP/IPsec · AmneziaWG · TUIC v5 · MASQUE · XDRIVE · سامانه جامع نمایندگی**
+**Xray-core · sing-box مدیریت‌شده (AnyTLS / Naive / ShadowTLS v3) · OpenVPN · L2TP/IPsec · AmneziaWG · TUIC v5 · MASQUE · XDRIVE · سامانه جامع نمایندگی**
 
 [English](README.md) · فارسی
 
@@ -28,23 +28,28 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/inst
 </div>
 
 > [!NOTE]
-> با الهام از اسطوره‌ی **ققنوس (PHOENIX)** — پرنده‌ی جاودانه‌ای که از دل آتش و خاکستر سر برمی‌آورد — پنل **PHOENIX** هسته‌های Xray-core، OpenVPN، L2TP/IPsec، AmneziaWG، TUIC v5، MASQUE و سامانه‌ی نمایندگی را در یک دژ یکپارچه و خودترمیم‌گر متحد می‌سازد و در عین حال مسیر دیتابیس (`/etc/x-ui/x-ui.db`) و سرویس‌های موجود را بدون کوچک‌ترین اختلال حفظ می‌کند.
+> با الهام از اسطوره‌ی **ققنوس (PHOENIX)** — پرنده‌ی جاودانه‌ای که از دل آتش و خاکستر سر برمی‌آورد — پنل **PHOENIX** هستهٔ Xray-core، پروتکل‌های native مدیریت‌شدهٔ sing-box (AnyTLS، Naive و ShadowTLS v3)، OpenVPN، L2TP/IPsec، AmneziaWG، TUIC v5، MASQUE و سامانهٔ نمایندگی را در یک دژ یکپارچه و خودترمیم‌گر متحد می‌سازد و در عین حال مسیر دیتابیس (`/etc/x-ui/x-ui.db`) و سرویس‌های موجود را بدون کوچک‌ترین اختلال حفظ می‌کند.
 
 ---
 
-## :sparkles: معماری و قابلیت‌های PHOENIX (`v5.0.0-phoenix`)
+## :sparkles: معماری و قابلیت‌های PHOENIX (مبنای انتشار `v5.9.58-phoenix`)
 
 | دسته‌بندی | قابلیت‌ها |
 | --- | --- |
 | 🔥 **هویت بصری و تم ققنوس (`PHOENIX`)** | **سیستم طراحی Solar Flame & Obsidian Ash** — سه تم اختصاصی (**Solar Dawn** روشن، **Obsidian Ash** تیره و **Eternal Ember** اولترا-دارک OLED)، نشان طلایی-آتشین و قاب زره‌پوش ققنوس، صفحه‌ی ورود دو-ستونه با اخگرهای متحرک، وب‌اپلیکیشن قابل نصب (**PWA**) و **Command Palette (`Ctrl+K` / `⌘K`)**. |
 | 💻 **منوی خط فرمان `phoenix`** | **دستور مدیریت `phoenix`** (`phoenix`, `phoenix status`, `phoenix settings`, `phoenix update`, `phoenix log`, `phoenix restart`) در مسیر `/usr/bin/phoenix` در کنار حفظ سازگاری کامل با `/usr/bin/x-ui` و خودترمیمی خودکار در لحظه‌ی بالا آمدن پنل (`ensurePhoenixCLI`). |
-| 🌐 **هسته‌ی چندپروتکلی یکپارچه** | **Xray-core + دیمون‌های بومی** — پشتیبانی کامل از `VLESS` (REALITY / XHTTP)، `VMess`، `Trojan`، `Shadowsocks 2022`، `Hysteria2`، `WireGuard`، **XDRIVE**، **MASQUE**، پروتکل توکار **TUIC v5** (QUIC)، پروتکل توکار **AmneziaWG 3.1**، دیمون **OpenVPN** (با تولید خودکار گواهی و `.ovpn`)، دیمون **L2TP/IPsec** (`strongSwan` + `xl2tpd`) و **MTProto (`mtg`)**. |
+| 📊 **داشبورد عملیاتی و ایمنی حسابداری** | **مشاهده‌پذیری زندهٔ میزبان، سرویس‌ها و native runtime** — نمای کلی واکنش‌گرا و قابل‌شخصی‌سازی، منابع/شبکه، وضعیت به‌روزرسانی، کنترل سرویس‌ها و هشدارهای زمینه‌محورِ fail-closed را کنار هم می‌آورد. کارت فقط‌خواندنی **Managed Native Protocols** پیش از گزارش listener به‌عنوان در حال اجرا، API آمار محلی sing-box را بررسی می‌کند؛ وضعیت‌های در انتظار، پلتفرم پشتیبانی‌نشده و خطا هرگز سالم نمایش داده نمی‌شوند. |
+| 🌐 **هسته‌ی چندپروتکلی یکپارچه** | **Xray-core + دیمون/sidecar بومی مدیریت‌شده** — پشتیبانی کامل از `VLESS` (REALITY / XHTTP)، `VMess`، `Trojan`، `Shadowsocks 2022`، `Hysteria2`، `WireGuard`، **XDRIVE**، **MASQUE**، **AnyTLS**، **Naive**، **ShadowTLS v3**، پروتکل توکار **TUIC v5** (QUIC)، پروتکل توکار **AmneziaWG 3.1**، دیمون **OpenVPN** (با تولید خودکار گواهی و `.ovpn`)، دیمون **L2TP/IPsec** (`strongSwan` + `xl2tpd`) و **MTProto (`mtg`)**. |
 | 🔀 **عبور OpenVPN و L2TP از Xray** | **رله‌ی Loopback DNAT + دوگانه‌ی TCP/DNS `dokodemo-door`** — سوئیچ *عبور ترافیک از مسیر Xray* به همراه انتخابگر مستقیم **خروجی مقصد (`outboundTag`)** در فرم اینباند؛ هدایت ترافیک TCP و درخواست‌های DNS کلاینت‌های OpenVPN و L2TP از طریق هر Outbound دلخواه (WARP، Windscribe، پراکسی یا Balancer) با استفاده از `nat PREROUTING DNAT` و `SO_ORIGINAL_DST` (بدون نیاز به ماژول کرنل `xt_TPROXY`) و حفظ کامل گواهی‌های PKI و کلاینت‌ها هنگام ویرایش اینباند. |
 | 👥 **سامانه جامع نمایندگی (Resellers)** | **اینباندهای اشتراکی، کیف پول، کد هدیه و قالب کلاینت** — امکان اشتراک‌گذاری هم‌زمان یک اینباند بین **چندین نماینده** (`inbound_resellers`) با تفکیک کامل کلاینت‌ها (`reseller_clients`)، کیف پول اعتباری و تعرفه‌ی ترافیک، **کدهای هدیه و ووچر (`PHOENIX-XXXX-XXXX-XXXX`)**، **قالب‌های آماده کلاینت (Templates)** با قیمت ثابت (`price`) و گزارش‌های جامع فروش و تراکنش‌ها. |
 | 📱 **مدیریت پیشرفته کلاینت و اشتراک (Sub)** | **محدودیت دستگاه (HWID)، اشتراک زمان‌دار از اولین اتصال و فرمت‌های متنوع** — محدودیت تعداد دستگاه (**HWID Device Limit**)، انقضای **On-Hold** (`onHoldExpireDuration`)، استراتژی‌های تمدید تقویمی، خروجی‌های **Sing-box JSON**، **Clash Meta / Mihomo YAML**، **Outline JSON**، **کانفیگ نمایشی وضعیت اشتراک (`subStatusNode`, `subExpiredNotice`)**، ابطال آنی لینک اشتراک (**Sub Revoke**)، ثبت **آخرین زمان و نرم‌افزار دریافت اشتراک** (`subLastUpdatedAt`, `subLastUserAgent`) و **قالب‌های هوشمند دامنه/SNI** (`*.domain`, `{RAND}`, `{USERNAME}`). |
 | 🛡️ **هوشمندی Outbound و تست پینگ/فیلترینگ ایران** | **واچ‌داگ خودکار، چند خروجی Windscribe، تشخیص IP/کشور و Check-Host ایران** — **واچ‌داگ هوشمند جایگزینی خودکار Outbound** (سوییچ خودکار به خروجی پشتیبان در صورت قطعی)، امکان ساخت **چندین خروجی WireGuard از Windscribe**، نمایش **IP خروجی و کشور (GeoIP)** در تست Outbound و ابزار داخلی **تست پینگ و پورت ایران (`Check-Host` روی نودهای تهران، اصفهان، شیراز و قم)**. |
 | ☁️ **بکاپ ابری خودکار (Cloud Backup)** | **پشتیبانی از Google Drive، S3 / Cloudflare R2 / MinIO و WebDAV** — تب اختصاصی **بکاپ ابری** در تنظیمات با پشتیبانی بومی از **Google Drive v3 (`gdrive` با Service Account JSON یا OAuth2 Refresh Token)**، S3 SigV4 و WebDAV، زمان‌بندی خودکار، دکمه‌ی **بکاپ آنی** و پاکسازی خودکار بکاپ‌های قدیمی بر اساس سقف نگهداری (`Retention`). |
 | 🔐 **امنیت سازمانی، ربات‌ها و اتوماسیون** | **سطوح دسترسی (RBAC)، توکن‌های API محدودشده، لاگ ممیزی، Auto-SSL و ربات‌ها** — مدیریت چند ادمین با نقش‌های **`super_admin` / `admin` / `auditor`**، توکن‌های API با اسکوپ مجزا، **لاگ جامع ممیزی امنیتی (Audit Log)**، تب اختصاصی **LDAP**، دریافت خودکار گواهی **Let's Encrypt SSL** با یک کلیک، **مجموعه کامل ربات تلگرام** (هشدار پیش از اتمام حجم/زمان، پیام همگانی، لینک دعوت، گزارش شخصی، تیکت پشتیبانی) و **اعلان‌های وب‌هوک دیسکورد**. |
+
+### پروتکل‌های بومی مدیریت‌شده با sidecar
+
+AnyTLS، Naive و ShadowTLS v3 روی لینوکس توسط sidecar بسته‌بندی‌شده و مدیریت‌شدهٔ sing-box اجرا می‌شوند. فرم آن‌ها فقط انتخاب گواهی مدیریت‌شده و credential هر کلاینت را می‌پذیرد؛ مسیر فایل، تنظیمات stream در Xray و JSON خام sidecar عمداً در دسترس نیست. برای ShadowTLS باید endpoint اشتراک **sing-box** را فعال کنید: این پروتکل به زنجیرهٔ کامل Shadowsocks-over-ShadowTLS نیاز دارد و PHOENIX لینک تک‌خطی ناامن تولید نمی‌کند. ویجت **Managed Native Protocols** در نمای کلی فقط برای مشاهده است؛ تغییر declarative را از **Inbounds** انجام دهید و هرگز کنترل مستقیم process یا JSON sidecar را استفاده نکنید. جزئیات release، گواهی، اشتراک و عیب‌یابی در [راهنمای پروتکل‌های بومی مدیریت‌شده](docs/managed-native-protocols.md) آمده است.
 
 ### نصب OpenVPN و چک‌لیست سمت سرور
 
@@ -245,7 +250,7 @@ API مدیریتی سمت مدیر زیر `/panel/api/resellers` است و در 
 
 ## :camera: تصاویر
 
-صفحه‌های ارث‌بری‌شده از PHOENIX نسخه‌ی 3.3.1 (صفحه‌های نمایندگی با همان طراحی ساخته شده‌اند):
+تصاویر نماینده‌ای از رابط PHOENIX `v5.9.58-phoenix` هستند. نمای کلی، وضعیت native مدیریت‌شده و جریان‌های نمایندگی پس از این تصاویر نیز تکامل یافته‌اند:
 
 <details>
 <summary>برای دیدن کلیک کنید</summary>
@@ -274,9 +279,9 @@ API مدیریتی سمت مدیر زیر `/panel/api/resellers` است و در 
 
 ---
 
-## امکانات (ارث‌بری از PHOENIX، دست‌نخورده)
+## قابلیت‌های اصلی
 
-- **ورودی‌های چندپروتکلی** — VLESS، VMess، Trojan، Shadowsocks، WireGuard، Hysteria2، HTTP، SOCKS (Mixed)، Dokodemo-door / Tunnel و TUN. AmneziaWG native به‌عنوان قابلیت اضافه‌شده‌ی PHOENIX در بخش بالا مستند شده است.
+- **سطح سرویس چندپروتکلی** — اینباندهای Xray (VLESS، VMess، Trojan، Shadowsocks، WireGuard، Hysteria2، HTTP، SOCKS/Mixed، Dokodemo-door/Tunnel و TUN)، AmneziaWG native و listenerهای AnyTLS، Naive و ShadowTLS v3 از sing-box مدیریت‌شده. sidecar native عمداً از Xray جداست و فقط تنظیمات تحت مالکیت پنل را می‌پذیرد.
 - **ترنسپورت و امنیت مدرن** — TCP (Raw)، mKCP، WebSocket، gRPC، HTTPUpgrade و XHTTP همراه با TLS، XTLS و REALITY.
 - **فالبک** — اجرای چند پروتکل روی یک پورت (مثلاً VLESS و Trojan روی ۴۴۳) با پشتیبانی fallback در Xray.
 - **مدیریت هر کلاینت** — سهمیه‌ی ترافیک، تاریخ انقضا، محدودیت IP، وضعیت آنلاین زنده و لینک/QR/اشتراک یک‌کلیکی.
@@ -286,6 +291,7 @@ API مدیریتی سمت مدیر زیر `/panel/api/resellers` است و در 
 - **سرور اشتراک داخلی** با چند فرمت خروجی و [قالب‌های سفارشی](docs/custom-subscription-templates.md).
 - **ربات تلگرام** برای مانیتورینگ و مدیریت از راه دور.
 - **API استاندارد REST** با مستندات Swagger داخل پنل.
+- **داشبورد عملیاتی و ایمنی** — dashboard قابل‌شخصی‌سازی مدیر، وضعیت native runtime، گواهی DNS-01/wildcard، catalog قوانین مسیریابی cacheشده، metrics محافظت‌شده، OIDC SSO و حفاظت حسابداری/reconciliation.
 - **دو بک‌اند ذخیره‌سازی** — SQLite (پیش‌فرض) یا PostgreSQL.
 - **۱۳ زبان رابط کاربری** با تم روشن و تیره.
 - **یکپارچگی با Fail2ban** برای اعمال محدودیت IP هر کلاینت.
@@ -331,8 +337,7 @@ systemctl restart x-ui
 
 ## دونیت و اعتبار
 
-- **پروژه‌ی اصلی:** [Dark-Sky07/PHOENIX](https://github.com/Dark-Sky07/PHOENIX) — این ریپازیتوری فورک **PHOENIX نسخه‌ی 3.3.1** است
-  و طراحی، مستندات و مجوز آن را به ارث می‌برد. سپاس از [alireza0](https://github.com/alireza0/) و همه‌ی مشارکت‌کنندگان.
-- **اضافه‌شده اینجا:** قابلیت نمایندگی، AmneziaWG native، یکپارچه‌سازی OpenVPN و L2TP/IPsec، accounting و quota چرخه‌ی کلاینت، آپدیت امن، برندینگ PHOENIX و نصب‌کننده‌ی فورک‌محورِ آخرین release.
+- **بنیاد تاریخی upstream:** PHOENIX از شاخهٔ `v3.3.1` آغاز شده و میراث GPL-3.0 آن را حفظ می‌کند. خط انتشار فعلی `v5.9.58-phoenix` مستقل نگهداری و در همین مخزن مستند می‌شود. سپاس از [alireza0](https://github.com/alireza0/) و همهٔ مشارکت‌کنندگان upstream.
+- **افزوده‌های PHOENIX:** کنترل‌های چندنمایندگی، AmneziaWG native، AnyTLS/Naive/ShadowTLS v3 با sing-box مدیریت‌شده، یکپارچه‌سازی OpenVPN و L2TP/IPsec، حفاظت چرخهٔ traffic/quota، ایمنی داشبورد عملیاتی، سخت‌سازی انتشار/به‌روزرسانی، برندینگ PHOENIX و نصب‌کنندهٔ آگاه از release.
 - **مجوز:** [GPL-3.0](LICENSE) — مانند پروژه‌ی اصلی.
 

@@ -744,6 +744,10 @@ func reconcileTransferSnapshotRuntime(inboundSvc *InboundService, snapshot *tran
 			}
 			continue
 		}
+		if isNativeProtocol(inbound.Protocol) {
+			// The periodic native sidecar reconcile owns managed protocol state.
+			continue
+		}
 		if inbound.Protocol == model.OpenVPN && inbound.NodeID == nil {
 			// The OpenVPN manager is reconciled by the standalone job, which
 			// will observe the restored links/settings without touching Xray.

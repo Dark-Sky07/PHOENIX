@@ -375,6 +375,12 @@ func (s *Server) startTask(restartXray bool) {
 	s.cron.AddJob("@every 5s", pppVPNJob)
 	go pppVPNJob.Run()
 
+	// AnyTLS, Naive and ShadowTLS are served by the bundled sing-box sidecar.
+	// The job owns both lifecycle reconciliation and its journaled accounting.
+	nativeSidecarJob := job.SharedNativeSidecarJob()
+	s.cron.AddJob("@every 5s", nativeSidecarJob)
+	go nativeSidecarJob.Run()
+
 	// check client ips from log file every 10 sec
 	s.cron.AddJob("@every 10s", job.NewCheckClientIpJob())
 
@@ -620,6 +626,10 @@ func (s *Server) stop(stopXray bool, stopTgBot bool) error {
 		}
 		if err := job.NewTuicJob().StopAndFlushTraffic(); err != nil {
 			logger.Warning("persist final TUIC traffic on shutdown failed:", err)
+			err2 = common.Combine(err2, err)
+		}
+		if err := job.SharedNativeSidecarJob().FlushBeforeStop(); err != nil {
+			logger.Warning("persist final native sidecar traffic on shutdown failed:", err)
 			err2 = common.Combine(err2, err)
 		}
 		if err := s.xrayService.StopXray(); err != nil && !strings.Contains(err.Error(), "xray is not running") {

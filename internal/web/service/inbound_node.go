@@ -111,6 +111,11 @@ func (s *InboundService) ReconcileNode(ctx context.Context, rt *runtime.Remote, 
 				desiredTags[prefix+ib.Tag] = struct{}{}
 			}
 		}
+		if isNativeProtocol(ib.Protocol) {
+			// Retain a legacy remote tag during reconciliation, but never send a
+			// native sidecar inbound to Xray. Native protocols are local-only.
+			continue
+		}
 		if err := rt.UpdateInbound(ctx, ib, ib); err != nil {
 			return fmt.Errorf("reconcile inbound %q: %w", ib.Tag, err)
 		}

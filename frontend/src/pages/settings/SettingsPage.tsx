@@ -117,11 +117,11 @@ export default function SettingsPage() {
       { slug: 'cloud-backup', icon: <CloudUploadOutlined />, label: t('pages.settings.cloudBackupTitle', 'Cloud Backup') },
       { slug: 'payments', icon: <CreditCardOutlined />, label: t('pages.settings.checkoutTitle', 'Client Checkout') },
     ];
-    if (allSetting.subJsonEnable || allSetting.subClashEnable || activeSlug === 'subscription-formats') {
+    if (allSetting.subJsonEnable || allSetting.subClashEnable || allSetting.subSingboxEnable || activeSlug === 'subscription-formats') {
       list.push({ slug: 'subscription-formats', icon: <CodeOutlined />, label: 'Sub Formats' });
     }
     return list;
-  }, [t, allSetting.subJsonEnable, allSetting.subClashEnable, activeSlug]);
+  }, [t, allSetting.subJsonEnable, allSetting.subClashEnable, allSetting.subSingboxEnable, activeSlug]);
 
   const activeCategory = categories.find((c) => c.slug === activeSlug) ?? categories[0];
 
