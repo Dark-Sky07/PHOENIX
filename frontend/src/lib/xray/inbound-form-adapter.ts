@@ -5,6 +5,7 @@ import {
   AmneziawgClientSchema,
   HysteriaClientSchema,
   MasqueClientSchema,
+  NativeInboundClientSchema,
   ShadowsocksClientSchema,
   TrojanClientSchema,
   TuicClientSchema,
@@ -260,6 +261,9 @@ function clientSchemaForProtocol(protocol: string): z.ZodType | null {
     case 'amneziawg': return AmneziawgClientSchema;
     case 'masque': return MasqueClientSchema;
     case 'tuic': return TuicClientSchema;
+    case 'anytls': return NativeInboundClientSchema;
+    case 'naive': return NativeInboundClientSchema;
+    case 'shadowtls': return NativeInboundClientSchema;
     default: return null;
   }
 }
@@ -335,11 +339,12 @@ export function dropLegacyOptionalEmpties(
 }
 
 export function formValuesToWirePayload(values: InboundFormValues): WireInboundPayload {
+  const nativeProtocol = values.protocol === 'anytls' || values.protocol === 'naive' || values.protocol === 'shadowtls';
   const settingsPruned = (pruneEmpty(values.settings ?? {}) ?? {}) as Record<string, unknown>;
   if (Array.isArray(settingsPruned.clients)) {
     settingsPruned.clients = normalizeClients(values.protocol, settingsPruned.clients);
   }
-  let streamPruned = values.streamSettings
+  let streamPruned = !nativeProtocol && values.streamSettings
     ? ((pruneEmpty(values.streamSettings) ?? {}) as Record<string, unknown>)
     : undefined;
   if (streamPruned) {

@@ -82,6 +82,10 @@ func (s *InboundService) applyTrafficMutationBatch(b *trafficMutationBatch) bool
 	needRestart := false
 	for i := range b.remotePlans {
 		plan := &b.remotePlans[i]
+		if isNativeProtocol(plan.oldInbound.Protocol) || isNativeProtocol(plan.newInbound.Protocol) {
+			// NativeSidecarJob reconciles the committed desired state locally.
+			continue
+		}
 		rt, err := s.runtimeFor(&plan.newInbound)
 		if err == nil {
 			err = rt.UpdateInbound(context.Background(), &plan.oldInbound, &plan.newInbound)
@@ -93,6 +97,10 @@ func (s *InboundService) applyTrafficMutationBatch(b *trafficMutationBatch) bool
 	}
 	for i := range b.localPlans {
 		plan := &b.localPlans[i]
+		if isNativeProtocol(plan.inbound.Protocol) {
+			// NativeSidecarJob observes the committed client/inbound transition.
+			continue
+		}
 		if plan.inbound.Protocol == model.MTProto {
 			s.applyLocalMtproto(plan.inbound.Id)
 			continue

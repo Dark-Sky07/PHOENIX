@@ -69,6 +69,7 @@ import {
   MasqueStreamFields,
   MixedFields,
   MtprotoFields,
+  NativeFields,
   OpenvpnFields,
   L2tpFields,
   SstpFields,
@@ -104,6 +105,11 @@ const PROTOCOL_OPTIONS = Object.values(Protocols).map((p) => ({ value: p, label:
 const TRAFFIC_RESETS = ['never', 'hourly', 'daily', 'weekly', 'monthly'] as const;
 const SHARE_ADDR_STRATEGIES = ['node', 'listen', 'custom'] as const;
 const SHARE_ADDR_HOSTNAME_RE = /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/;
+const NATIVE_PROTOCOLS = new Set<string>([
+  Protocols.ANYTLS,
+  Protocols.NAIVE,
+  Protocols.SHADOWTLS,
+]);
 const NODE_ELIGIBLE_PROTOCOLS = new Set<string>([
   Protocols.VLESS,
   Protocols.VMESS,
@@ -456,7 +462,13 @@ export default function InboundFormModal({
       // tcpSettings from the previous protocol. When leaving hysteria,
       // snap back to TCP so the standard network selector has a valid
       // starting point.
-      if (next === Protocols.AMNEZIAWG) {
+      if (NATIVE_PROTOCOLS.has(next)) {
+        // AnyTLS, Naive and ShadowTLS are local managed sing-box listeners.
+        // They own TLS/transport internally, so no Xray stream/sniffing
+        // payload may survive a protocol switch.
+        form.setFieldValue('streamSettings', undefined);
+        form.setFieldValue('port', 443);
+      } else if (next === Protocols.AMNEZIAWG) {
         form.setFieldValue('streamSettings', { security: 'none' });
         form.setFieldValue('port', 51820);
       } else if (next === Protocols.HYSTERIA) {
@@ -777,6 +789,10 @@ export default function InboundFormModal({
 
       {protocol === Protocols.TUIC && <TuicFields />}
 
+      {protocol === Protocols.ANYTLS && <NativeFields protocol="anytls" />}
+      {protocol === Protocols.NAIVE && <NativeFields protocol="naive" />}
+      {protocol === Protocols.SHADOWTLS && <NativeFields protocol="shadowtls" />}
+
       {protocol === Protocols.SHADOWSOCKS && <ShadowsocksFields form={form} isSSWith2022={isSSWith2022} />}
 
       {protocol === Protocols.VLESS && <VlessFields saving={saving} selectedVlessAuth={selectedVlessAuth} network={network} security={security} getNewVlessEnc={getNewVlessEnc} clearVlessEnc={clearVlessEnc} />}
@@ -995,7 +1011,17 @@ export default function InboundFormModal({
     </>
   );
 
-  const advancedTab = (
+  // Native sidecar settings are deliberately closed. Keeping an advanced JSON
+  // editor mounted for these listeners would advertise a raw sing-box/Xray
+  // escape hatch even though the backend correctly rejects it.
+  const advancedTab = NATIVE_PROTOCOLS.has(protocol) ? (
+    <Alert
+      type="info"
+      showIcon
+      message="Managed native settings"
+      description="AnyTLS, Naive, and ShadowTLS expose only their managed certificate, transport, and client credential fields. Use the Protocol tab to edit them."
+    />
+  ) : (
     <div className="advanced-shell">
       <div className="advanced-panel">
         <div className="advanced-panel__header">
@@ -1135,6 +1161,9 @@ export default function InboundFormModal({
               Protocols.PPTP,
               Protocols.MASQUE,
               Protocols.TUIC,
+              Protocols.ANYTLS,
+              Protocols.NAIVE,
+              Protocols.SHADOWTLS,
             ] as string[]).includes(protocol) || isFallbackHost
               ? [{ key: 'protocol', label: t('pages.inbounds.protocol'), children: protocolTab, forceRender: true }]
               : []),

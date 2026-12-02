@@ -54,6 +54,7 @@ const (
 	Running ProcessState = "running" // Process is running normally
 	Stop    ProcessState = "stop"    // Process is stopped
 	Error   ProcessState = "error"   // Process is in error state
+	Unknown ProcessState = "unknown" // Process has not yet been observed
 )
 
 // DaemonStatus represents a host-managed VPN daemon group. Unlike Xray,
@@ -103,10 +104,11 @@ type Status struct {
 		ErrorMsg string       `json:"errorMsg"`
 		Version  string       `json:"version"`
 	} `json:"xray"`
-	OpenVPN   DaemonStatus `json:"openvpn"`
-	L2TP      DaemonStatus `json:"l2tp"`
-	PPPVPN    DaemonStatus `json:"pppvpn"`
-	AmneziaWG struct {
+	NativeSidecar NativeSidecarStatus `json:"nativeSidecar"`
+	OpenVPN       DaemonStatus        `json:"openvpn"`
+	L2TP          DaemonStatus        `json:"l2tp"`
+	PPPVPN        DaemonStatus        `json:"pppvpn"`
+	AmneziaWG     struct {
 		Configured bool `json:"configured"`
 		Running    bool `json:"running"`
 	} `json:"amneziawg"`
@@ -634,6 +636,7 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 		status.Xray.ErrorMsg = s.xrayService.GetXrayResult()
 	}
 	status.Xray.Version = s.xrayService.GetXrayVersion()
+	status.NativeSidecar = NativeSidecarRuntimeStatus()
 
 	var amneziawgCount int64
 	if err := database.GetDB().Model(model.Inbound{}).
