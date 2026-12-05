@@ -162,28 +162,13 @@ verify_runtime_prerequisites() {
     echo -e "${green}Runtime prerequisites checked: commands and PostgreSQL client tools are available.${plain}"
 }
 
-# Do not report a fresh install as healthy merely because systemd/OpenRC accepted
-# the process. Xray's loopback API is required for panel reconciliation and
-# traffic accounting, so wait for its configured listener as well.
-verify_started_panel_runtime() {
-    local config_path port attempt
-    if [[ "$release" == "alpine" ]]; then
-        rc-service x-ui status >/dev/null 2>&1 || {
-            echo -e "${red}x-ui service is not active after installation.${plain}"
-            return 1
-        }
-    else
-        systemctl is-active --quiet x-ui || {
-            echo -e "${red}x-ui service is not active after installation.${plain}"
-            return 1
-        }
-    fi
-    if ! command -v python3 >/dev/null 2>&1; then
-        echo -e "${red}Python 3 is required to validate the Xray API listener.${plain}"
-        return 1
-    fi
-    config_path="${xui_folder}/bin/config.json"
-    if ! port="$(python3 - "$config_path" <<'PY'
+# Read the API port only from a complete rendered Xray configuration. On a
+# fresh installation the panel writes this file asynchronously after systemd or
+# OpenRC has accepted the service, so an initial missing file is a pending
+# startup state rather than an immediate runtime failure.
+read_xray_api_port() {
+    local config_path="$1"
+    python3 - "$config_path" <<'PY'
 import json
 import sys
 
@@ -201,23 +186,40 @@ except Exception:
     raise SystemExit(1)
 print(port)
 PY
-)"; then
-        echo -e "${red}Could not read the Xray API port from ${config_path}.${plain}"
+}
+
+# Do not report a fresh install as healthy merely because systemd/OpenRC accepted
+# the process. Xray's loopback API is required for panel reconciliation and
+# traffic accounting. A new panel needs a brief startup window to render
+# config.json and launch the managed core, so wait for both instead of sampling
+# the file once immediately after service start.
+verify_started_panel_runtime() {
+    local config_path port attempt
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo -e "${red}Python 3 is required to validate the Xray API listener.${plain}"
         return 1
     fi
+    config_path="${xui_folder}/bin/config.json"
     for attempt in {1..60}; do
-        if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+        if [[ "$release" == "alpine" ]]; then
+            rc-service x-ui status >/dev/null 2>&1 || {
+                echo -e "${red}x-ui service stopped while waiting for the Xray API listener.${plain}"
+                return 1
+            }
+        else
+            systemctl is-active --quiet x-ui || {
+                echo -e "${red}x-ui service stopped while waiting for the Xray API listener.${plain}"
+                return 1
+            }
+        fi
+        port="$(read_xray_api_port "$config_path" 2>/dev/null || true)"
+        if [[ "$port" =~ ^[0-9]+$ ]] && (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
             echo -e "${green}Verified Xray API listener on 127.0.0.1:${port}.${plain}"
             return 0
         fi
-        if [[ "$release" == "alpine" ]]; then
-            rc-service x-ui status >/dev/null 2>&1 || return 1
-        else
-            systemctl is-active --quiet x-ui || return 1
-        fi
         sleep 1
     done
-    echo -e "${red}Xray API listener 127.0.0.1:${port} did not become ready within 60 seconds.${plain}"
+    echo -e "${red}Xray API/config did not become ready within 60 seconds (${config_path}).${plain}"
     return 1
 }
 
@@ -1573,7 +1575,10 @@ EOF
         fi
     fi
 
-    ${xui_folder}/x-ui migrate
+    if ! ${xui_folder}/x-ui migrate; then
+        echo -e "${red}Database migration failed; x-ui will not be started with a partially migrated database.${plain}"
+        return 1
+    fi
 }
 
 # Panel-side assets (x-ui.sh, systemd units, x-ui.rc) are fetched from the
@@ -1794,7 +1799,10 @@ install_x-ui() {
     cp -f /usr/bin/x-ui /usr/bin/phoenix
     chmod +x /usr/bin/phoenix
     mkdir -p /var/log/x-ui
-    config_after_install
+    if ! config_after_install; then
+        echo -e "${red}Panel configuration or database migration failed; installation stopped before starting x-ui.${plain}"
+        exit 1
+    fi
 
     # Etckeeper compatibility
     if [ -d "/etc/.git" ]; then

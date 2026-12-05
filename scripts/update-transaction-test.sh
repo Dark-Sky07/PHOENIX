@@ -103,9 +103,14 @@ for raw in sys.argv[1:]:
     require("command -v pg_dump")
     require("command -v pg_restore")
     require("ensure_pg_client || {")
+    require("read_xray_api_port() {")
     require("verify_started_panel_runtime() {")
     require("if ! verify_started_panel_runtime; then")
+    require('port="$(read_xray_api_port "$config_path" 2>/dev/null || true)"')
     require("Verified Xray API listener on 127.0.0.1:${port}.")
+    require("Xray API/config did not become ready within 60 seconds")
+    require("if ! ${xui_folder}/x-ui migrate; then")
+    require("if ! config_after_install; then")
     # Compatibility updates from an old management script reach the new
     # installer first. That route must delegate before its legacy rm path.
     require('if [[ -f "${xui_folder}/x-ui" && "${PHOENIX_FORCE_INSTALL:-0}" != "1" ]]; then')
