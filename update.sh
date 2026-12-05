@@ -260,29 +260,29 @@ install_base() {
     echo -e "${green}Updating and install dependency packages...${plain}"
     case "${release}" in
         ubuntu | debian | armbian)
-            apt_get_locked update > /dev/null 2>&1 && apt_get_locked install -y -q cron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc coreutils findutils grep gawk sudo > /dev/null 2>&1
+            apt_get_locked update > /dev/null 2>&1 && apt_get_locked install -y -q cron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo > /dev/null 2>&1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps-ng kmod psmisc gawk sudo > /dev/null 2>&1
+            dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps-ng kmod psmisc gawk python3 sudo > /dev/null 2>&1
             ;;
         centos)
             if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum -y update > /dev/null 2>&1 && yum install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps kmod psmisc gawk sudo > /dev/null 2>&1
+                yum -y update > /dev/null 2>&1 && yum install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps kmod psmisc gawk python3 sudo > /dev/null 2>&1
             else
-                dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps-ng kmod psmisc gawk sudo > /dev/null 2>&1
+                dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps-ng kmod psmisc gawk python3 sudo > /dev/null 2>&1
             fi
             ;;
         arch | manjaro | parch)
-            pacman -Syu > /dev/null 2>&1 && pacman -Syu --noconfirm cronie curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc gawk sudo > /dev/null 2>&1
+            pacman -Syu > /dev/null 2>&1 && pacman -Syu --noconfirm cronie curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc gawk python sudo > /dev/null 2>&1
             ;;
         opensuse-tumbleweed | opensuse-leap)
-            zypper refresh > /dev/null 2>&1 && zypper -q install -y cron curl tar unzip timezone socat openssl ca-certificates iproute2 procps kmod psmisc gawk sudo > /dev/null 2>&1
+            zypper refresh > /dev/null 2>&1 && zypper -q install -y cron curl tar unzip timezone socat openssl ca-certificates iproute2 procps kmod psmisc gawk python3 sudo > /dev/null 2>&1
             ;;
         alpine)
-            apk update > /dev/null 2>&1 && apk add dcron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc gawk sudo > /dev/null 2>&1
+            apk update > /dev/null 2>&1 && apk add dcron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc gawk python3 sudo > /dev/null 2>&1
             ;;
         *)
-            apt_get_locked update > /dev/null 2>&1 && apt_get_locked install -y -q cron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc coreutils findutils grep gawk sudo > /dev/null 2>&1
+            apt_get_locked update > /dev/null 2>&1 && apt_get_locked install -y -q cron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo > /dev/null 2>&1
             ;;
     esac
 }
@@ -323,7 +323,7 @@ ensure_pg_client() {
 }
 
 verify_runtime_prerequisites() {
-    local required_commands=(curl tar unzip openssl crontab ip ss sysctl sha256sum mktemp find grep sed awk sudo)
+    local required_commands=(bash curl tar unzip openssl crontab ip ss sysctl sha256sum mktemp find grep sed awk python3 sudo)
     local missing=() command_name
     for command_name in "${required_commands[@]}"; do
         command -v "$command_name" > /dev/null 2>&1 || missing+=("$command_name")
@@ -1946,7 +1946,9 @@ if [[ "${PHOENIX_UPDATE_TEST_LIB:-0}" == "1" ]]; then
 fi
 
 echo -e "${green}Running...${plain}"
-install_base
+if ! install_base; then
+    _fail "ERROR: failed to refresh package metadata or install the base runtime prerequisites."
+fi
 if ! verify_runtime_prerequisites; then
     _fail "ERROR: runtime prerequisite check failed; the installation was not touched."
 fi
