@@ -102,29 +102,29 @@ is_port_in_use() {
 install_base() {
     case "${release}" in
         ubuntu | debian | armbian)
-            apt_get_locked update && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk sudo
+            apt_get_locked update && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps-ng kmod psmisc gawk sudo
+            dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps-ng kmod psmisc gawk python3 sudo
             ;;
         centos)
             if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum -y update && yum install -y cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps kmod psmisc gawk sudo
+                yum -y update && yum install -y cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps kmod psmisc gawk python3 sudo
             else
-                dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps-ng kmod psmisc gawk sudo
+                dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps-ng kmod psmisc gawk python3 sudo
             fi
             ;;
         arch | manjaro | parch)
-            pacman -Syu && pacman -Syu --noconfirm cronie curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk sudo
+            pacman -Syu && pacman -Syu --noconfirm cronie curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk python sudo
             ;;
         opensuse-tumbleweed | opensuse-leap)
-            zypper refresh && zypper -q install -y cron curl tar timezone socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk sudo
+            zypper refresh && zypper -q install -y cron curl tar timezone socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk python3 sudo
             ;;
         alpine)
-            apk update && apk add dcron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk sudo
+            apk update && apk add dcron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk python3 sudo
             ;;
         *)
-            apt_get_locked update && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk sudo
+            apt_get_locked update && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
             ;;
     esac
 }
@@ -134,7 +134,7 @@ install_base() {
 # without one of these tools. PostgreSQL client tools are checked separately
 # because they are needed for in-panel backup/restore and incident tooling.
 verify_runtime_prerequisites() {
-    local required_commands=(curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk sudo)
+    local required_commands=(bash curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk python3 sudo)
     local missing=() command_name
     for command_name in "${required_commands[@]}"; do
         command -v "$command_name" > /dev/null 2>&1 || missing+=("$command_name")
@@ -647,7 +647,7 @@ EOF
 }
 
 ensure_pg_client() {
-    if command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1; then
+    if command -v psql > /dev/null 2>&1 && command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1; then
         return 0
     fi
     echo -e "${yellow}Installing PostgreSQL client tools (pg_dump/pg_restore) for in-panel backup...${plain}" >&2
@@ -678,7 +678,7 @@ ensure_pg_client() {
             return 1
             ;;
     esac
-    command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
+    command -v psql > /dev/null 2>&1 && command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
 }
 
 install_acme() {
@@ -1934,7 +1934,10 @@ install_x-ui() {
 }
 
 echo -e "${green}Running...${plain}"
-install_base
+if ! install_base; then
+    echo -e "${red}Failed to refresh package metadata or install the base runtime prerequisites.${plain}"
+    exit 1
+fi
 if ! verify_runtime_prerequisites; then
     echo -e "${red}Runtime prerequisite check failed; installation aborted.${plain}"
     exit 1

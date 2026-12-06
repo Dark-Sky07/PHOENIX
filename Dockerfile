@@ -1,3 +1,8 @@
+# Match the Go toolchain declared by go.mod. A floating 1.26 tag can lag
+# behind the language version required by the module and makes tag builds
+# dependent on automatic toolchain downloads.
+ARG GO_VERSION=1.26.11
+
 # ========================================================
 # Stage: Frontend (Vite)
 # ========================================================
@@ -15,7 +20,7 @@ RUN npm run build
 # This target-platform stage deliberately compiles the closed sidecar natively
 # under Buildx/QEMU. The upstream default build-tag list omits v2ray_api,
 # which PHOENIX traffic accounting requires, so this feature set is explicit.
-FROM --platform=$TARGETPLATFORM golang:1.26-alpine AS singbox
+FROM --platform=$TARGETPLATFORM golang:${GO_VERSION}-alpine AS singbox
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -33,7 +38,7 @@ RUN case "$TARGETARCH/$TARGETVARIANT" in \
 # ========================================================
 # Stage: Builder
 # ========================================================
-FROM golang:1.26-alpine AS builder
+FROM --platform=$TARGETPLATFORM golang:${GO_VERSION}-alpine AS builder
 WORKDIR /app
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -50,7 +55,13 @@ COPY --from=frontend /src/internal/web/dist ./internal/web/dist
 
 ENV CGO_ENABLED=1
 ENV CGO_CFLAGS="-D_LARGEFILE64_SOURCE"
-RUN panel_version="$PANEL_VERSION"; \
+# The image above is deliberately pinned to go.mod's exact Go release, so
+# prohibit an implicit network toolchain download during a multi-platform
+# build. Create the output directory explicitly: it is ignored from the build
+# context and must never depend on a cache-created directory.
+ENV GOTOOLCHAIN=local
+RUN go version && go env GOVERSION GOTOOLCHAIN && mkdir -p build && \
+  panel_version="$PANEL_VERSION"; \
   case "$panel_version" in v*) panel_version="$(printf '%s' "$panel_version" | cut -c2-)" ;; esac; \
   if [ -n "$panel_version" ]; then \
     go build -ldflags "-w -s -X github.com/Dark-Sky07/phoenix/internal/config.version=$panel_version" -o build/x-ui main.go; \
