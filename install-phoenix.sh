@@ -56,6 +56,46 @@ apt_get_locked() {
     apt-get -o DPkg::Lock::Timeout=300 "$@"
 }
 
+# Remove the obsolete repository left by older PHOENIX speed-test menu
+# versions before refreshing APT metadata. Ookla's packagecloud repository no
+# longer publishes a Release file for current Ubuntu versions (including
+# Noble), so a single stale entry makes every otherwise-valid APT install fail.
+# Only that exact legacy repository is commented out; unrelated administrator
+# sources remain untouched. The optional test root makes this recovery routine
+# directly testable without ever editing a host's /etc/apt.
+disable_legacy_ookla_speedtest_repo() {
+    local apt_sources_root="/etc/apt"
+    local source
+    local ookla_repo_pattern='^[[:space:]]*deb(-src)?([[:space:]]+\[[^]]+\])?[[:space:]]+https?://packagecloud\.io/ookla/speedtest-cli([/[:space:]]|$)'
+    local sources=()
+
+    if [[ "${PHOENIX_APT_SOURCE_TEST:-0}" == "1" && -n "${PHOENIX_APT_SOURCES_ROOT:-}" ]]; then
+        apt_sources_root="${PHOENIX_APT_SOURCES_ROOT}"
+    fi
+
+    [[ -f "${apt_sources_root}/sources.list" ]] && sources+=("${apt_sources_root}/sources.list")
+    if [[ -d "${apt_sources_root}/sources.list.d" ]]; then
+        shopt -s nullglob
+        sources+=("${apt_sources_root}/sources.list.d/"*.list)
+        shopt -u nullglob
+    fi
+
+    for source in "${sources[@]}"; do
+        if grep -Eq "${ookla_repo_pattern}" "${source}"; then
+            if ! sed -i -E "\;${ookla_repo_pattern}; s;^;# Disabled by PHOENIX: obsolete Ookla speedtest repository: ;" "${source}"; then
+                echo -e "${red}Failed to disable the obsolete Ookla speedtest repository in ${source}.${plain}" >&2
+                return 1
+            fi
+            echo -e "${yellow}Disabled obsolete Ookla speedtest repository in ${source}; continuing with supported OS repositories.${plain}"
+        fi
+    done
+}
+
+apt_refresh() {
+    disable_legacy_ookla_speedtest_repo || return 1
+    apt_get_locked update
+}
+
 # Simple helpers
 is_ipv4() {
     [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && return 0 || return 1
@@ -102,7 +142,7 @@ is_port_in_use() {
 install_base() {
     case "${release}" in
         ubuntu | debian | armbian)
-            apt_get_locked update && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
+            apt_refresh && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps-ng kmod psmisc gawk python3 sudo
@@ -124,7 +164,7 @@ install_base() {
             apk update && apk add dcron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk python3 sudo
             ;;
         *)
-            apt_get_locked update && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
+            apt_refresh && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
             ;;
     esac
 }
@@ -255,7 +295,7 @@ install_openvpn() {
         echo -e "${green}Installing OpenVPN for OpenVPN inbounds...${plain}"
         case "${release}" in
             ubuntu | debian | armbian | linuxmint)
-                if ! apt_get_locked update || ! apt_get_locked install -y -q openvpn; then
+                if ! apt_refresh || ! apt_get_locked install -y -q openvpn; then
                     echo -e "${red}Failed to install the 'openvpn' package with apt.${plain}"
                     return 1
                 fi
@@ -326,7 +366,7 @@ install_l2tp_ipsec() {
     echo -e "${green}Installing strongSwan/xl2tpd/PPP for L2TP/IPsec inbounds...${plain}"
     case "${release}" in
         ubuntu | debian | armbian | linuxmint)
-            apt_get_locked update && apt_get_locked install -y -q $packages || return 1
+            apt_refresh && apt_get_locked install -y -q $packages || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             dnf install -y -q $packages || return 1
@@ -427,7 +467,7 @@ install_pppvpn() {
     case "${release}" in
         ubuntu | debian | armbian | linuxmint)
             packages="pptpd ppp iptables iproute2 python3 python3-venv python3-dev build-essential"
-            apt_get_locked update && apt_get_locked install -y -q $packages || return 1
+            apt_refresh && apt_get_locked install -y -q $packages || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             packages="pptpd ppp iptables iproute python3 python3-pip python3-devel gcc"
@@ -547,7 +587,7 @@ install_postgres_local() {
 
     case "${release}" in
         ubuntu | debian | armbian)
-            apt_get_locked update >&2 && apt_get_locked install -y -q postgresql >&2 || return 1
+            apt_refresh >&2 && apt_get_locked install -y -q postgresql >&2 || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             dnf install -y -q postgresql-server postgresql-contrib >&2 || return 1
@@ -653,7 +693,7 @@ ensure_pg_client() {
     echo -e "${yellow}Installing PostgreSQL client tools (pg_dump/pg_restore) for in-panel backup...${plain}" >&2
     case "${release}" in
         ubuntu | debian | armbian)
-            apt_get_locked update >&2 && apt_get_locked install -y -q postgresql-client >&2 || return 1
+            apt_refresh >&2 && apt_get_locked install -y -q postgresql-client >&2 || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             dnf install -y -q postgresql >&2 || return 1

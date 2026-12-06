@@ -183,3 +183,6 @@ PY
 # manager. Static ordering checks alone cannot catch a platform-specific
 # systemctl no-op being treated as a transactional activation failure.
 bash "${root_dir}/scripts/update-runtime-safety-test.sh"
+
+# Executes the legacy APT source recovery function against a disposable source tree.
+bash "${root_dir}/scripts/apt-source-recovery-test.sh"
