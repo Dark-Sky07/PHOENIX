@@ -1738,6 +1738,20 @@ export const sections: readonly Section[] = [
           'Download the full resellers list with live usage numbers as CSV (UTF-8 with BOM; one row per reseller).',
       },
       {
+        method: 'GET',
+        path: '/panel/api/resellers/transfer/:id',
+        summary:
+          'Export one reseller as a versioned portable JSON transfer. It contains the non-secret account configuration, assigned inbound identities, and explicitly assigned client configurations/attachments. Reseller passwords, sessions, Telegram links, traffic counters, and payment history are intentionally excluded.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/resellers/transfer/import',
+        summary:
+          'Import a portable reseller JSON transfer into matching destination inbounds. A new reseller gets a generated password returned once in the response; the file never contains a reseller password or hash. Existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or client attachments outside the transferred inbound set.',
+        params: [{ name: 'transfer', in: 'body (json)', type: 'object', desc: 'A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id.' }],
+      },
+      {
         method: 'POST',
         path: '/panel/api/resellers/add',
         summary:
