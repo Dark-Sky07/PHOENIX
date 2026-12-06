@@ -34,6 +34,9 @@ for raw in sys.argv[1:]:
     ):
         if needle not in block:
             raise SystemExit(f"{name}: missing automatic first-admin provisioning guard: {needle}")
+    for forbidden in ("fresh_bootstrap", "initial-setup-token", "/setup"):
+        if forbidden in block:
+            raise SystemExit(f"{name}: fresh install still depends on browser bootstrap ({forbidden})")
     if block.index('setting -username "${config_username}"') > block.index("local provisioned_hasUser="):
         raise SystemExit(f"{name}: installer verifies the administrator before provisioning it")
     if "if ! config_after_install; then" not in text:
