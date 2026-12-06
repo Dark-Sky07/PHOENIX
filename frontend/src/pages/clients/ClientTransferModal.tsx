@@ -76,7 +76,11 @@ export default function ClientTransferModal({ open, onOpenChange, onImported }: 
       const requestPayload = payload && typeof payload === 'object' && !Array.isArray(payload)
         ? { ...(payload as Record<string, unknown>), replaceAttachments }
         : payload;
-      const msg = await HttpUtil.post<TransferReport>('/panel/api/clients/import', requestPayload);
+      // Client transfer is a nested envelope. The API uses ShouldBindJSON,
+      // so it must not inherit the panel-wide form encoding default.
+      const msg = await HttpUtil.post<TransferReport>('/panel/api/clients/import', requestPayload, {
+        headers: { 'Content-Type': 'application/json' },
+      });
       const nextReport = (msg.obj || {}) as TransferReport;
       setReport(nextReport);
       if (msg.success && (nextReport.failed || 0) === 0) {
