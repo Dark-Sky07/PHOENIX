@@ -1328,13 +1328,9 @@ prompt_and_setup_ssl() {
 config_after_install() {
     local existing_hasDefaultCredential=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasDefaultCredential: .+' | awk '{print $2}')
     local existing_hasUser=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasUser: .+' | awk '{print $2}')
-    # A fresh Phase-A install intentionally has no user yet. It still needs
-    # the same port/base-path/database setup as a legacy fresh install, but
-    # the first admin is created only through the one-time setup screen.
-    local fresh_bootstrap="false"
-    if [[ "$existing_hasUser" != "true" ]]; then
-        fresh_bootstrap="true"
-    fi
+    # A new panel has no account at this point. Provision its random first
+    # administrator here, before the service starts, so the normal login page
+    # is ready immediately and no browser-side setup step is required.
     local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}' | sed 's#^/##')
     local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
     # Properly detect empty cert by checking if cert: line exists and has content after it
@@ -1370,9 +1366,14 @@ config_after_install() {
         done
     fi
 
-    if [[ ${#existing_webBasePath} -lt 4 ]]; then
-        if [[ "$existing_hasDefaultCredential" == "true" || "$fresh_bootstrap" == "true" ]]; then
-            local config_webBasePath=$(gen_random_string 18)
+    if [[ ${#existing_webBasePath} -lt 4 || "$existing_hasUser" != "true" ]]; then
+        if [[ "$existing_hasDefaultCredential" == "true" || "$existing_hasUser" != "true" ]]; then
+            local config_webBasePath
+            if [[ ${#existing_webBasePath} -lt 4 ]]; then
+                config_webBasePath=$(gen_random_string 18)
+            else
+                config_webBasePath="$existing_webBasePath"
+            fi
             local config_username=$(gen_random_string 24)
             local config_password=$(gen_random_string 24)
 
@@ -1481,13 +1482,18 @@ EOF
                 echo -e "${yellow}Generated random port: ${config_port}${plain}"
             fi
 
-            if [[ "$fresh_bootstrap" == "true" ]]; then
-                # Do not smuggle a shared/default credential back in through
-                # the installer. Starting the panel creates the 0600 local
-                # setup token consumed by /setup.
-                ${xui_folder}/x-ui setting -port "${config_port}" -webBasePath "${config_webBasePath}"
-            else
-                ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"
+            # Provision the first administrator before x-ui.service is started.
+            # The generated secret is shown only in this installer session; the
+            # panel stores only its bcrypt hash. Verify the result because the
+            # legacy settings command reports some database errors on stdout.
+            if ! ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"; then
+                echo -e "${red}Failed to provision the initial panel administrator.${plain}"
+                return 1
+            fi
+            local provisioned_hasUser=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasUser: .+' | awk '{print $2}')
+            if [[ "$provisioned_hasUser" != "true" ]]; then
+                echo -e "${red}Initial administrator provisioning did not complete; x-ui.service was not started.${plain}"
+                return 1
             fi
 
             echo ""
@@ -1509,22 +1515,13 @@ EOF
             echo -e "${green}═══════════════════════════════════════════${plain}"
             echo -e "${green}     Panel Installation Complete!         ${plain}"
             echo -e "${green}═══════════════════════════════════════════${plain}"
-            if [[ "$fresh_bootstrap" == "true" ]]; then
-                echo -e "${green}First administrator: create it at /setup with the one-time local token${plain}"
-            else
-                echo -e "${green}Username:    ${config_username}${plain}"
-                echo -e "${green}Password:    ${config_password}${plain}"
-            fi
+            echo -e "${green}Username:    ${config_username}${plain}"
+            echo -e "${green}Password:    ${config_password}${plain}"
             echo -e "${green}Port:        ${config_port}${plain}"
             echo -e "${green}WebBasePath: ${config_webBasePath}${plain}"
             echo -e "${green}Database:    ${db_label}${plain}"
             echo -e "${green}Access URL:  ${SSL_SCHEME}://${SSL_HOST}:${config_port}/${config_webBasePath}${plain}"
-            if [[ "$fresh_bootstrap" == "true" ]]; then
-                echo -e "${yellow}On this server run: sudo cat /etc/x-ui/initial-setup-token${plain}"
-                echo -e "${yellow}Enter that token at: ${SSL_SCHEME}://${SSL_HOST}:${config_port}/${config_webBasePath}/setup${plain}"
-            else
-                echo -e "${green}API Token:   ${config_apiToken}${plain}"
-            fi
+            echo -e "${green}API Token:   ${config_apiToken}${plain}"
             echo -e "${green}═══════════════════════════════════════════${plain}"
             echo -e "${yellow}⚠ IMPORTANT: Save these credentials securely!${plain}"
             if [[ "$SSL_SCHEME" == "https" ]]; then

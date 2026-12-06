@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Static contract for first-admin provisioning. The installer cannot be run in
+# CI because it controls host packages and services, so guard its ordering and
+# output without exposing a generated credential in a test log.
+set -euo pipefail
+
+root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+bash -n "${root_dir}/install-phoenix.sh" "${root_dir}/install.sh"
+cmp -s "${root_dir}/install-phoenix.sh" "${root_dir}/install.sh"
+
+python3 - "${root_dir}/install-phoenix.sh" "${root_dir}/install.sh" <<'PY'
+from pathlib import Path
+import sys
+
+for raw in sys.argv[1:]:
+    text = Path(raw).read_text()
+    name = Path(raw).name
+    start = text.index("config_after_install() {")
+    end = text.index("install_staged_xray() {", start)
+    block = text[start:end]
+    for needle in (
+        "local existing_hasUser=$(${xui_folder}/x-ui setting -show true",
+        'if [[ ${#existing_webBasePath} -lt 4 || "$existing_hasUser" != "true" ]]; then',
+        'if [[ "$existing_hasDefaultCredential" == "true" || "$existing_hasUser" != "true" ]]; then',
+        "local config_username=$(gen_random_string 24)",
+        "local config_password=$(gen_random_string 24)",
+        '${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"',
+        "local provisioned_hasUser=$(${xui_folder}/x-ui setting -show true",
+        'if [[ "$provisioned_hasUser" != "true" ]]; then',
+        "Username:    ${config_username}",
+        "Password:    ${config_password}",
+        "API Token:   ${config_apiToken}",
+    ):
+        if needle not in block:
+            raise SystemExit(f"{name}: missing automatic first-admin provisioning guard: {needle}")
+    if block.index('setting -username "${config_username}"') > block.index("local provisioned_hasUser="):
+        raise SystemExit(f"{name}: installer verifies the administrator before provisioning it")
+    if "if ! config_after_install; then" not in text:
+        raise SystemExit(f"{name}: installer starts the service after an unchecked configuration failure")
+print("installer automatic first-admin provisioning checks passed")
+PY
