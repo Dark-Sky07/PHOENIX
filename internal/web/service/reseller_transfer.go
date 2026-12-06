@@ -49,12 +49,12 @@ type ResellerTransferAccount struct {
 // metadata as a client transfer. A destination must already contain matching
 // inbounds; this operation never creates or modifies an inbound.
 type ResellerTransferEnvelope struct {
-	Format     string                          `json:"format"`
-	Version    int                             `json:"version"`
-	ExportedAt string                          `json:"exportedAt"`
-	Reseller   ResellerTransferAccount         `json:"reseller"`
-	Inbounds   []ClientTransferInboundRef      `json:"inbounds"`
-	Clients    []ClientTransferEntry           `json:"clients"`
+	Format     string                     `json:"format"`
+	Version    int                        `json:"version"`
+	ExportedAt string                     `json:"exportedAt"`
+	Reseller   ResellerTransferAccount    `json:"reseller"`
+	Inbounds   []ClientTransferInboundRef `json:"inbounds"`
+	Clients    []ClientTransferEntry      `json:"clients"`
 }
 
 // ResellerTransferReport makes an import outcome explicit. When the username

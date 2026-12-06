@@ -42,13 +42,13 @@ func seedResellerTransferSource(t *testing.T) (*ResellerTransferEnvelope, model.
 		t.Fatal(err)
 	}
 	client := model.Client{
-		Email:    "portable-client@example.test",
-		ID:       "11111111-1111-1111-1111-111111111111",
-		SubID:    "portable-subscription-id",
-		TotalGB:  100,
-		Enable:   true,
-		Comment:  "client configuration",
-		LimitIP:  2,
+		Email:   "portable-client@example.test",
+		ID:      "11111111-1111-1111-1111-111111111111",
+		SubID:   "portable-subscription-id",
+		TotalGB: 100,
+		Enable:  true,
+		Comment: "client configuration",
+		LimitIP: 2,
 	}
 	inbound := &model.Inbound{
 		UserId:   1,
