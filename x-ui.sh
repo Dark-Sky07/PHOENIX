@@ -2065,45 +2065,72 @@ ssl_cert_issue_CF() {
     fi
 }
 
-run_speedtest() {
-    # Check if Speedtest is already installed
-    if ! command -v speedtest &> /dev/null; then
-        # If not installed, determine installation method
-        if command -v snap &> /dev/null; then
-            # Use snap to install Speedtest
-            echo "Installing Speedtest using snap..."
-            snap install speedtest
-        else
-            # Fallback to using package managers
-            local pkg_manager=""
-            local speedtest_install_script=""
+# The older menu installed Ookla Speedtest through a packagecloud bootstrap
+# script. That repository has no Ubuntu Noble Release file and later prevents
+# APT from installing or updating PHOENIX. Keep this optional diagnostic fully
+# inside the supported operating-system package repositories instead.
+disable_legacy_ookla_speedtest_repo() {
+    local source
+    local ookla_repo_pattern='^[[:space:]]*deb(-src)?([[:space:]]+\[[^]]+\])?[[:space:]]+https?://packagecloud\.io/ookla/speedtest-cli([/[:space:]]|$)'
+    local sources=()
 
-            if command -v dnf &> /dev/null; then
-                pkg_manager="dnf"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.rpm.sh"
-            elif command -v yum &> /dev/null; then
-                pkg_manager="yum"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.rpm.sh"
-            elif command -v apt-get &> /dev/null; then
-                pkg_manager="apt-get"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh"
-            elif command -v apt &> /dev/null; then
-                pkg_manager="apt"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh"
-            fi
+    [[ -f /etc/apt/sources.list ]] && sources+=(/etc/apt/sources.list)
+    if [[ -d /etc/apt/sources.list.d ]]; then
+        shopt -s nullglob
+        sources+=(/etc/apt/sources.list.d/*.list)
+        shopt -u nullglob
+    fi
 
-            if [[ -z $pkg_manager ]]; then
-                echo "Error: Package manager not found. You may need to install Speedtest manually."
+    for source in "${sources[@]}"; do
+        if grep -Eq "${ookla_repo_pattern}" "${source}"; then
+            if ! sed -i -E "\;${ookla_repo_pattern}; s;^;# Disabled by PHOENIX: obsolete Ookla speedtest repository: ;" "${source}"; then
+                LOGE "Could not disable the obsolete Ookla repository in ${source}."
                 return 1
-            else
-                echo "Installing Speedtest using $pkg_manager..."
-                curl -s $speedtest_install_script | bash
-                $pkg_manager install -y speedtest
             fi
+            LOGI "Disabled obsolete Ookla Speedtest repository in ${source}."
+        fi
+    done
+}
+
+run_speedtest() {
+    local speedtest_command=""
+
+    if command -v speedtest &> /dev/null; then
+        speedtest_command="speedtest"
+    elif command -v speedtest-cli &> /dev/null; then
+        speedtest_command="speedtest-cli"
+    else
+        echo "Installing Speedtest CLI from the supported OS package repository..."
+        if command -v apt-get &> /dev/null; then
+            disable_legacy_ookla_speedtest_repo || return 1
+            DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 update && \
+                DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y speedtest-cli
+        elif command -v dnf &> /dev/null; then
+            dnf install -y speedtest-cli
+        elif command -v yum &> /dev/null; then
+            yum install -y speedtest-cli
+        elif command -v pacman &> /dev/null; then
+            pacman -Sy --noconfirm speedtest-cli
+        elif command -v zypper &> /dev/null; then
+            zypper --non-interactive install speedtest-cli
+        elif command -v apk &> /dev/null; then
+            apk add --no-cache speedtest-cli
+        else
+            echo "Error: no supported package manager was found. Install speedtest-cli manually."
+            return 1
+        fi
+
+        if command -v speedtest &> /dev/null; then
+            speedtest_command="speedtest"
+        elif command -v speedtest-cli &> /dev/null; then
+            speedtest_command="speedtest-cli"
+        else
+            echo "Error: speedtest-cli was not available from this OS repository."
+            return 1
         fi
     fi
 
-    speedtest
+    "${speedtest_command}"
 }
 
 ip_validation() {
