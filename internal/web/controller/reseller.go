@@ -55,6 +55,8 @@ func (a *ResellerController) initRouter(g *gin.RouterGroup) {
 	g.GET("/report/:id/sales/history", a.historicalSales)
 	g.POST("/report/:id/sales/history", a.recordHistoricalSale)
 	g.GET("/export", a.export)
+	g.GET("/transfer/:id", a.exportTransfer)
+	g.POST("/transfer/import", withResellerAllocationLock(a.importTransfer))
 	g.POST("/add", a.add)
 	g.POST("/update/:id", withResellerAllocationLock(a.update))
 	g.POST("/del/:id", withResellerAllocationLock(a.del))
@@ -269,6 +271,56 @@ func (a *ResellerController) export(c *gin.Context) {
 		return
 	}
 	serveCSV(c, "resellers", data)
+}
+
+// exportTransfer returns one reseller's portable JSON backup. Unlike the CSV
+// list/report exports, this contains the account configuration, portable
+// inbound identities, and explicitly assigned client configurations.
+func (a *ResellerController) exportTransfer(c *gin.Context) {
+	if resellerSession(c) != nil {
+		abortForbidden(c, "administrator required")
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, "", errors.New("invalid reseller id"))
+		return
+	}
+	envelope, err := a.resellerService.ExportTransfer(id)
+	if err != nil {
+		jsonMsg(c, "", err)
+		return
+	}
+	jsonObj(c, envelope, nil)
+}
+
+// importTransfer restores a portable reseller transfer. The service performs
+// the complete preflight before creating client runtime entries; a new
+// reseller receives a destination-generated password which is returned once
+// in the response and never embedded in the transfer file.
+func (a *ResellerController) importTransfer(c *gin.Context) {
+	if resellerSession(c) != nil {
+		abortForbidden(c, "administrator required")
+		return
+	}
+	var envelope service.ResellerTransferEnvelope
+	if err := c.ShouldBindJSON(&envelope); err != nil {
+		jsonMsg(c, "", err)
+		return
+	}
+	report, err := a.resellerService.ImportTransfer(&service.InboundService{}, envelope)
+	if report != nil && report.ClientReport != nil && report.ClientReport.NeedRestart {
+		a.xrayService.SetToNeedRestart()
+	}
+	if err != nil {
+		if report != nil {
+			notifyClientsChanged()
+		}
+		jsonMsgObj(c, "reseller transfer import failed", report, err)
+		return
+	}
+	notifyClientsChanged()
+	jsonObj(c, report, nil)
 }
 
 // assignments returns the ownership map (inbound -> reseller, client -> reseller)
