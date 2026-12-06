@@ -13480,6 +13480,96 @@
         }
       }
     },
+    "/panel/api/resellers/transfer/{id}": {
+      "get": {
+        "tags": [
+          "Resellers (نمایندگی)"
+        ],
+        "summary": "Export one reseller as a versioned portable JSON transfer. It contains the non-secret account configuration, assigned inbound identities, and explicitly assigned client configurations/attachments. Reseller passwords, sessions, Telegram links, traffic counters, and payment history are intentionally excluded.",
+        "operationId": "get_panel_api_resellers_transfer_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Reseller id.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/resellers/transfer/import": {
+      "post": {
+        "tags": [
+          "Resellers (نمایندگی)"
+        ],
+        "summary": "Import a portable reseller JSON transfer into matching destination inbounds. A new reseller gets a generated password returned once in the response; the file never contains a reseller password or hash. Existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or client attachments outside the transferred inbound set.",
+        "operationId": "post_panel_api_resellers_transfer_import",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "transfer": {
+                    "type": "object",
+                    "description": "A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id."
+                  }
+                },
+                "required": [
+                  "transfer"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/resellers/add": {
       "post": {
         "tags": [
