@@ -11,6 +11,8 @@ export const DefaultsPayloadSchema = z.object({
   subJsonEnable: z.boolean().optional(),
   subClashURI: z.string().optional(),
   subClashEnable: z.boolean().optional(),
+  subSingboxURI: z.string().optional(),
+  subSingboxEnable: z.boolean().optional(),
   pageSize: z.number().optional(),
   remarkModel: z.string().optional(),
   datepicker: z.enum(['gregorian', 'jalalian']).optional(),

@@ -1,14 +1,18 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import {
+  Alert,
   Button,
   Card,
+  Checkbox,
   ConfigProvider,
   Layout,
   message,
   Modal,
   Result,
   Spin,
+  InputNumber,
   Tooltip,
 } from 'antd';
 import {
@@ -17,6 +21,8 @@ import {
   CloudServerOutlined,
   CloudDownloadOutlined,
   AreaChartOutlined,
+  ArrowDownOutlined,
+  ArrowUpOutlined,
   GlobalOutlined,
   EyeOutlined,
   EyeInvisibleOutlined,
@@ -29,6 +35,7 @@ import {
   HddOutlined,
   ReloadOutlined,
   RocketOutlined,
+  SettingOutlined,
   SwapOutlined,
 } from '@ant-design/icons';
 
@@ -40,8 +47,10 @@ import AppSidebar from '@/layouts/AppSidebar';
 import { LazyMount } from '@/components/utility';
 import { setMessageInstance } from '@/utils/messageBus';
 import { usePanelUpdateInfo } from '@/api/queries/usePanelUpdateInfo';
+import AccountingSafetyPanel from './AccountingSafetyPanel';
 import ResourceTile from './ResourceTile';
 import ServicePanel from './ServicePanel';
+import NativeProtocolsPanel from './NativeProtocolsPanel';
 import NetworkPanel from './NetworkPanel';
 const JsonEditor = lazy(() => import('@/components/form/JsonEditor'));
 const PanelUpdateModal = lazy(() => import('./PanelUpdateModal'));
@@ -98,13 +107,52 @@ function InfoTile({
   return <div className={cls}>{content}</div>;
 }
 
+interface DashboardPreference {
+  layout: string[];
+  hiddenWidgets: string[];
+  refreshSeconds: number;
+}
+
+const DASHBOARD_WIDGETS = [
+  { id: 'safety', labelKey: 'pages.index.dashboardWidgetSafety' },
+  { id: 'resources', labelKey: 'pages.index.dashboardWidgetResources' },
+  { id: 'native', labelKey: 'pages.index.dashboardWidgetNative' },
+  { id: 'services', labelKey: 'pages.index.dashboardWidgetServices' },
+  { id: 'network', labelKey: 'pages.index.dashboardWidgetNetwork' },
+  { id: 'info', labelKey: 'pages.index.dashboardWidgetInfo' },
+] as const;
+
+const DEFAULT_DASHBOARD_PREFERENCE: DashboardPreference = {
+  layout: DASHBOARD_WIDGETS.map((widget) => widget.id),
+  hiddenWidgets: [],
+  refreshSeconds: 2,
+};
+
 export default function IndexPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { isDark, isUltra, antdThemeConfig } = useTheme();
-  const { status, fetched, fetchError, refresh } = useStatusQuery();
+  const [dashboardPreference, setDashboardPreference] = useState<DashboardPreference>(DEFAULT_DASHBOARD_PREFERENCE);
+  const [dashboardCustomizeOpen, setDashboardCustomizeOpen] = useState(false);
+  const [dashboardSaving, setDashboardSaving] = useState(false);
+  const { status, fetched, fetchError, refresh } = useStatusQuery(dashboardPreference.refreshSeconds);
   const { isMobile } = useMediaQuery();
   const [messageApi, messageContextHolder] = message.useMessage();
   useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
+
+  useEffect(() => {
+    let cancelled = false;
+    HttpUtil.get('/panel/api/dashboard/preference', undefined, { silent: true }).then((msg) => {
+      if (cancelled || !msg?.success || !msg.obj) return;
+      const next = msg.obj as Partial<DashboardPreference>;
+      setDashboardPreference({
+        layout: Array.isArray(next.layout) ? next.layout : DEFAULT_DASHBOARD_PREFERENCE.layout,
+        hiddenWidgets: Array.isArray(next.hiddenWidgets) ? next.hiddenWidgets : [],
+        refreshSeconds: typeof next.refreshSeconds === 'number' ? next.refreshSeconds : 2,
+      });
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const [accessLogEnable, setAccessLogEnable] = useState(false);
   const {
@@ -148,6 +196,35 @@ export default function IndexPage() {
     },
     [],
   );
+
+  const widgetHidden = useCallback((widget: string) => dashboardPreference.hiddenWidgets.includes(widget), [dashboardPreference.hiddenWidgets]);
+  const widgetOrder = useCallback((widget: string) => {
+    const configured = dashboardPreference.layout.indexOf(widget);
+    return configured >= 0 ? configured : DEFAULT_DASHBOARD_PREFERENCE.layout.indexOf(widget);
+  }, [dashboardPreference.layout]);
+  const moveDashboardWidget = useCallback((widget: string, delta: -1 | 1) => {
+    setDashboardPreference((previous) => {
+      const layout = [...previous.layout];
+      const index = layout.indexOf(widget);
+      const nextIndex = index + delta;
+      if (index < 0 || nextIndex < 0 || nextIndex >= layout.length) return previous;
+      [layout[index], layout[nextIndex]] = [layout[nextIndex], layout[index]];
+      return { ...previous, layout };
+    });
+  }, []);
+
+  const saveDashboardPreference = useCallback(async () => {
+    setDashboardSaving(true);
+    try {
+      const msg = await HttpUtil.post('/panel/api/dashboard/preference', dashboardPreference) as { success?: boolean; obj?: DashboardPreference };
+      if (msg?.success && msg.obj) {
+        setDashboardPreference(msg.obj);
+        setDashboardCustomizeOpen(false);
+      }
+    } finally {
+      setDashboardSaving(false);
+    }
+  }, [dashboardPreference]);
 
   const stopXray = useCallback(async () => {
     await HttpUtil.post('/panel/api/server/stopXrayService');
@@ -196,6 +273,26 @@ export default function IndexPage() {
 
   const updateL2TP = useCallback(async () => {
     await HttpUtil.post('/panel/api/server/updateL2TPService');
+    await refresh();
+  }, [refresh]);
+
+  const stopPPPVPN = useCallback(async () => {
+    await HttpUtil.post('/panel/api/server/stopPPPVPNService');
+    await refresh();
+  }, [refresh]);
+
+  const startPPPVPN = useCallback(async () => {
+    await HttpUtil.post('/panel/api/server/startPPPVPNService');
+    await refresh();
+  }, [refresh]);
+
+  const restartPPPVPN = useCallback(async () => {
+    await HttpUtil.post('/panel/api/server/restartPPPVPNService');
+    await refresh();
+  }, [refresh]);
+
+  const updatePPPVPN = useCallback(async () => {
+    await HttpUtil.post('/panel/api/server/updatePPPVPNService');
     await refresh();
   }, [refresh]);
 
@@ -251,12 +348,20 @@ export default function IndexPage() {
   const l2tpHandlers = useMemo(() => ({
     onStart: startL2TP, onStop: stopL2TP, onRestart: restartL2TP, onUpdate: updateL2TP,
   }), [startL2TP, stopL2TP, restartL2TP, updateL2TP]);
+  const pppvpnHandlers = useMemo(() => ({
+    onStart: startPPPVPN, onStop: stopPPPVPN, onRestart: restartPPPVPN, onUpdate: updatePPPVPN,
+  }), [startPPPVPN, stopPPPVPN, restartPPPVPN, updatePPPVPN]);
 
   const xrayVersionLabel = status.xray.version && status.xray.version !== 'Unknown' ? `v${status.xray.version}` : '';
+  const accountingNeedsReview = !status.counterIncidents?.available
+    || status.counterIncidents.databaseCount > 0
+    || status.counterIncidents.fallbackPresent
+    || status.counterIncidents.pendingInProcess;
   const services: { key: string; name: string; state: string }[] = [
     { key: 'xray', name: 'Xray', state: status.xray.state },
     { key: 'openvpn', name: 'OpenVPN', state: status.openvpn.state },
     { key: 'l2tp', name: 'L2TP', state: status.l2tp.state },
+    { key: 'pppvpn', name: 'SSTP / PPTP', state: status.pppvpn.state },
   ];
 
   const cpuDetails = (
@@ -328,10 +433,69 @@ export default function IndexPage() {
                       <Tooltip title={t('pages.index.backupTitle')}>
                         <Button icon={<CloudServerOutlined />} onClick={() => setBackupOpen(true)}>{isMobile ? null : t('pages.index.backupTitle')}</Button>
                       </Tooltip>
+                      <Tooltip title={t('pages.index.dashboardCustomize')}>
+                        <Button icon={<SettingOutlined />} onClick={() => setDashboardCustomizeOpen(true)}>{isMobile ? null : t('pages.index.dashboardCustomize')}</Button>
+                      </Tooltip>
                     </div>
                   </header>
 
-                  <section className="dash-resources phoenix-rise phoenix-rise-1" aria-label={t('pages.index.resources', 'Resources')}>
+                  {!widgetHidden('safety') && (
+                    <div className="dash-widget-safety" style={{ order: widgetOrder('safety') }}>
+                      <AccountingSafetyPanel
+                        status={status.counterIncidents}
+                        nodeSafety={status.nodeSnapshotSafety}
+                        onOpenReconciliation={() => navigate('/resellers/reconciliation')}
+                      />
+
+                  {accountingNeedsReview && (
+                    <Alert
+                      className="reseller-traffic-warning"
+                      type="error"
+                      showIcon
+                      message={t('pages.index.counterIncidentTitle')}
+                      description={status.counterIncidents?.available
+                        ? t('pages.index.counterIncidentDescription', { count: status.counterIncidents.databaseCount })
+                        : t('pages.index.counterIncidentUnavailable')}
+                    />
+                  )}
+
+                  {status.openvpn.inboundCount > 0 && (
+                    <Alert
+                      className="openvpn-credential-warning"
+                      type="warning"
+                      showIcon
+                      message={t('pages.index.openvpnCredentialWarningTitle')}
+                      description={t('pages.index.openvpnCredentialWarningDescription')}
+                    />
+                  )}
+
+                  {status.counterIncidents?.available && (status.counterIncidents.daemonIdentityCount === undefined || status.counterIncidents.daemonIdentityCount > 0) && (
+                    <Alert
+                      className="daemon-identity-warning"
+                      type="warning"
+                      showIcon
+                      message={t('pages.index.daemonIdentityTitle')}
+                      description={status.counterIncidents.daemonIdentityCount === undefined
+                        ? t('pages.index.daemonIdentityUnavailable')
+                        : t('pages.index.daemonIdentityDescription', { count: status.counterIncidents.daemonIdentityCount })}
+                    />
+                  )}
+
+                  {(!status.nodeSnapshotSafety?.available || status.nodeSnapshotSafety.nodeCount > 0) && (
+                    <Alert
+                      className="node-traffic-safety-warning"
+                      type="warning"
+                      showIcon
+                      message={t('pages.index.nodeSnapshotSafetyTitle')}
+                      description={status.nodeSnapshotSafety?.available
+                        ? t('pages.index.nodeSnapshotSafetyDescription', { count: status.nodeSnapshotSafety.nodeCount })
+                        : t('pages.index.nodeSnapshotSafetyUnavailable')}
+                    />
+                  )}
+                    </div>
+                  )}
+
+                  {!widgetHidden('resources') && <section className="dash-resources phoenix-rise phoenix-rise-1" style={{ order: widgetOrder('resources') }} aria-label={t('pages.index.resources', 'Resources')}>
                     <ResourceTile
                       label={t('pages.index.cpu')}
                       icon={<ThunderboltOutlined />}
@@ -365,10 +529,17 @@ export default function IndexPage() {
                       caption={`/ ${SizeFormatter.sizeFormat(status.disk.total)}`}
                       size={isMobile ? 'compact' : 'default'}
                     />
-                  </section>
+                  </section>}
 
-                  <section className="dash-main phoenix-rise phoenix-rise-2">
-                    <ServicePanel
+                  {!widgetHidden('native') && <section className="dash-native phoenix-rise phoenix-rise-2" style={{ order: widgetOrder('native') }} aria-label={t('pages.index.nativeProtocolsTitle')}>
+                    <NativeProtocolsPanel
+                      status={status.nativeSidecar}
+                      onOpenInbounds={() => navigate('/inbounds')}
+                    />
+                  </section>}
+
+                  {(!widgetHidden('services') || !widgetHidden('network')) && <section className="dash-main phoenix-rise phoenix-rise-2" style={{ order: Math.min(widgetOrder('services'), widgetOrder('network')) }}>
+                    {!widgetHidden('services') && <ServicePanel
                       status={status}
                       accessLogEnable={accessLogEnable}
                       onStopXray={stopXray}
@@ -379,16 +550,17 @@ export default function IndexPage() {
                       onOpenLogs={() => setLogsOpen(true)}
                       openvpn={openvpnHandlers}
                       l2tp={l2tpHandlers}
-                    />
-                    <NetworkPanel
+                      pppvpn={pppvpnHandlers}
+                    />}
+                    {!widgetHidden('network') && <NetworkPanel
                       status={status}
                       upHistory={netHistory.up}
                       downHistory={netHistory.down}
                       onOpenHistory={() => setSysHistoryOpen(true)}
-                    />
-                  </section>
+                    />}
+                  </section>}
 
-                  <section className="dash-info phoenix-rise phoenix-rise-3">
+                  {!widgetHidden('info') && <section className="dash-info phoenix-rise phoenix-rise-3" style={{ order: widgetOrder('info') }}>
                     <Card className="info-card" title={<span className="phoenix-eyebrow">{t('pages.index.operationHours')}</span>}>
                       <div className="info-grid">
                         <InfoTile icon={<ThunderboltOutlined />} label="Xray" value={TimeFormatter.formatSecond(status.appStats.uptime)} />
@@ -445,7 +617,7 @@ export default function IndexPage() {
                         <InfoTile icon={<GithubOutlined />} label="GitHub" value="Dark-Sky07" onClick={openGithub} />
                       </div>
                     </Card>
-                  </section>
+                  </section>}
                 </div>
               )}
             </Spin>
@@ -501,6 +673,49 @@ export default function IndexPage() {
             onBusy={setBusy}
           />
         </LazyMount>
+
+        <Modal
+          open={dashboardCustomizeOpen}
+          title={t('pages.index.dashboardCustomize')}
+          okText={t('pages.index.dashboardSaveLayout')}
+          confirmLoading={dashboardSaving}
+          onOk={saveDashboardPreference}
+          onCancel={() => setDashboardCustomizeOpen(false)}
+        >
+          <p>{t('pages.index.dashboardCustomizeDescription')}</p>
+          <Checkbox.Group
+            value={DASHBOARD_WIDGETS.map((widget) => widget.id).filter((widget) => !dashboardPreference.hiddenWidgets.includes(widget))}
+            onChange={(visible) => setDashboardPreference((previous) => ({
+              ...previous,
+              hiddenWidgets: DASHBOARD_WIDGETS.map((widget) => widget.id).filter((widget) => !visible.includes(widget)),
+            }))}
+            options={DASHBOARD_WIDGETS.map((widget) => ({ label: t(widget.labelKey), value: widget.id }))}
+          />
+          <div style={{ marginTop: 20 }}>
+            <b>{t('pages.index.dashboardWidgetOrder')}</b>
+            {dashboardPreference.layout.map((widget, index) => {
+              const detail = DASHBOARD_WIDGETS.find((candidate) => candidate.id === widget);
+              if (!detail) return null;
+              const label = t(detail.labelKey);
+              return <div key={widget} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                <span style={{ flex: 1 }}>{label}</span>
+                <Button size="small" aria-label={t('pages.index.dashboardMoveUp', { label })} icon={<ArrowUpOutlined />} disabled={index === 0} onClick={() => moveDashboardWidget(widget, -1)} />
+                <Button size="small" aria-label={t('pages.index.dashboardMoveDown', { label })} icon={<ArrowDownOutlined />} disabled={index === dashboardPreference.layout.length - 1} onClick={() => moveDashboardWidget(widget, 1)} />
+              </div>;
+            })}
+            <small>{t('pages.index.dashboardOrderHint')}</small>
+          </div>
+          <div style={{ marginTop: 20 }}>
+            <span>{t('pages.index.dashboardRefreshPrefix')}</span>
+            <InputNumber
+              min={2}
+              max={60}
+              value={dashboardPreference.refreshSeconds}
+              onChange={(value) => setDashboardPreference((previous) => ({ ...previous, refreshSeconds: typeof value === 'number' ? value : 2 }))}
+            />
+            <span>{t('pages.index.dashboardRefreshSuffix')}</span>
+          </div>
+        </Modal>
 
         <LazyMount when={configTextOpen}>
           <Modal

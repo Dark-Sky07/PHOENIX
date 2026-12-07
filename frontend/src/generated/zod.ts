@@ -331,6 +331,7 @@ export const ApiTokenViewSchema = z.object({
   name: z.string(),
   prefix: z.string(),
   scope: z.string(),
+  scopes: z.array(z.string()).optional(),
   token: z.string().optional(),
 });
 export type ApiTokenView = z.infer<typeof ApiTokenViewSchema>;
@@ -458,7 +459,7 @@ export const InboundSchema = z.object({
   nodeId: z.number().int().nullable().optional(),
   originNodeGuid: z.string().optional(),
   port: z.number().int().min(0).max(65535),
-  protocol: z.enum(['vmess', 'vless', 'trojan', 'shadowsocks', 'wireguard', 'amneziawg', 'hysteria', 'http', 'mixed', 'tunnel', 'tun', 'mtproto', 'openvpn', 'l2tp', 'masque', 'tuic']),
+  protocol: z.enum(['vmess', 'vless', 'trojan', 'shadowsocks', 'wireguard', 'amneziawg', 'hysteria', 'http', 'mixed', 'tunnel', 'tun', 'mtproto', 'openvpn', 'l2tp', 'masque', 'tuic', 'shadowtls', 'anytls', 'naive']),
   remark: z.string(),
   settings: z.unknown(),
   shareAddr: z.string(),
@@ -569,6 +570,7 @@ export const NodeSchema = z.object({
   transitive: z.boolean().optional(),
   updatedAt: z.number().int(),
   uptimeSecs: z.number().int(),
+  verifiedGlobalPush: z.boolean(),
   xrayError: z.string(),
   xrayState: z.string(),
   xrayVersion: z.string(),

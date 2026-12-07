@@ -1,3 +1,8 @@
+# Match the Go toolchain declared by go.mod. A floating 1.26 tag can lag
+# behind the language version required by the module and makes tag builds
+# dependent on automatic toolchain downloads.
+ARG GO_VERSION=1.26.11
+
 # ========================================================
 # Stage: Frontend (Vite)
 # ========================================================
@@ -10,9 +15,30 @@ COPY internal/web/translation /src/internal/web/translation
 RUN npm run build
 
 # ========================================================
+# Stage: managed sing-box sidecar
+# ========================================================
+# This target-platform stage deliberately compiles the closed sidecar natively
+# under Buildx/QEMU. The upstream default build-tag list omits v2ray_api,
+# which PHOENIX traffic accounting requires, so this feature set is explicit.
+FROM --platform=$TARGETPLATFORM golang:${GO_VERSION}-alpine AS singbox
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+WORKDIR /src
+RUN apk add --no-cache ca-certificates curl tar
+COPY scripts/build-singbox-sidecar.sh /usr/local/bin/build-singbox-sidecar
+RUN case "$TARGETARCH/$TARGETVARIANT" in \
+      arm/v5) export GOARM=5 ;; \
+      arm/v6) export GOARM=6 ;; \
+      arm/v7) export GOARM=7 ;; \
+    esac; \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
+    build-singbox-sidecar /out/sing-box
+
+# ========================================================
 # Stage: Builder
 # ========================================================
-FROM golang:1.26-alpine AS builder
+FROM --platform=$TARGETPLATFORM golang:${GO_VERSION}-alpine AS builder
 WORKDIR /app
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -29,7 +55,13 @@ COPY --from=frontend /src/internal/web/dist ./internal/web/dist
 
 ENV CGO_ENABLED=1
 ENV CGO_CFLAGS="-D_LARGEFILE64_SOURCE"
-RUN panel_version="$PANEL_VERSION"; \
+# The image above is deliberately pinned to go.mod's exact Go release, so
+# prohibit an implicit network toolchain download during a multi-platform
+# build. Create the output directory explicitly: it is ignored from the build
+# context and must never depend on a cache-created directory.
+ENV GOTOOLCHAIN=local
+RUN go version && go env GOVERSION GOTOOLCHAIN && mkdir -p build && \
+  panel_version="$PANEL_VERSION"; \
   case "$panel_version" in v*) panel_version="$(printf '%s' "$panel_version" | cut -c2-)" ;; esac; \
   if [ -n "$panel_version" ]; then \
     go build -ldflags "-w -s -X github.com/Dark-Sky07/phoenix/internal/config.version=$panel_version" -o build/x-ui main.go; \
@@ -87,6 +119,9 @@ RUN apk add --no-cache --update \
   && apk del .pppvpn-build-deps
 
 COPY --from=builder /app/build/ /app/
+# Copy the full sidecar output. Supported architectures include the colocated
+# Cronet runtime that makes the explicitly-built Naive outbound parseable.
+COPY --from=singbox /out/ /app/bin/
 COPY --from=builder /app/DockerEntrypoint.sh /app/
 COPY --from=builder /app/x-ui.sh /usr/bin/x-ui
 COPY --from=builder /app/x-ui.sh /usr/bin/phoenix
@@ -103,6 +138,7 @@ RUN rm -f /etc/fail2ban/jail.d/alpine-ssh.conf \
 RUN chmod +x \
   /app/DockerEntrypoint.sh \
   /app/x-ui \
+  /app/bin/sing-box \
   /usr/bin/x-ui \
   /usr/bin/phoenix
 

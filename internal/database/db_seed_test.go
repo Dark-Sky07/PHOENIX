@@ -153,3 +153,79 @@ func TestNormalizeInboundClientSubId_FillsMissingAndPreservesExisting(t *testing
 		t.Fatalf("expected one InboundClientSubIdFix history row, got %d", historyCount)
 	}
 }
+
+func TestPruneOrphanedClientInboundsPreservesResellerEvidence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dir)
+	if err := InitDB(filepath.Join(dir, "x-ui.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = CloseDB() })
+	owned := model.ClientRecord{Email: "owned@example.test", UUID: "owned-prune-test"}
+	other := model.ClientRecord{Email: "other@example.test", UUID: "other-prune-test"}
+	for _, v := range []any{&owned, &other} {
+		if err := db.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.ResellerClient{ResellerId: 17, Email: "  OWNED@example.test "}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{owned.Id, other.Id} {
+		if err := db.Create(&model.ClientInbound{ClientId: id, InboundId: 99991}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pruneOrphanedClientInbounds(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id   int
+		want int64
+	}{{owned.Id, 1}, {other.Id, 0}} {
+		var count int64
+		if err := db.Model(&model.ClientInbound{}).Where("client_id = ? AND inbound_id = ?", tc.id, 99991).Count(&count).Error; err != nil || count != tc.want {
+			t.Fatalf("client %d: count %d, err %v", tc.id, count, err)
+		}
+	}
+}
+
+// Security Phase A migrations are additive. This simulates an older database
+// without the new tables, then verifies an update retains the existing admin
+// row and only creates the supplementary security state.
+func TestSecurityPhaseAUpgradeIsAdditiveForExistingAdmin(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dir)
+	path := filepath.Join(dir, "x-ui.db")
+	if err := InitDB(path); err != nil {
+		t.Fatal(err)
+	}
+	original := model.User{Username: "upgrade-admin", Password: "preexisting-bcrypt", Role: "superadmin", LoginEpoch: 42, Disabled: false}
+	if err := GetDB().Create(&original).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []any{&model.InitialSetup{}, &model.LoginProtection{}, &model.UserSession{}, &model.RecoveryCode{}, &model.WebhookSubscription{}, &model.WebhookDelivery{}} {
+		if err := GetDB().Migrator().DropTable(table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CloseDB(); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitDB(path); err != nil {
+		t.Fatalf("upgrade InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = CloseDB() })
+	var got model.User
+	if err := GetDB().First(&got, original.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Username != original.Username || got.Password != original.Password || got.LoginEpoch != original.LoginEpoch || got.Disabled != original.Disabled {
+		t.Fatalf("upgrade changed existing administrator: got %#v", got)
+	}
+	for _, table := range []any{&model.InitialSetup{}, &model.LoginProtection{}, &model.UserSession{}, &model.RecoveryCode{}, &model.WebhookSubscription{}, &model.WebhookDelivery{}} {
+		if !GetDB().Migrator().HasTable(table) {
+			t.Fatalf("security migration failed to add %T", table)
+		}
+	}
+}

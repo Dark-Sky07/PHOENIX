@@ -14,6 +14,9 @@ import (
 )
 
 func (s *ClientService) ResetTrafficByEmail(inboundSvc *InboundService, email string) (bool, error) {
+	if err := rejectUnverifiedOpenVPNReset([]string{email}); err != nil {
+		return false, err
+	}
 	if email == "" {
 		return false, common.NewError("client email is required")
 	}
@@ -32,6 +35,9 @@ func (s *ClientService) ResetTrafficByEmail(inboundSvc *InboundService, email st
 // complete association set. Because the traffic row is shared by canonical
 // email, a client with any out-of-scope association is rejected as a no-op.
 func (s *ClientService) ResetTrafficByEmailForInbounds(inboundSvc *InboundService, email string, inboundIDs []int) (bool, error) {
+	if err := rejectUnverifiedOpenVPNReset([]string{email}); err != nil {
+		return false, err
+	}
 	if email == "" {
 		return false, common.NewError("client email is required")
 	}
@@ -109,6 +115,9 @@ func (s *ClientService) resetTrafficForInboundIDs(inboundSvc *InboundService, re
 // skipped instead of allowing a reseller reset to erase another tenant's
 // usage.
 func (s *ClientService) BulkResetTrafficForInbounds(inboundSvc *InboundService, emails []string, inboundIDs []int) (int, bool, error) {
+	if err := rejectUnverifiedOpenVPNReset(emails); err != nil {
+		return 0, false, err
+	}
 	if len(emails) == 0 || len(inboundIDs) == 0 {
 		return 0, false, nil
 	}
@@ -160,6 +169,9 @@ func allInboundIDsInScope(current, allowed []int) bool {
 }
 
 func (s *ClientService) BulkResetTraffic(inboundSvc *InboundService, emails []string) (int, error) {
+	if err := rejectUnverifiedOpenVPNReset(emails); err != nil {
+		return 0, err
+	}
 	if len(emails) == 0 {
 		return 0, nil
 	}
@@ -180,6 +192,11 @@ func (s *ClientService) BulkResetTraffic(inboundSvc *InboundService, emails []st
 	if len(cleanEmails) == 0 {
 		return 0, nil
 	}
+	// This method can re-enable clients before its reset transaction. Reject
+	// corrupt evidence before those side effects as well as inside the reset.
+	if err := rejectNegativeTrafficEvidence(database.GetDB(), cleanEmails); err != nil {
+		return 0, err
+	}
 
 	for _, e := range cleanEmails {
 		rec, err := s.GetRecordByEmail(nil, e)
@@ -194,6 +211,9 @@ func (s *ClientService) BulkResetTraffic(inboundSvc *InboundService, emails []st
 	err := submitTrafficWrite(func() error {
 		db := database.GetDB()
 		return db.Transaction(func(tx *gorm.DB) error {
+			if err := closeResellerTrafficWindowsTx(tx, cleanEmails); err != nil {
+				return err
+			}
 			for _, batch := range chunkStrings(cleanEmails, sqlInChunk) {
 				res := tx.Model(xray.ClientTraffic{}).
 					Where("LOWER(TRIM(email)) IN ?", batch).
@@ -213,6 +233,9 @@ func (s *ClientService) BulkResetTraffic(inboundSvc *InboundService, emails []st
 }
 
 func (s *ClientService) ResetAllClientTraffics(inboundSvc *InboundService, id int) error {
+	if err := rejectUnverifiedOpenVPNReset(nil); err != nil {
+		return err
+	}
 	return submitTrafficWrite(func() error {
 		return s.resetAllClientTrafficsLocked(id)
 	})
@@ -234,6 +257,9 @@ func (s *ClientService) resetAllClientTrafficsLocked(id int) error {
 		if err := tx.Model(xray.ClientTraffic{}).
 			Where(whereText, id).
 			Pluck("email", &resetEmails).Error; err != nil {
+			return err
+		}
+		if err := closeResellerTrafficWindowsTx(tx, resetEmails); err != nil {
 			return err
 		}
 
@@ -268,15 +294,29 @@ func (s *ClientService) resetAllClientTrafficsLocked(id int) error {
 }
 
 func (s *ClientService) ResetAllTraffics() (bool, error) {
-	db := database.GetDB()
-	res := db.Model(&xray.ClientTraffic{}).
-		Where("1 = 1").
-		Updates(map[string]any{"up": 0, "down": 0})
-	if res.Error != nil {
-		return false, res.Error
-	}
-	if err := db.Where("1 = 1").Delete(&model.ClientGlobalTraffic{}).Error; err != nil {
+	if err := rejectUnverifiedOpenVPNReset(nil); err != nil {
 		return false, err
 	}
-	return res.RowsAffected > 0, nil
+	var affected int64
+	err := submitTrafficWrite(func() error {
+		return database.GetDB().Transaction(func(tx *gorm.DB) error {
+			var emails, globalEmails []string
+			if err := tx.Model(&xray.ClientTraffic{}).Pluck("email", &emails).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.ClientGlobalTraffic{}).Pluck("email", &globalEmails).Error; err != nil {
+				return err
+			}
+			if err := closeResellerTrafficWindowsTx(tx, append(emails, globalEmails...)); err != nil {
+				return err
+			}
+			res := tx.Model(&xray.ClientTraffic{}).Where("1 = 1").Updates(map[string]any{"up": 0, "down": 0})
+			if res.Error != nil {
+				return res.Error
+			}
+			affected = res.RowsAffected
+			return tx.Where("1 = 1").Delete(&model.ClientGlobalTraffic{}).Error
+		})
+	})
+	return err == nil && affected > 0, err
 }

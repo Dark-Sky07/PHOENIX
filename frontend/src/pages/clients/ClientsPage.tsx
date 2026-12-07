@@ -1,6 +1,7 @@
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -74,6 +75,7 @@ const BulkDetachInboundsModal = lazy(() => import('./BulkDetachInboundsModal'));
 const ClientTransferModal = lazy(() => import('./ClientTransferModal'));
 import { emptyFilters, activeFilterCount } from './filters';
 import type { ClientFilters } from './filters';
+import { buildClientExportRequest } from './clientTransfer';
 import './ClientsPage.css';
 
 const FILTER_STATE_KEY = 'clientsFilterState';
@@ -156,6 +158,9 @@ function readFilterState(): PersistedFilterState {
         inboundIds: Array.isArray(fromRaw.inboundIds) ? fromRaw.inboundIds : [],
         nodeIds: Array.isArray(fromRaw.nodeIds) ? fromRaw.nodeIds : [],
         groups: Array.isArray(fromRaw.groups) ? fromRaw.groups : [],
+        resellerIds: Array.isArray(fromRaw.resellerIds)
+          ? fromRaw.resellerIds.filter((id): id is number => typeof id === 'number' && id > 0)
+          : [],
       },
       sort: typeof raw.sort === 'string' ? raw.sort : '',
     };
@@ -210,6 +215,7 @@ export default function ClientsPage() {
     refresh,
     hydrate,
     ownerOf,
+    resellerOptions = [],
   } = useClients();
 
   useWebSocket({
@@ -302,12 +308,19 @@ export default function ClientsPage() {
       hasTgId: filters.hasTgId || undefined,
       hasComment: filters.hasComment || undefined,
       group: filters.groups.join(',') || undefined,
+      reseller: !isReseller && filters.resellerIds.length ? filters.resellerIds.join(',') : undefined,
       sort: sortColumn || undefined,
       order: sortOrder || undefined,
     });
-  }, [setQuery, currentPage, tablePageSize, debouncedSearch, filters, effectiveInboundCsv, sortColumn, sortOrder]);
+  }, [setQuery, currentPage, tablePageSize, debouncedSearch, filters, effectiveInboundCsv, sortColumn, sortOrder, isReseller]);
 
-  const activeCount = activeFilterCount(filters);
+  // A stale admin-only selection may remain in shared local storage after a
+  // reseller signs in. Preserve it for the next admin session, but do not show
+  // a reseller filter/badge to a reseller session (the server ignores it too).
+  const activeCount = activeFilterCount({
+    ...filters,
+    resellerIds: isReseller ? [] : filters.resellerIds,
+  });
 
   useEffect(() => {
     setTablePageSize(pageSize > 0 ? pageSize : DISABLED_PAGE_SIZE);
@@ -330,6 +343,11 @@ export default function ClientsPage() {
     for (const g of filters.groups) values.add(g);
     return [...values].sort((a, b) => a.localeCompare(b));
   }, [allGroups, filters.groups]);
+
+  const resellerLabels = useMemo(
+    () => new Map(resellerOptions.map((reseller) => [reseller.id, reseller.label])),
+    [resellerOptions],
+  );
 
   const isOnline = useCallback((email: string) => !!email && onlineSet.has(email), [onlineSet]);
 
@@ -433,11 +451,13 @@ export default function ClientsPage() {
     }
   }
 
-  async function onExport() {
-    const msg = await HttpUtil.get('/panel/api/clients/export');
+  async function onExport(selection?: string[]) {
+    const request = buildClientExportRequest(selection);
+    const msg = await HttpUtil.get(request.url);
     if (!msg.success || !msg.obj) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    FileManager.downloadTextFile(JSON.stringify(msg.obj, null, 2), `phoenix-clients-${stamp}.json`, { type: 'application/json' });
+    const name = request.emails.length > 0 ? 'phoenix-selected-clients' : 'phoenix-clients';
+    FileManager.downloadTextFile(JSON.stringify(msg.obj, null, 2), `${name}-${stamp}.json`, { type: 'application/json' });
   }
 
   function onAdd() {
@@ -625,6 +645,10 @@ export default function ClientsPage() {
     if (!meta.isEdit) {
       return create(payload);
     }
+    if (isReseller && meta.detach.length > 0) {
+      messageApi.warning(t('resellers.removalTemporarilyUnavailable'));
+      return null;
+    }
     const updateMsg = await update(meta.email, payload);
     if (!updateMsg?.success) return updateMsg;
     if (Array.isArray(meta.attach) && meta.attach.length > 0) {
@@ -636,7 +660,7 @@ export default function ClientsPage() {
       if (!r?.success) return r;
     }
     return updateMsg;
-  }, [create, update, attach, detach]);
+  }, [create, update, attach, detach, isReseller, messageApi, t]);
 
   const pageClass = useMemo(() => {
     const classes = ['clients-page'];
@@ -688,8 +712,8 @@ export default function ClientsPage() {
           <Tooltip title={t('pages.clients.clientInfo')}>
             <Button size="small" type="text" style={{ fontSize: 18 }} icon={<InfoCircleOutlined />} onClick={() => onShowInfo(record)} />
           </Tooltip>
-          <Tooltip title={t('pages.inbounds.resetTraffic')}>
-            <Button size="small" type="text" style={{ fontSize: 18 }} icon={<RetweetOutlined />} onClick={() => onResetTraffic(record)} />
+          <Tooltip title={isReseller ? t('resellers.resetTemporarilyUnavailable', 'Traffic reset is temporarily unavailable; contact the administrator.') : t('pages.inbounds.resetTraffic')}>
+            <Button disabled={isReseller} size="small" type="text" style={{ fontSize: 18 }} icon={<RetweetOutlined />} onClick={() => onResetTraffic(record)} />
           </Tooltip>
           <Tooltip title={t('pages.clients.checkoutLink')}>
             <Button size="small" type="text" style={{ fontSize: 18 }} icon={<ShoppingOutlined />} onClick={() => onCopyCheckoutLink(record)} />
@@ -697,8 +721,8 @@ export default function ClientsPage() {
           <Tooltip title={t('edit')}>
             <Button size="small" type="text" style={{ fontSize: 18 }} icon={<EditOutlined />} onClick={() => onEdit(record)} />
           </Tooltip>
-          <Tooltip title={t('delete')}>
-            <Button size="small" type="text" danger style={{ fontSize: 18 }} icon={<DeleteOutlined />} onClick={() => onDelete(record)} />
+          <Tooltip title={isReseller ? t('resellers.removalTemporarilyUnavailable') : t('delete')}>
+            <Button disabled={isReseller} size="small" type="text" danger style={{ fontSize: 18 }} icon={<DeleteOutlined />} onClick={() => onDelete(record)} />
           </Tooltip>
         </Space>
       ),
@@ -865,7 +889,7 @@ export default function ClientsPage() {
       ),
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [t, togglingEmail, clientBucket, isOnline, inboundsById, filters, allGroups, datepicker, trafficDiff]);
+  ], [t, togglingEmail, clientBucket, isOnline, inboundsById, filters, allGroups, datepicker, trafficDiff, isReseller]);
 
   const tablePagination = {
     current: currentPage,
@@ -944,6 +968,7 @@ export default function ClientsPage() {
                     )}
                   />
 
+                  {isReseller && <Alert type="warning" showIcon message={t('resellers.removalTemporarilyUnavailable')} style={{ marginBottom: 16 }} />}
                   <StatStrip items={statItems} size={isMobile ? 'compact' : 'default'} className="clients-stats" />
 
                   <div className="phoenix-rise phoenix-rise-3">
@@ -963,10 +988,17 @@ export default function ClientsPage() {
                               >
                                 {t('pages.clients.selectedCount', { count: selectedRowKeys.length })}
                               </Tag>
+                              <Button
+                                aria-label={t('pages.clients.exportSelected', 'Export selected')}
+                                icon={<DownloadOutlined />}
+                                onClick={() => onExport([...selectedRowKeys])}
+                              >
+                                {!isMobile && t('pages.clients.exportSelected', 'Export selected')}
+                              </Button>
                               <Button icon={<UsergroupAddOutlined />} onClick={() => setBulkAttachOpen(true)}>
                                 {!isMobile && t('pages.clients.attach')}
                               </Button>
-                              <Button danger icon={<UsergroupDeleteOutlined />} onClick={() => setBulkDetachOpen(true)}>
+                              <Button disabled={isReseller} danger icon={<UsergroupDeleteOutlined />} onClick={() => setBulkDetachOpen(true)}>
                                 {!isMobile && t('pages.clients.detach')}
                               </Button>
                               {!isReseller && (
@@ -984,7 +1016,7 @@ export default function ClientsPage() {
                           <Button icon={<UploadOutlined />} onClick={() => setTransferOpen(true)}>
                             {!isMobile && t('pages.clients.import', 'Import')}
                           </Button>
-                          <Button icon={<DownloadOutlined />} onClick={onExport}>
+                          <Button icon={<DownloadOutlined />} onClick={() => onExport()}>
                             {!isMobile && t('pages.clients.export', 'Export')}
                           </Button>
                           <Dropdown
@@ -1016,12 +1048,14 @@ export default function ClientsPage() {
                                   {
                                     key: 'resetAll',
                                     icon: <RetweetOutlined />,
-                                    label: t('pages.clients.resetAllTraffics'),
+                                    disabled: isReseller,
+                                    label: isReseller ? t('resellers.resetTemporarilyUnavailable', 'Traffic reset is temporarily unavailable; contact the administrator.') : t('pages.clients.resetAllTraffics'),
                                     onClick: onResetAllTraffics,
                                   },
                                   {
                                     key: 'delDepleted',
                                     icon: <RestOutlined />,
+                                    disabled: isReseller,
                                     label: t('pages.clients.delDepleted'),
                                     danger: true,
                                     onClick: onDelDepleted,
@@ -1037,6 +1071,7 @@ export default function ClientsPage() {
                             <Button
                               danger
                               icon={<DeleteOutlined />}
+                              disabled={isReseller}
                               onClick={onBulkDelete}
                               style={{ marginInlineStart: 'auto' }}
                             >
@@ -1131,6 +1166,16 @@ export default function ClientsPage() {
                               onClose={() => setFilters({ ...filters, groups: filters.groups.filter((x) => x !== g) })}
                             >
                               {t('pages.clients.group')}: {g}
+                            </Tag>
+                          ))}
+                          {!isReseller && filters.resellerIds.map((id) => (
+                            <Tag
+                              key={`r-${id}`}
+                              closable
+                              color="blue"
+                              onClose={() => setFilters({ ...filters, resellerIds: filters.resellerIds.filter((x) => x !== id) })}
+                            >
+                              {t('resellers.reseller')}: {resellerLabels.get(id) ?? `#${id}`}
                             </Tag>
                           ))}
                           {(filters.expiryFrom || filters.expiryTo) && (
@@ -1264,7 +1309,8 @@ export default function ClientsPage() {
                                             },
                                             {
                                               key: 'reset',
-                                              label: <><RetweetOutlined /> {t('pages.inbounds.resetTraffic')}</>,
+                                              disabled: isReseller,
+                                              label: <><RetweetOutlined /> {isReseller ? t('resellers.resetTemporarilyUnavailable', 'Traffic reset is temporarily unavailable; contact the administrator.') : t('pages.inbounds.resetTraffic')}</>,
                                               onClick: () => onResetTraffic(row),
                                             },
                                             {
@@ -1279,6 +1325,7 @@ export default function ClientsPage() {
                                             },
                                             {
                                               key: 'delete',
+                                              disabled: isReseller,
                                               danger: true,
                                               label: <><DeleteOutlined /> {t('delete')}</>,
                                               onClick: () => onDelete(row),
@@ -1321,8 +1368,9 @@ export default function ClientsPage() {
             inbounds={inbounds}
             tgBotEnable={tgBotEnable}
             groups={allGroups}
+            isReseller={isReseller}
             save={onSave}
-            resetTraffic={resetTraffic}
+            resetTraffic={isReseller ? undefined : resetTraffic}
             onOpenChange={setFormOpen}
           />
         </LazyMount>
@@ -1350,6 +1398,7 @@ export default function ClientsPage() {
             open={bulkAddOpen}
             inbounds={inbounds}
             groups={allGroups}
+            isReseller={isReseller}
             onOpenChange={setBulkAddOpen}
             onSaved={() => setBulkAddOpen(false)}
           />
@@ -1446,6 +1495,7 @@ export default function ClientsPage() {
             protocols={protocolOptions}
             groups={groupOptions}
             nodes={nodes}
+            resellers={isReseller ? [] : resellerOptions}
           />
         </LazyMount>
       </Layout>

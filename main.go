@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -17,7 +19,9 @@ import (
 
 	"github.com/Dark-Sky07/phoenix/internal/config"
 	"github.com/Dark-Sky07/phoenix/internal/database"
+	"github.com/Dark-Sky07/phoenix/internal/fleetagent"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
+	"github.com/Dark-Sky07/phoenix/internal/openvpn"
 	"github.com/Dark-Sky07/phoenix/internal/sub"
 	"github.com/Dark-Sky07/phoenix/internal/util/crypto"
 	"github.com/Dark-Sky07/phoenix/internal/util/sys"
@@ -232,12 +236,12 @@ func showSetting(show bool) {
 
 		userService := panel.UserService{}
 		userModel, err := userService.GetFirstUser()
-		if err != nil {
+		hasUser := err == nil && userModel != nil && userModel.Username != "" && userModel.Password != ""
+		if err != nil && !database.IsNotFound(err) {
 			fmt.Println("get current user info failed, error info:", err)
 		}
-
-		if userModel.Username == "" || userModel.Password == "" {
-			fmt.Println("current username or password is empty")
+		if !hasUser {
+			fmt.Println("current panel has no administrator yet")
 		}
 
 		fmt.Println("current panel settings as follows:")
@@ -247,10 +251,9 @@ func showSetting(show bool) {
 			fmt.Println("Panel is secure with SSL")
 		}
 
-		hasDefaultCredential := func() bool {
-			return userModel.Username == "admin" && crypto.CheckPasswordHash(userModel.Password, "admin")
-		}()
+		hasDefaultCredential := hasUser && userModel.Username == "admin" && crypto.CheckPasswordHash(userModel.Password, "admin")
 
+		fmt.Println("hasUser:", hasUser)
 		fmt.Println("hasDefaultCredential:", hasDefaultCredential)
 		fmt.Println("port:", port)
 		fmt.Println("webBasePath:", webBasePath)
@@ -489,6 +492,26 @@ func GetApiToken(getApiToken bool) {
 	fmt.Println("apiToken:", created.Token)
 }
 
+// checkMigrationQuiescence refuses a copy when accounting state is still in
+// flight. Poll markers live in the source database; hook evidence is local to
+// the panel being migrated. Both must be settled before a point-in-time copy.
+func checkMigrationQuiescence(srcPath string) error {
+	if err := database.SourceMigrationQuiescence(srcPath); err != nil {
+		return err
+	}
+	if err := openvpn.CheckSessionEvidenceIncidents(); err != nil {
+		return fmt.Errorf("unresolved OpenVPN session evidence: %w", err)
+	}
+	pending, err := openvpn.PendingSessionEvidence()
+	if err != nil {
+		return fmt.Errorf("inspect pending OpenVPN evidence: %w", err)
+	}
+	if pending > 0 {
+		return fmt.Errorf("source has %d OpenVPN session(s) without final usage evidence; reconcile before migrating", pending)
+	}
+	return nil
+}
+
 // migrateDb performs database migration operations for the PHOENIX panel.
 func migrateDb() {
 	inboundService := service.InboundService{}
@@ -520,6 +543,35 @@ func loadServiceEnvFile() {
 	}
 }
 
+// runFleetAgent starts the outbound-only Phase C node agent. It deliberately
+// does not initialize this host's panel database or Xray: the agent's narrow
+// job is to reconcile authenticated fleet state through fixed local adapters.
+func runFleetAgent(panelURL, bootstrapToken, statePath, tunnelDir, cloudflaredPath, certSHA256, updateArchitecture string, interval time.Duration, allowHTTP, once bool) error {
+	// The agent updater deliberately has no CLI path override. Only the
+	// installer-owned binary can opt in, so a panel response never chooses what
+	// local program is replaced.
+	updateBinary := ""
+	if os.Geteuid() == 0 {
+		if executable, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(executable); err == nil && resolved == "/usr/local/bin/x-ui" {
+				updateBinary = resolved
+			}
+		}
+	}
+	agent, err := fleetagent.New(fleetagent.Config{
+		PanelURL: panelURL, BootstrapToken: bootstrapToken, StatePath: statePath,
+		TunnelDir: tunnelDir, CloudflaredPath: cloudflaredPath,
+		PollInterval: interval, CertSHA256: certSHA256, AllowHTTP: allowHTTP, Once: once,
+		UpdateBinaryPath: updateBinary, UpdateArchitecture: updateArchitecture,
+	})
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return agent.Run(ctx)
+}
+
 // main is the entry point of the PHOENIX application.
 // It parses command-line arguments to run the web server, migrate database, or update settings.
 func main() {
@@ -534,6 +586,28 @@ func main() {
 	flag.BoolVar(&showVersion, "v", false, "show version")
 
 	runCmd := flag.NewFlagSet("run", flag.ExitOnError)
+
+	agentCmd := flag.NewFlagSet("agent", flag.ExitOnError)
+	var agentPanelURL string
+	var agentBootstrapToken string
+	var agentStatePath string
+	var agentTunnelDir string
+	var agentCloudflaredPath string
+	var agentCertSHA256 string
+	var agentUpdateArchitecture string
+	var agentPollInterval time.Duration
+	var agentAllowHTTP bool
+	var agentOnce bool
+	agentCmd.StringVar(&agentPanelURL, "panel", "", "Central panel base URL (HTTPS)")
+	agentCmd.StringVar(&agentBootstrapToken, "bootstrap-token", "", "One-time fleet enrollment token (not stored in the state file)")
+	agentCmd.StringVar(&agentStatePath, "state", "/etc/x-ui/phoenix-agent.json", "Owner-only agent state file")
+	agentCmd.StringVar(&agentTunnelDir, "tunnel-dir", "/etc/x-ui/managed-tunnels", "Owner-only managed tunnel configuration directory")
+	agentCmd.StringVar(&agentCloudflaredPath, "cloudflared-path", "", "Absolute path to the locally installed cloudflared executable")
+	agentCmd.StringVar(&agentCertSHA256, "cert-sha256", "", "Optional base64 SHA-256 pin for the central panel TLS certificate")
+	agentCmd.StringVar(&agentUpdateArchitecture, "update-arch", "", "Locally pinned official update architecture (installer-only; armv5, armv6, or armv7 when needed)")
+	agentCmd.DurationVar(&agentPollInterval, "interval", 15*time.Second, "Control-plane polling interval (5s-5m)")
+	agentCmd.BoolVar(&agentAllowHTTP, "allow-http", false, "Allow HTTP only for a trusted development network")
+	agentCmd.BoolVar(&agentOnce, "once", false, "Enroll or check in once, then exit (for a reviewed local bootstrap)")
 
 	migrateDbCmd := flag.NewFlagSet("migrate-db", flag.ExitOnError)
 	var migrateDsn string
@@ -589,6 +663,7 @@ func main() {
 		fmt.Println()
 		fmt.Println("Commands:")
 		fmt.Println("    run            run web panel")
+		fmt.Println("    agent          run the outbound-only Fleet Node Agent")
 		fmt.Println("    migrate        migrate form other/old x-ui")
 		fmt.Println("    migrate-db     SQLite <-> .dump (--dump/--restore) or copy into PostgreSQL (--dsn)")
 		fmt.Println("    setting        set settings")
@@ -608,6 +683,24 @@ func main() {
 			return
 		}
 		runWebServer()
+	case "agent":
+		if err := agentCmd.Parse(os.Args[2:]); err != nil {
+			fmt.Println(err)
+			return
+		}
+		if agentPanelURL == "" {
+			fmt.Println("agent requires --panel <https://central-panel[/base-path]>")
+			return
+		}
+		if err := runFleetAgent(agentPanelURL, agentBootstrapToken, agentStatePath, agentTunnelDir, agentCloudflaredPath, agentCertSHA256, agentUpdateArchitecture, agentPollInterval, agentAllowHTTP, agentOnce); err != nil {
+			fmt.Println("fleet agent stopped:", err)
+			if errors.Is(err, fleetagent.ErrRestartRequired) {
+				// Restart=on-failure is intentionally part of the installer unit;
+				// this status hands control to it after an atomic official update.
+				os.Exit(75)
+			}
+			return
+		}
 	case "migrate":
 		migrateDb()
 	case "migrate-db":
@@ -637,6 +730,10 @@ func main() {
 			}
 			fmt.Printf("Restored %s -> %s\n", migrateRestore, migrateOut)
 		case migrateDsn != "":
+			if err := checkMigrationQuiescence(src); err != nil {
+				fmt.Println("migration preflight failed:", err)
+				os.Exit(1)
+			}
 			if err := database.MigrateData(src, migrateDsn); err != nil {
 				fmt.Println("migration failed:", err)
 				os.Exit(1)

@@ -13,6 +13,8 @@ interface SubSettings {
   subURI: string;
   subJsonURI: string;
   subJsonEnable: boolean;
+  subSingboxURI: string;
+  subSingboxEnable: boolean;
   publicHost?: string;
 }
 
@@ -29,7 +31,14 @@ interface ApiMsg<T = unknown> {
   obj?: T;
 }
 
-const DEFAULT_SUB: SubSettings = { enable: false, subURI: '', subJsonURI: '', subJsonEnable: false };
+const DEFAULT_SUB: SubSettings = {
+  enable: false,
+  subURI: '',
+  subJsonURI: '',
+  subJsonEnable: false,
+  subSingboxURI: '',
+  subSingboxEnable: false,
+};
 
 export default function ClientQrModal({
   open,
@@ -53,6 +62,11 @@ export default function ClientQrModal({
     return subSettings.subJsonURI + client.subId;
   }, [client?.subId, subSettings?.enable, subSettings?.subJsonEnable, subSettings?.subJsonURI]);
 
+  const subSingboxLink = useMemo(() => {
+    if (!client?.subId || !subSettings?.subSingboxEnable || !subSettings?.subSingboxURI) return '';
+    return subSettings.subSingboxURI + client.subId;
+  }, [client?.subId, subSettings?.subSingboxEnable, subSettings?.subSingboxURI]);
+
   const tuicInbound = useMemo(() => findTuicInbound(client, inboundsById), [client, inboundsById]);
   const tuicConfigText = useMemo(() => {
     if (!client || !tuicInbound || !isTuicClient(client)) return '';
@@ -64,7 +78,7 @@ export default function ClientQrModal({
     );
   }, [client, tuicInbound, subSettings?.publicHost]);
 
-  const hasAnything = !!subLink || !!subJsonLink || !!tuicConfigText || links.length > 0;
+  const hasAnything = !!subLink || !!subJsonLink || !!subSingboxLink || !!tuicConfigText || links.length > 0;
 
   useEffect(() => {
     if (!open || !client?.subId) {
@@ -106,6 +120,13 @@ export default function ClientQrModal({
         children: <QrPanel value={subJsonLink} remark={`${client?.email || ''} — JSON`} />,
       });
     }
+    if (subSingboxLink) {
+      out.push({
+        key: 'subSingbox',
+        label: `${t('subscription.title')} (sing-box)`,
+        children: <QrPanel value={subSingboxLink} remark={`${client?.email || ''} — sing-box`} />,
+      });
+    }
     links.forEach((link, idx) => {
       const parts = parseLinkParts(link, client?.email ?? '');
       const meta = parts ? linkMetaText(parts) : '';
@@ -145,7 +166,7 @@ export default function ClientQrModal({
       });
     }
     return out;
-  }, [subLink, subJsonLink, tuicConfigText, links, client?.email, t]);
+  }, [subLink, subJsonLink, subSingboxLink, tuicConfigText, links, client?.email, t]);
 
   useEffect(() => {
     if (!open) {

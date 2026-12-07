@@ -60,7 +60,9 @@ type IconName =
   | 'apidocs'
   | 'outbound'
   | 'reseller'
-  | 'profile';
+  | 'fleet'
+  | 'profile'
+  | 'commercial';
 
 const iconByName: Record<IconName, ComponentType> = {
   dashboard: DashboardOutlined,
@@ -74,7 +76,9 @@ const iconByName: Record<IconName, ComponentType> = {
   apidocs: ApiOutlined,
   outbound: UploadOutlined,
   reseller: ShopOutlined,
+  fleet: CloudServerOutlined,
   profile: IdcardOutlined,
+  commercial: ShopOutlined,
 };
 
 type NavTab = { key: string; icon: IconName; title: string; group?: 'overview' | 'manage' | 'system' };
@@ -225,7 +229,7 @@ export default function AppSidebar() {
   useEffect(() => () => {
     window.dispatchEvent(new CustomEvent('phoenix-branding-change', { detail: { theme: 'default', color: '' } }));
   }, []);
-  const showSubFormats = !!(allSetting.subJsonEnable || allSetting.subClashEnable);
+  const showSubFormats = !!(allSetting.subJsonEnable || allSetting.subClashEnable || allSetting.subSingboxEnable);
 
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -252,7 +256,10 @@ export default function AppSidebar() {
       { key: '/clients', icon: 'team', title: t('menu.clients'), group: 'manage' },
       { key: '/groups', icon: 'groups', title: t('menu.groups'), group: 'manage' },
       { key: '/resellers', icon: 'reseller', title: t('menu.resellers'), group: 'manage' },
+      { key: '/commercial', icon: 'commercial', title: t('Commercial', 'Commercial'), group: 'manage' },
+      { key: '/resellers/reconciliation', icon: 'tool', title: t('resellers.reconciliationTitle', 'Traffic reconciliation'), group: 'manage' },
       { key: '/nodes', icon: 'cluster', title: t('menu.nodes'), group: 'manage' },
+      { key: '/fleet', icon: 'fleet', title: t('menu.fleet', 'Fleet'), group: 'manage' },
       { key: '/xray#outbound', icon: 'outbound', title: t('pages.xray.Outbounds'), group: 'manage' },
       { key: '/settings', icon: 'setting', title: t('menu.settings'), group: 'system' },
       { key: '/xray', icon: 'tool', title: t('menu.xray'), group: 'system' },

@@ -41,7 +41,31 @@ export const DaemonInfoSchema = z.object({
   manualStop: z.boolean(),
 }).partial();
 
+export const NativeSidecarInfoSchema = z.object({
+  supported: z.boolean(),
+  state: z.string(),
+  errorMsg: z.string(),
+  inboundCount: z.number().int().nonnegative(),
+  clientCount: z.number().int().nonnegative(),
+  lastReconciledAt: z.number().int().nonnegative(),
+});
+
+export const CounterIncidentStatusSchema = z.object({
+  available: z.boolean(),
+  databaseCount: z.number().int().nonnegative(),
+  fallbackPresent: z.boolean(),
+  pendingInProcess: z.boolean(),
+  daemonIdentityCount: z.number().int().nonnegative().optional(),
+});
+
+export const NodeSnapshotSafetyStatusSchema = z.object({
+  available: z.boolean(),
+  nodeCount: z.number().int().nonnegative(),
+});
+
 export const StatusSchema = z.object({
+  counterIncidents: CounterIncidentStatusSchema.optional(),
+  nodeSnapshotSafety: NodeSnapshotSafetyStatusSchema.optional(),
   cpu: z.number().optional(),
   cpuCores: z.number().optional(),
   logicalPro: z.number().optional(),
@@ -59,8 +83,10 @@ export const StatusSchema = z.object({
   appUptime: z.number().optional(),
   appStats: AppStatsSchema.optional(),
   xray: XrayInfoSchema.optional(),
+  nativeSidecar: NativeSidecarInfoSchema.optional(),
   openvpn: DaemonInfoSchema.optional(),
   l2tp: DaemonInfoSchema.optional(),
+  pppvpn: DaemonInfoSchema.optional(),
 });
 
 export type StatusInput = z.infer<typeof StatusSchema>;

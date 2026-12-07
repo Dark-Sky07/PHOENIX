@@ -42,12 +42,13 @@ import {
   GiftOutlined,
   KeyOutlined,
   PlusOutlined,
+  UploadOutlined,
   ReloadOutlined,
   ShopOutlined,
 } from '@ant-design/icons';
 
 import AppSidebar from '@/layouts/AppSidebar';
-import { HttpUtil, SizeFormatter, formatMoney } from '@/utils';
+import { FileManager, HttpUtil, SizeFormatter, formatMoney } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
 import { keys } from '@/api/queryKeys';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -58,8 +59,11 @@ import type { ResellerReport, ResellerStat } from '@/api/queries/useSession';
 import { PageHeader } from '@/components/ui';
 import ResellersOverview from './ResellersOverview';
 import ResellerWalletChart from './ResellerWalletChart';
+import ResellerSalesSection from './ResellerSalesSection';
+import ResellerTrafficArchives from './ResellerTrafficArchives';
 import SupportTicketsModal from './SupportTicketsModal';
 import VouchersModal from './VouchersModal';
+import ResellerTransferModal from './ResellerTransferModal';
 import './ResellersPage.css';
 
 const GB = 1024 * 1024 * 1024;
@@ -106,6 +110,7 @@ export default function ResellersPage() {
   }, [messageApi]);
 
   const [formOpen, setFormOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const [ticketsOpen, setTicketsOpen] = useState(false);
   const [vouchersOpen, setVouchersOpen] = useState(false);
   const [view, setView] = useState<'manage' | 'overview'>('manage');
@@ -116,6 +121,7 @@ export default function ResellersPage() {
   const [clientFor, setClientFor] = useState<ResellerStat | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [exportingList, setExportingList] = useState(false);
+  const [exportingTransferId, setExportingTransferId] = useState<number | null>(null);
   const [exportingReport, setExportingReport] = useState(false);
   const [form] = Form.useForm<ResellerFormValues>();
   const [passwordForm] = Form.useForm<{ password: string }>();
@@ -189,6 +195,14 @@ export default function ResellersPage() {
     queryClient.invalidateQueries({ queryKey: keys.inbounds.root() });
   }, [queryClient]);
 
+  const reconciliationWarnings = useMemo(() => {
+    const seen = new Set<string>();
+    for (const stat of listQuery.data || []) {
+      for (const warning of stat.warnings || []) seen.add(warning);
+    }
+    return Array.from(seen);
+  }, [listQuery.data]);
+
   const exportListCsv = useCallback(async () => {
     setExportingList(true);
     try {
@@ -199,6 +213,27 @@ export default function ResellersPage() {
       }
     } finally {
       setExportingList(false);
+    }
+  }, [messageApi, t]);
+
+  const exportResellerTransfer = useCallback(async (stat: ResellerStat) => {
+    setExportingTransferId(stat.reseller.id);
+    try {
+      const msg = await HttpUtil.get<unknown>(`/panel/api/resellers/transfer/${stat.reseller.id}`, undefined, { silent: true });
+      if (!msg.success || !msg.obj) {
+        messageApi.error(msg.msg || t('somethingWentWrong'));
+        return;
+      }
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const username = stat.reseller.username.replace(/[^a-zA-Z0-9._-]/g, '-') || 'reseller';
+      FileManager.downloadTextFile(
+        JSON.stringify(msg.obj, null, 2),
+        `phoenix-reseller-${username}-${stamp}.json`,
+        { type: 'application/json' },
+      );
+      messageApi.success('Reseller transfer exported. Store the file securely.');
+    } finally {
+      setExportingTransferId(null);
     }
   }, [messageApi, t]);
 
@@ -550,11 +585,20 @@ export default function ResellersPage() {
     {
       title: t('resellers.table.actions'),
       key: 'actions',
-      width: isMobile ? 90 : 250,
+      width: isMobile ? 90 : 285,
       render: (_value, stat) => (
         <Space size={1} wrap>
           <Tooltip title={t('resellers.report')}>
             <Button size="small" aria-label={t('resellers.report')} icon={<AccountBookOutlined />} onClick={() => setReportFor(stat)} />
+          </Tooltip>
+          <Tooltip title="Export reseller transfer">
+            <Button
+              size="small"
+              aria-label="Export reseller transfer"
+              icon={<DownloadOutlined />}
+              loading={exportingTransferId === stat.reseller.id}
+              onClick={() => exportResellerTransfer(stat)}
+            />
           </Tooltip>
           <Tooltip title={t('resellers.assignClient')}>
             <Button
@@ -638,6 +682,9 @@ export default function ResellersPage() {
                   <Button icon={<ExportOutlined />} onClick={exportListCsv} loading={exportingList}>
                     {!isMobile && t('resellers.exportListCsv', 'Export list (CSV)')}
                   </Button>
+                  <Button icon={<UploadOutlined />} onClick={() => setTransferOpen(true)}>
+                    {!isMobile && 'Import reseller transfer'}
+                  </Button>
                   <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
                     {t('resellers.add')}
                   </Button>
@@ -647,6 +694,24 @@ export default function ResellersPage() {
 
             {listQuery.isError && (
               <Alert type="error" showIcon message={t('somethingWentWrong')} style={{ marginBottom: 12 }} />
+            )}
+            {reconciliationWarnings.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message={t('resellers.reconciliationBanner', 'Traffic accounting needs administrator review')}
+                description={
+                  <Space direction="vertical" size={2}>
+                    {reconciliationWarnings.map((warning) => (
+                      <span key={warning}>{warning}</span>
+                    ))}
+                    <Button type="link" size="small" onClick={() => { const base = window.location.pathname.replace(/\/resellers\/?$/, ''); window.location.assign(`${base}/resellers/reconciliation`); }}>
+                      {t('resellers.openReconciliation', 'Open reconciliation page')}
+                    </Button>
+                  </Space>
+                }
+              />
             )}
             {view === 'overview' ? (
               <div className="phoenix-rise phoenix-rise-2">
@@ -676,6 +741,12 @@ export default function ResellersPage() {
             <VouchersModal
               open={vouchersOpen}
               onOpenChange={setVouchersOpen}
+            />
+
+            <ResellerTransferModal
+              open={transferOpen}
+              onOpenChange={setTransferOpen}
+              onImported={refreshAll}
             />
 
             <Modal
@@ -909,6 +980,30 @@ export default function ResellersPage() {
                       />
                     </Col>
                   </Row>
+                  {(reportQuery.data.stat.processingRenewals ?? 0) > 0 && (
+                    <Alert type="warning" showIcon message={t('resellers.processingRenewalTitle', 'Client renewal is processing or needs reconciliation')}
+                      description={<Space orientation="vertical"><span>{t('resellers.processingRenewalAdmin', 'A renewal may still be running. If interrupted, verify payment and client state before taking action; do not retry blindly.')}</span>{(reportQuery.data.renewalIssues ?? []).map((issue) => <span key={issue.orderId}>{issue.orderId} · {issue.targetRef} · {new Date(issue.createdAt).toLocaleString()}</span>)}</Space>} />
+                  )}
+                  {reportQuery.data.stat.hasUnlimitedClient && reportQuery.data.stat.reseller.trafficLimit > 0 && (
+                    <Alert type="warning" showIcon message={t('resellers.unlimitedClientWarning', 'A client has unlimited traffic under a limited reseller. New allocations and renewals are blocked until an administrator resolves this.')} />
+                  )}
+                  {(reportQuery.data.stat.pendingCreations ?? 0) > 0 && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message={t('resellers.pendingCreationTitle', 'Client operations need reconciliation')}
+                      description={(
+                        <Space orientation="vertical">
+                          <span>{t('resellers.pendingCreationAdmin', 'Client operations are blocked until an administrator investigates. Do not blindly retry or remove the records.')}</span>
+                          {(reportQuery.data.creationIssues ?? []).map((issue) => (
+                            <span key={issue.id}>{issue.operation || 'single_create'} · {issue.email} · {new Date(issue.createdAt).toLocaleString()} · {issue.id}</span>
+                          ))}
+                        </Space>
+                      )}
+                    />
+                  )}
+                  <ResellerSalesSection resellerId={reportQuery.data.stat.reseller.id} />
+                  <ResellerTrafficArchives rows={reportQuery.data.trafficArchives ?? []} />
                   <Descriptions size="small" bordered column={isMobile ? 1 : 2}>
                     <Descriptions.Item label={t('resellers.clientLimit')}>
                       {reportQuery.data.stat.clientCount} / {reportQuery.data.stat.reseller.clientLimit || t('resellers.unlimited')}

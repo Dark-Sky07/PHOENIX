@@ -174,10 +174,7 @@ install_base() {
 # without one of these tools. PostgreSQL client tools are checked separately
 # because they are needed for in-panel backup/restore and incident tooling.
 verify_runtime_prerequisites() {
-    local required_commands=(curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk sudo)
-    # Python renders/parses the generated Xray configuration during startup
-    # verification; bash is required by the installed management launcher.
-    required_commands+=(bash python3)
+    local required_commands=(bash curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk python3 sudo)
     local missing=() command_name
     for command_name in "${required_commands[@]}"; do
         command -v "$command_name" > /dev/null 2>&1 || missing+=("$command_name")
@@ -2087,7 +2084,10 @@ install_x-ui() {
 }
 
 echo -e "${green}Running...${plain}"
-install_base
+if ! install_base; then
+    echo -e "${red}Failed to refresh package metadata or install the base runtime prerequisites.${plain}"
+    exit 1
+fi
 if ! verify_runtime_prerequisites; then
     echo -e "${red}Runtime prerequisite check failed; installation aborted.${plain}"
     exit 1

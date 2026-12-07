@@ -39,6 +39,9 @@ const (
 	PPTP        Protocol = "pptp"
 	MASQUE      Protocol = "masque"
 	TUIC        Protocol = "tuic"
+	ShadowTLS   Protocol = "shadowtls"
+	AnyTLS      Protocol = "anytls"
+	Naive       Protocol = "naive"
 )
 
 // User represents a user account in the PHOENIX panel.
@@ -53,6 +56,11 @@ type User struct {
 	Note        string `json:"note"`
 	CreatedAt   int64  `json:"createdAt" gorm:"default:0"`
 	LastLoginAt int64  `json:"lastLoginAt" gorm:"default:0"`
+	// OIDCIssuer and OIDCSubject identify a standards-based SSO identity.
+	// They are indexed separately rather than uniquely so AutoMigrate remains
+	// additive for installations that already have several empty legacy rows.
+	OIDCIssuer  string `json:"-" gorm:"column:oidc_issuer;size:2048;index"`
+	OIDCSubject string `json:"-" gorm:"column:oidc_subject;size:512;index"`
 }
 
 // Inbound represents an Xray inbound configuration with traffic statistics and settings.
@@ -73,7 +81,7 @@ type Inbound struct {
 	// Xray configuration fields
 	Listen            string   `json:"listen" form:"listen"`
 	Port              int      `json:"port" form:"port" validate:"gte=0,lte=65535" example:"443"`
-	Protocol          Protocol `json:"protocol" form:"protocol" validate:"required,oneof=vmess vless trojan shadowsocks wireguard amneziawg hysteria http mixed tunnel tun mtproto openvpn l2tp masque tuic" example:"vless"`
+	Protocol          Protocol `json:"protocol" form:"protocol" validate:"required,oneof=vmess vless trojan shadowsocks wireguard amneziawg hysteria http mixed tunnel tun mtproto openvpn l2tp masque tuic shadowtls anytls naive" example:"vless"`
 	Settings          string   `json:"settings" form:"settings"`
 	StreamSettings    string   `json:"streamSettings" form:"streamSettings"`
 	Tag               string   `json:"tag" form:"tag" gorm:"unique" example:"in-443-tcp"`
@@ -162,12 +170,26 @@ type HistoryOfSeeders struct {
 	SeederName string `json:"seederName"`
 }
 
+// InitialSetup holds only a digest of the one-time token used to create the
+// first administrator on a brand-new installation. Existing installations
+// bypass it because they already have a user row.
+type InitialSetup struct {
+	ID        uint   `json:"-" gorm:"primaryKey"`
+	TokenHash string `json:"-" gorm:"size:64;not null"`
+	ExpiresAt int64  `json:"-" gorm:"not null;index"`
+	Completed bool   `json:"-" gorm:"not null;default:false"`
+	CreatedAt int64  `json:"-" gorm:"autoCreateTime:milli"`
+}
+
+func (InitialSetup) TableName() string { return "initial_setup" }
+
 type ApiToken struct {
 	Id         int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name       string `json:"name" gorm:"uniqueIndex;not null"`
 	Token      string `json:"token" gorm:"not null"` // SHA-256 hash; the plaintext is shown only once at creation
 	Prefix     string `json:"prefix" gorm:"size:16"` // leading plaintext characters, for identifying a token in the list
 	Scope      string `json:"scope" gorm:"size:16"`  // "full" or "read"; empty means "full" (legacy rows)
+	Scopes     string `json:"-" gorm:"type:text"`    // JSON granular permissions; empty preserves legacy Scope behavior
 	Enabled    bool   `json:"enabled" gorm:"default:true"`
 	ExpiresAt  int64  `json:"expiresAt"`  // unix millis; 0 = never expires
 	LastUsedAt int64  `json:"lastUsedAt"` // unix millis of the last successful authentication
@@ -520,20 +542,23 @@ type Setting struct {
 // endpoint over HTTP using the per-node ApiToken to populate the runtime
 // status fields below.
 type Node struct {
-	Id                  int      `json:"id" form:"id" gorm:"primaryKey;autoIncrement" example:"1"`
-	Name                string   `json:"name" form:"name" gorm:"uniqueIndex" validate:"required" example:"de-fra-1"`
-	Remark              string   `json:"remark" form:"remark"`
-	Scheme              string   `json:"scheme" form:"scheme" validate:"omitempty,oneof=http https" example:"https"`
-	Address             string   `json:"address" form:"address" validate:"required" example:"node1.example.com"`
-	Port                int      `json:"port" form:"port" validate:"gte=1,lte=65535" example:"2053"`
-	BasePath            string   `json:"basePath" form:"basePath" example:"/"`
-	ApiToken            string   `json:"apiToken" form:"apiToken" validate:"required" example:"abcdef0123456789"`
-	Enable              bool     `json:"enable" form:"enable" gorm:"default:true" example:"true"`
-	AllowPrivateAddress bool     `json:"allowPrivateAddress" form:"allowPrivateAddress" gorm:"default:false"`
-	TlsVerifyMode       string   `json:"tlsVerifyMode" form:"tlsVerifyMode" gorm:"column:tls_verify_mode;default:verify" validate:"omitempty,oneof=verify skip pin"`
-	PinnedCertSha256    string   `json:"pinnedCertSha256" form:"pinnedCertSha256" gorm:"column:pinned_cert_sha256"`
-	InboundSyncMode     string   `json:"inboundSyncMode" form:"inboundSyncMode" gorm:"column:inbound_sync_mode;default:all" validate:"omitempty,oneof=all selected"`
-	InboundTags         []string `json:"inboundTags" form:"inboundTags" gorm:"serializer:json;column:inbound_tags"`
+	Id                  int    `json:"id" form:"id" gorm:"primaryKey;autoIncrement" example:"1"`
+	Name                string `json:"name" form:"name" gorm:"uniqueIndex" validate:"required" example:"de-fra-1"`
+	Remark              string `json:"remark" form:"remark"`
+	Scheme              string `json:"scheme" form:"scheme" validate:"omitempty,oneof=http https" example:"https"`
+	Address             string `json:"address" form:"address" validate:"required" example:"node1.example.com"`
+	Port                int    `json:"port" form:"port" validate:"gte=1,lte=65535" example:"2053"`
+	BasePath            string `json:"basePath" form:"basePath" example:"/"`
+	ApiToken            string `json:"apiToken" form:"apiToken" validate:"required" example:"abcdef0123456789"`
+	Enable              bool   `json:"enable" form:"enable" gorm:"default:true" example:"true"`
+	AllowPrivateAddress bool   `json:"allowPrivateAddress" form:"allowPrivateAddress" gorm:"default:false"`
+	TlsVerifyMode       string `json:"tlsVerifyMode" form:"tlsVerifyMode" gorm:"column:tls_verify_mode;default:verify" validate:"omitempty,oneof=verify skip pin"`
+	PinnedCertSha256    string `json:"pinnedCertSha256" form:"pinnedCertSha256" gorm:"column:pinned_cert_sha256"`
+	InboundSyncMode     string `json:"inboundSyncMode" form:"inboundSyncMode" gorm:"column:inbound_sync_mode;default:all" validate:"omitempty,oneof=all selected"`
+	// Experimental rollout mode; ordinary node edits do not alter it. When
+	// enabled the sender never falls back to unversioned global traffic.
+	VerifiedGlobalPush bool     `json:"verifiedGlobalPush" gorm:"column:verified_global_push;default:false"`
+	InboundTags        []string `json:"inboundTags" form:"inboundTags" gorm:"serializer:json;column:inbound_tags"`
 
 	// Guid is the remote panel's stable self-identifier (its panelGuid),
 	// learned from each heartbeat. It is the globally stable node identity used

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { ThemeProvider } from '@/hooks/useTheme';
 import { Status } from '@/models/status';
+import type { CounterIncidentStatus } from '@/models/status';
 import { DBInbound } from '@/models/dbinbound';
 
 const GB = 1024 ** 3;
@@ -120,6 +121,8 @@ vi.mock('@/api/queries/useNodesQuery', () => ({
 }));
 
 const statusObj = {
+  counterIncidents: { available: true, databaseCount: 0, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 } as CounterIncidentStatus,
+  nodeSnapshotSafety: { available: true, nodeCount: 0 },
   cpu: 5.8, cpuCores: 4, logicalPro: 8, cpuSpeedMhz: 2900,
   disk: { current: 65820373811.2, total: 171798691840 },
   loads: [0.42, 0.51, 0.47],
@@ -131,6 +134,7 @@ const statusObj = {
   tcpCount: 392, udpCount: 107, uptime: 3197021, appUptime: 266400,
   appStats: { threads: 23, mem: 155189248, uptime: 266400 },
   xray: { state: 'running', errorMsg: '', version: '25.9.11', color: 'green' },
+  nativeSidecar: { supported: true, state: 'running', errorMsg: '', inboundCount: 2, clientCount: 7, lastReconciledAt: 1731800000000 },
   openvpn: { state: 'running', errorMsg: '', inboundCount: 1, onlineClients: 14, manualStop: false, color: 'green' },
   l2tp: { state: 'stop', errorMsg: '', inboundCount: 1, onlineClients: 0, manualStop: true, color: 'orange' },
 };
@@ -182,6 +186,10 @@ function wrap(ui: React.ReactNode) {
   );
 }
 
+function CurrentPath() {
+  return <output data-testid="current-path">{useLocation().pathname}</output>;
+}
+
 /** Ignore React act() noise, jsdom gaps and antd deprecation notices from pre-existing code. */
 function isRealError(args: unknown[]): boolean {
   const text = String(args[0]);
@@ -194,12 +202,33 @@ describe('smoke: redesigned pages', () => {
     errors.length = 0;
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args); });
   });
-  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  afterEach(() => {
+    statusObj.counterIncidents = { available: true, databaseCount: 0, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 };
+    statusObj.nodeSnapshotSafety = { available: true, nodeCount: 0 };
+    statusObj.openvpn.errorMsg = '';
+    statusObj.nativeSidecar = { supported: true, state: 'running', errorMsg: '', inboundCount: 2, clientCount: 7, lastReconciledAt: 1731800000000 };
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('renders the dashboard without runtime errors', async () => {
     const { default: IndexPage } = await import('@/pages/index/IndexPage');
     const { container } = wrap(<IndexPage />);
     expect(container.querySelector('.dash-hero')).toBeTruthy();
+    expect(container.querySelector('.accounting-safety-panel.is-healthy')).toBeTruthy();
+    expect(screen.getByText('Accounting protection active')).toBeTruthy();
+    // Healthy accounting is summarized by the safety card instead of an
+    // unconditional page-wide warning; protocol-specific advice appears only
+    // when that managed service is configured.
+    expect(container.querySelector('.reseller-traffic-warning')).toBeNull();
+    expect(container.querySelector('.native-protocol-panel.is-running')).toBeTruthy();
+    expect(screen.getByText('Native protocols')).toBeTruthy();
+    expect(screen.getByText('ShadowTLS v3')).toBeTruthy();
+    expect(screen.getByText('7')).toBeTruthy();
+    const openvpnWarning = container.querySelector('.openvpn-credential-warning');
+    expect(openvpnWarning).toBeTruthy();
+    expect(openvpnWarning?.textContent).toContain('A session ending without that evidence leaves a durable incident');
+    expect(openvpnWarning?.textContent).toContain('its usage is never invented');
     expect(container.querySelectorAll('.resource-tile').length).toBe(4);
     expect(container.querySelectorAll('.service-row').length).toBeGreaterThanOrEqual(3);
     expect(screen.getAllByText('Xray').length).toBeGreaterThan(0);
@@ -208,6 +237,118 @@ describe('smoke: redesigned pages', () => {
     expect(screen.getByText('185.92.14.37')).toBeTruthy();
     const realErrors = errors.filter(isRealError);
     expect(realErrors, JSON.stringify(realErrors.map((a) => String(a[0]).slice(0, 200)))).toEqual([]);
+  });
+
+  it('keeps unavailable native-sidecar status neutral and only links to managed inbounds', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.nativeSidecar = undefined as never;
+    const { container } = wrap(<><IndexPage /><CurrentPath /></>);
+
+    const panel = container.querySelector('.native-protocol-panel');
+    expect(panel?.classList.contains('is-unknown')).toBe(true);
+    expect(screen.getByText('Status unavailable')).toBeTruthy();
+    expect(within(panel as HTMLElement).queryAllByRole('button')).toHaveLength(1);
+    fireEvent.click(within(panel as HTMLElement).getByRole('button', { name: /Open Inbounds/ }));
+    expect(screen.getByTestId('current-path').textContent).toBe('/inbounds');
+  });
+
+  it('does not infer an empty native runtime before its first reconciliation', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.nativeSidecar = { supported: true, state: 'unknown', errorMsg: '', inboundCount: 0, clientCount: 0, lastReconciledAt: 0 };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.native-protocol-panel.is-unknown')).toBeTruthy();
+    expect(screen.getByText('Awaiting verification')).toBeTruthy();
+    expect(screen.getByText(/has not completed its first reconciliation/i)).toBeTruthy();
+  });
+
+  it('surfaces native reconciliation failure without presenting it as running', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.nativeSidecar = { supported: true, state: 'error', errorMsg: 'managed native runtime needs administrator review; inspect panel logs', inboundCount: 1, clientCount: 2, lastReconciledAt: 1731800000000 };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.native-protocol-panel.is-error')).toBeTruthy();
+    expect(screen.getByText('Managed native runtime needs review')).toBeTruthy();
+    expect(screen.getByText('managed native runtime needs administrator review; inspect panel logs')).toBeTruthy();
+  });
+
+  it('shows daemon errors even while OpenVPN is running', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.openvpn.errorMsg = 'OpenVPN traffic poll incomplete for 1 inbound(s); missing usage may require review';
+    const { container } = wrap(<IndexPage />);
+    const warning = container.querySelector('.service-row-warning');
+    expect(warning?.textContent).toContain('traffic poll incomplete');
+    expect(warning?.getAttribute('role')).toBe('alert');
+    expect(warning?.closest('.service-row')?.classList.contains('is-running')).toBe(true);
+  });
+
+  it('warns when accounting incident status is active or unavailable', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    const states = [
+      { available: true, databaseCount: 1, fallbackPresent: false, pendingInProcess: false },
+      { available: true, databaseCount: 0, fallbackPresent: true, pendingInProcess: false },
+      { available: true, databaseCount: 0, fallbackPresent: false, pendingInProcess: true },
+      { available: false, databaseCount: 0, fallbackPresent: false, pendingInProcess: false },
+    ];
+    for (const state of states) {
+      statusObj.counterIncidents = state;
+      const { container } = wrap(<IndexPage />);
+      expect(container.querySelector('.ant-alert-error')).toBeTruthy();
+      cleanup();
+    }
+    statusObj.counterIncidents = { available: true, databaseCount: 0, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 };
+    const { container } = wrap(<IndexPage />);
+    expect(container.querySelector('.ant-alert-error')).toBeNull();
+  });
+
+  it('opens the non-destructive reconciliation review from the accounting safety card', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.counterIncidents = { available: true, databaseCount: 2, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 };
+    const { container } = wrap(<><IndexPage /><CurrentPath /></>);
+
+    expect(container.querySelector('.accounting-safety-panel.is-review')).toBeTruthy();
+    expect(screen.getByText('Accounting review required')).toBeTruthy();
+    expect(container.querySelector('.accounting-safety-metric b')?.textContent).toBe('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Open reconciliation' }));
+    expect(screen.getByTestId('current-path').textContent).toBe('/resellers/reconciliation');
+  });
+
+  it('warns about missing or unavailable daemon identity diagnostics', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    for (const daemonIdentityCount of [2, undefined]) {
+      statusObj.counterIncidents = { available: true, databaseCount: 0, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount };
+      const { container } = wrap(<IndexPage />);
+      expect(container.querySelector('.daemon-identity-warning')).toBeTruthy();
+      cleanup();
+    }
+    statusObj.counterIncidents = { available: true, databaseCount: 0, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 };
+    const { container } = wrap(<IndexPage />);
+    expect(container.querySelector('.daemon-identity-warning')).toBeNull();
+  });
+
+  it('warns about all registered remote nodes or unavailable node safety status', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    for (const state of [{ available: true, nodeCount: 2 }, { available: false, nodeCount: 0 }, undefined, { available: true, nodeCount: -1 }]) {
+      statusObj.nodeSnapshotSafety = state as never;
+      const { container } = wrap(<IndexPage />);
+      expect(container.querySelector('.node-traffic-safety-warning')).toBeTruthy();
+      cleanup();
+    }
+    statusObj.nodeSnapshotSafety = { available: true, nodeCount: 0 };
+    const { container } = wrap(<IndexPage />);
+    expect(container.querySelector('.node-traffic-safety-warning')).toBeNull();
+  });
+
+  it('treats absent or malformed incident data as unavailable', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    const inputs = [undefined, null, {}, { available: true, databaseCount: -1, fallbackPresent: false, pendingInProcess: false },
+      { available: 'true', databaseCount: 0, fallbackPresent: false, pendingInProcess: false }];
+    for (const input of inputs) {
+      statusObj.counterIncidents = input as never;
+      const { container } = wrap(<IndexPage />);
+      expect(container.querySelector('.ant-alert-error')).toBeTruthy();
+      cleanup();
+    }
   });
 
   it('renders the inbounds page without runtime errors', async () => {

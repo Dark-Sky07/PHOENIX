@@ -311,6 +311,7 @@ export interface ApiTokenView {
   name: string;
   prefix: string;
   scope: string;
+  scopes?: string[];
   token?: string;
 }
 
@@ -535,6 +536,7 @@ export interface Node {
   transitive?: boolean;
   updatedAt: number;
   uptimeSecs: number;
+  verifiedGlobalPush: boolean;
   xrayError: string;
   xrayState: string;
   xrayVersion: string;

@@ -71,12 +71,26 @@
   }
 }
 
+/* safety -------------------------------------------------------------- */
+
+.dash-widget-safety {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 /* resources -------------------------------------------------------------- */
 
 .dash-resources {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
+}
+
+/* managed native runtime ------------------------------------------------- */
+
+.dash-native {
+  min-width: 0;
 }
 
 /* main row --------------------------------------------------------------- */
