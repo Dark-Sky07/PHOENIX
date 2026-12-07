@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
+	"github.com/Dark-Sky07/phoenix/internal/logger"
+	"github.com/Dark-Sky07/phoenix/internal/openvpn"
 	"github.com/Dark-Sky07/phoenix/internal/web/middleware"
 	"github.com/Dark-Sky07/phoenix/internal/web/service"
 	"github.com/Dark-Sky07/phoenix/internal/web/service/panel"
@@ -44,10 +46,9 @@ func (a *APIController) checkAPIAuth(c *gin.Context) {
 	if after, ok := strings.CutPrefix(auth, "Bearer "); ok {
 		tok := after
 		if token, ok := a.apiTokenService.Authenticate(tok); ok {
-			// Read-only tokens may query but never mutate: every write goes
-			// through a non-safe method, so the scope is enforced right here
-			// for the whole /panel/api surface.
-			if panel.NormalizeTokenScope(token.Scope) == panel.ApiTokenScopeRead && !panel.IsReadOnlyAPIRequest(c.Request.Method) {
+			// Explicit granular permissions are checked for every route. Empty
+			// Scopes preserves the established legacy full/read behavior.
+			if !panel.TokenAllowsRequest(token, c.Request.Method, c.Request.URL.Path) {
 				c.AbortWithStatus(http.StatusForbidden)
 				return
 			}
@@ -61,7 +62,12 @@ func (a *APIController) checkAPIAuth(c *gin.Context) {
 			return
 		}
 	}
-	if !session.IsLogin(c) {
+	user := session.GetLoginUser(c)
+	var reseller *model.Reseller
+	if user == nil {
+		reseller = session.GetCurrentLoginReseller(c)
+	}
+	if user == nil && reseller == nil {
 		if c.GetHeader("X-Requested-With") == "XMLHttpRequest" {
 			c.AbortWithStatus(http.StatusUnauthorized)
 		} else {
@@ -69,13 +75,21 @@ func (a *APIController) checkAPIAuth(c *gin.Context) {
 		}
 		return
 	}
+	session.PinLoginReseller(c, reseller)
 	c.Next()
 }
 
 // initRouter sets up the API routes for inbounds, server, and other endpoints.
 func (a *APIController) initRouter(g *gin.RouterGroup) {
+	// Prometheus uses its own bearer-token check rather than browser-session
+	// middleware, so a standard scraper can reach basePath/metrics.
+	g.GET("/metrics", a.prometheusMetrics)
+
 	// Main API group
 	api := g.Group("/panel/api")
+	// API alias for API explorers; the canonical scrape endpoint remains
+	// basePath/metrics so Prometheus configuration stays conventional.
+	api.GET("/metrics", a.prometheusMetrics)
 	api.Use(a.checkAPIAuth)
 	api.Use(middleware.CSRFMiddleware())
 	// Reseller (نمایندگی) sessions are confined to their own slice of the API.
@@ -101,6 +115,10 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	nodes := api.Group("/nodes")
 	a.nodeController = NewNodeController(nodes)
 
+	// Phase C fleet control plane. It remains fully opt-in: creating a
+	// template or enrollment is required before any node agent gets state.
+	NewFleetController(api.Group("/fleet"))
+
 	// Settings + Xray config management live under the API surface too, so the
 	// same API token drives them. Paths are /panel/api/setting/* and
 	// /panel/api/xray/*.
@@ -112,13 +130,48 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	a.resellerController = NewResellerController(api.Group("/resellers"))
 	a.resellerSelfController = NewResellerSelfController(api.Group("/reseller"))
 	a.authController = NewAuthController(api.Group("/auth"), a.userService)
+	NewDashboardController(api)
 
 	// Extra routes
 	api.POST("/backuptotgbot", a.BackuptoTgbot)
+	api.POST("/openvpn/revoke", a.RevokeOpenVPNClient)
 }
 
-// BackuptoTgbot sends a backup of the panel data to Telegram bot admins.
+// RevokeOpenVPNClient removes a client from the generated certificate
+// allowlist and kills its currently managed sessions. It is an explicit
+// superadmin action: the caller still has to verify final accounting before
+// releasing quota or deleting the client, and the response never claims that
+// an acknowledged kill was fully drained.
+func (a *APIController) RevokeOpenVPNClient(c *gin.Context) {
+	// checkAPIAuth maps a bearer token to the primary user so ordinary full
+	// token automation can use the documented panel API. Certificate revocation
+	// is deliberately narrower: it kills live sessions and needs an explicit
+	// operator review. Do not let that synthetic principal turn a copied
+	// full-scope token into this irreversible authority.
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	var request struct {
+		Email string `json:"email" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid revocation request"})
+		return
+	}
+	if err := openvpn.GetManager().RevokeClientEverywhere(request.Email); err != nil {
+		logger.Warning("openvpn revocation failed:", err)
+		c.JSON(http.StatusConflict, gin.H{"success": false, "msg": "revocation incomplete; verify sessions and accounting before releasing quota"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "msg": "authorization revoked and current sessions confirmed terminated; verify final usage before quota changes"})
+}
+
+// BackuptoTgbot sends a full panel backup outside the panel boundary. It is
+// intentionally browser-session-only, rather than an ordinary API-token task.
 func (a *APIController) BackuptoTgbot(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
 	a.Tgbot.SendBackupToAdmins()
 }
 
@@ -156,10 +209,14 @@ func classifyAuditModule(relPath string) string {
 		return "resellers"
 	case strings.HasPrefix(relPath, "/panel/api/nodes"):
 		return "nodes"
+	case strings.HasPrefix(relPath, "/panel/api/fleet"):
+		return "fleet"
 	case strings.HasPrefix(relPath, "/panel/api/xray"):
 		return "xray"
 	case strings.HasPrefix(relPath, "/panel/api/server"):
 		return "server"
+	case strings.HasPrefix(relPath, "/panel/api/openvpn"):
+		return "openvpn"
 	default:
 		return "settings"
 	}
@@ -209,14 +266,20 @@ func (a *APIController) auditMiddleware(c *gin.Context) {
 		}
 	}
 
+	module := classifyAuditModule(relPath)
 	a.auditLogService.Record(&model.AuditLog{
 		ActorType: actorType,
 		ActorId:   actorId,
 		ActorName: actorName,
 		Action:    method + " " + relPath,
-		Module:    classifyAuditModule(relPath),
+		Module:    module,
 		Target:    strings.Join(targets, ", "),
 		IP:        getRemoteIp(c),
 		Status:    c.Writer.Status(),
 	})
+	// Never forward request bodies, credentials, or untrusted query data.
+	// The durable webhook outbox receives only this redacted audit metadata.
+	if c.Writer.Status() < http.StatusBadRequest {
+		(service.WebhookService{}).Emit("audit.mutation", map[string]any{"module": module, "method": method, "status": c.Writer.Status(), "actorType": actorType})
+	}
 }

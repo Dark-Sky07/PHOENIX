@@ -1,4 +1,5 @@
 import { NumberFormatter } from '@/utils';
+import { CounterIncidentStatusSchema, NodeSnapshotSafetyStatusSchema } from '@/schemas/status';
 
 export class CurTotal {
   current: number;
@@ -65,7 +66,22 @@ export interface DaemonInfo {
   color: string;
 }
 
+export interface CounterIncidentStatus {
+  available: boolean;
+  databaseCount: number;
+  fallbackPresent: boolean;
+  pendingInProcess: boolean;
+  daemonIdentityCount?: number;
+}
+
+export interface NodeSnapshotSafetyStatus {
+  available: boolean;
+  nodeCount: number;
+}
+
 interface StatusInput {
+  counterIncidents?: CounterIncidentStatus;
+  nodeSnapshotSafety?: NodeSnapshotSafetyStatus;
   cpu?: number;
   cpuCores?: number;
   logicalPro?: number;
@@ -85,9 +101,12 @@ interface StatusInput {
   xray?: Partial<XrayInfo>;
   openvpn?: Partial<DaemonInfo>;
   l2tp?: Partial<DaemonInfo>;
+  pppvpn?: Partial<DaemonInfo>;
 }
 
 export class Status {
+  counterIncidents?: CounterIncidentStatus;
+  nodeSnapshotSafety?: NodeSnapshotSafetyStatus;
   cpu: CurTotal = new CurTotal(0, 0);
   cpuCores = 0;
   logicalPro = 0;
@@ -107,9 +126,17 @@ export class Status {
   xray: XrayInfo = { state: 'stop', errorMsg: '', version: '', color: '' };
   openvpn: DaemonInfo = { state: 'stop', errorMsg: '', inboundCount: 0, onlineClients: 0, manualStop: false, color: '' };
   l2tp: DaemonInfo = { state: 'stop', errorMsg: '', inboundCount: 0, onlineClients: 0, manualStop: false, color: '' };
+  pppvpn: DaemonInfo = { state: 'stop', errorMsg: '', inboundCount: 0, onlineClients: 0, manualStop: false, color: '' };
 
   constructor(data?: StatusInput | null) {
     if (data == null) return;
+    // parseMsg deliberately returns raw data on schema failure. Validate this
+    // safety signal independently so malformed or older responses are unknown,
+    // never silently interpreted as a clean incident status.
+    const incidents = CounterIncidentStatusSchema.safeParse(data.counterIncidents);
+    this.counterIncidents = incidents.success ? incidents.data : undefined;
+    const nodeSafety = NodeSnapshotSafetyStatusSchema.safeParse(data.nodeSnapshotSafety);
+    this.nodeSnapshotSafety = nodeSafety.success ? nodeSafety.data : undefined;
 
     this.cpu = new CurTotal(data.cpu ?? 0, 100);
     this.cpuCores = data.cpuCores ?? 0;
@@ -133,5 +160,7 @@ export class Status {
     this.openvpn.color = XRAY_STATE_COLORS[this.openvpn.state] ?? 'gray';
     this.l2tp = { ...this.l2tp, ...(data.l2tp || {}) };
     this.l2tp.color = XRAY_STATE_COLORS[this.l2tp.state] ?? 'gray';
+    this.pppvpn = { ...this.pppvpn, ...(data.pppvpn || {}) };
+    this.pppvpn.color = XRAY_STATE_COLORS[this.pppvpn.state] ?? 'gray';
   }
 }

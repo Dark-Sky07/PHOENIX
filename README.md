@@ -159,7 +159,7 @@ The installer takes care of everything:
 5. keeps an existing database/settings when upgrading, and
 6. restarts the panel and prints the access URL.
 
-Defaults: port **2053**, login **admin / admin** — change both right after your first login.
+Default port is **2053**. On every fresh official installation, the installer automatically creates a unique 24-character username and password, then prints them once alongside the normal login URL. There is no shared `admin/admin` account and no extra browser `/setup` step. Save the generated credentials immediately; existing administrator accounts are preserved unchanged during updates.
 
 ### Managing the panel
 
@@ -169,8 +169,35 @@ phoenix status       # service status
 phoenix settings     # current settings, including the hidden web base path
 phoenix log          # panel log
 phoenix update       # update to the newest PHOENIX release (never downgrades to vanilla PHOENIX)
-phoenix uninstall    # full removal (the database in /etc/x-ui is kept; back it up first)
+phoenix uninstall    # full removal of local panel files, data, logs, units, and service overrides
 ```
+
+### Reinstall after an interrupted or manual removal
+
+Do not install over residual panel state accidentally. The installer detects old
+panel data, service units, drop-ins, and environment files before it downloads
+or replaces anything. If the old management command still works, remove the
+old installation first and then run the normal installer:
+
+```bash
+phoenix uninstall
+bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)
+```
+
+If the command is gone but you intentionally need to keep and recover the
+existing database, use the explicit recovery mode instead:
+
+```bash
+PHOENIX_RECOVER_ORPHANED_INSTALL=1 bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)
+```
+
+Recovery stops the old service, removes stale `x-ui.service` drop-ins and old
+`XUI_BIN_FOLDER`/`XUI_MAIN_FOLDER` redirects, then installs the release-managed
+unit and core while preserving database settings. It also verifies the
+loopback Xray API listener after startup. If that verification fails, the
+installer prints the service status and recent journal entries without printing
+the generated Xray configuration; fix the reported runtime error before using
+the panel.
 
 ### Manual install
 
@@ -229,7 +256,7 @@ and a defined set of quotas — while the admin keeps full control over everythi
 
 ```mermaid
 flowchart LR
-    A[Admin panel<br/>admin / admin] -->|assign inbounds| B[Reseller: ali]
+    A[Admin panel] -->|assign inbounds| B[Reseller: ali]
     A -->|assign single clients| B
     A -->|quotas: traffic · clients · inbounds| B
     A -->|price per GB · deposit| B
@@ -323,6 +350,7 @@ Inherited from PHOENIX v3.3.1, untouched:
 - **Built-in subscription server** with multiple output formats and [custom page templates](docs/custom-subscription-templates.md).
 - **Telegram bot** for remote monitoring and management.
 - **RESTful API** with in-panel Swagger documentation.
+- **Phase B operations** — portable DNS-01/wildcard certificates, safe cached routing rule-set catalogs, protected Prometheus metrics, customizable administrator dashboards, and OIDC SSO. See the [operations guide](docs/phase-b-operations.md).
 - **Flexible storage** — SQLite (default) or PostgreSQL.
 - **13 UI languages** with dark and light themes.
 - **Fail2ban integration** for enforcing per-client IP limits.
@@ -415,8 +443,7 @@ are the authoritative references.
 - Go and frontend dependencies are pinned by `go.mod` and `frontend/package-lock.json`, but security patches
   are applied when advisories affect shipped code. CI runs `govulncheck` and `npm audit` as blocking checks; do
   not publish a release while either check reports an unresolved vulnerability without a documented exception.
-- Keep the panel on a private port or behind a VPN/HTTPS reverse proxy, change the default `admin/admin` login,
-  and rotate reseller passwords from the **Resellers** page whenever one is shared with too many people.
+- Keep the panel on a private port or behind a VPN/HTTPS reverse proxy. The fresh-install credentials are displayed only once in the install terminal; save them securely and never paste them in tickets or logs. Rotate reseller passwords from the **Resellers** page whenever one is shared with too many people.
 
 ## Credits & License
 

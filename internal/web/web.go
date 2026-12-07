@@ -22,7 +22,6 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/mtproto"
 	"github.com/Dark-Sky07/phoenix/internal/openvpn"
 	"github.com/Dark-Sky07/phoenix/internal/pppvpn"
-	"github.com/Dark-Sky07/phoenix/internal/tuic"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	"github.com/Dark-Sky07/phoenix/internal/web/controller"
 	"github.com/Dark-Sky07/phoenix/internal/web/job"
@@ -243,6 +242,19 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 
 	g := engine.Group(basePath)
 
+	// Fresh installations expose only this one-time setup flow. It is registered
+	// before the gate; every established installation bypasses the gate.
+	setup := controller.NewInitialSetupController(g)
+	if token, setupErr := (service.InitialSetupService{}).Ensure(); setupErr != nil {
+		return nil, setupErr
+	} else if token != "" {
+		// Do not log the token: request logs, log collectors, and browser
+		// history are not secret stores. It is available only in the 0600
+		// local file named below.
+		logger.Warningf("PHOENIX initial setup required. Open %ssetup and read the one-time token from %s", basePath, (service.InitialSetupService{}).TokenFilePath())
+	}
+	g.Use(setup.Gate)
+
 	s.index = controller.NewIndexController(g)
 	s.panel = controller.NewXUIController(g)
 	g.GET("/panel/api/openapi.json", controller.ServeOpenAPISpec)
@@ -262,6 +274,10 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/panel/reseller-signup", controller.PublicPanelSPA)
 	g.GET("/panel/reseller-deposit", controller.PublicPanelSPA)
 	s.api = controller.NewAPIController(g)
+	// Agents authenticate with their own one-time/rotating credentials and are
+	// deliberately outside browser session and CSRF middleware. The endpoint is
+	// outbound-only from the node; legacy node polling remains untouched.
+	controller.NewFleetAgentController(g)
 
 	// Initialize WebSocket hub
 	s.wsHub = websocket.NewHub()
@@ -284,6 +300,11 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	})
 
 	return engine, nil
+}
+
+func scheduleXrayTrafficJob(c *cron.Cron) error {
+	_, err := c.AddJob("@every 5s", job.SharedXrayTrafficJob())
+	return err
 }
 
 // startTask schedules background jobs (Xray checks, traffic jobs, cron
@@ -313,10 +334,12 @@ func (s *Server) startTask(restartXray bool) {
 		}
 	})
 
-	go func() {
-		time.Sleep(time.Second * 5)
-		s.cron.AddJob("@every 5s", job.NewXrayTrafficJob())
-	}()
+	// Register synchronously: @every 5s already delays the first tick, and
+	// a detached registration goroutine can attach to a replacement cron
+	// after a rapid panel restart.
+	if err := scheduleXrayTrafficJob(s.cron); err != nil {
+		logger.Warning("schedule Xray traffic collection failed:", err)
+	}
 
 	// Reconcile mtproto (mtg) sidecars and scrape their traffic
 	mtJob := job.NewMtprotoJob()
@@ -358,6 +381,13 @@ func (s *Server) startTask(restartXray bool) {
 
 	// Outbound subscription auto-refresh (respects per-sub updateInterval)
 	s.cron.AddJob("@every 5m", job.NewOutboundSubscriptionJob())
+	// Rule-set catalogs are cached data, refreshed independently of Xray so a
+	// transient remote outage never rewrites a running configuration.
+	s.cron.AddFunc("@every 5m", func() {
+		if err := (service.RuleSetCatalogService{}).RefreshDue(time.Now()); err != nil {
+			logger.Warning("refresh rule-set catalogs failed:", err)
+		}
+	})
 	s.cron.AddJob("@every 30s", job.NewOutboundWatchdogJob())
 
 	// check client ips from log file every day
@@ -368,6 +398,15 @@ func (s *Server) startTask(restartXray bool) {
 
 	// Reseller quota/expiry in-panel notifications (once per episode)
 	s.cron.AddJob("@every 10m", job.NewResellerNotifyJob())
+
+	// Durable, signed webhook deliveries. This worker only handles events an
+	// administrator explicitly subscribed to; it does no outbound work on a
+	// default/upgrade installation.
+	s.cron.AddFunc("@every 30s", func() {
+		if err := (service.WebhookService{}).ProcessDue(50); err != nil {
+			logger.Warning("process webhook deliveries failed:", err)
+		}
+	})
 
 	// Inbound traffic reset jobs
 	// Run every hour
@@ -551,10 +590,16 @@ func (s *Server) stop(stopXray bool, stopTgBot bool) error {
 		<-s.cron.Stop().Done()
 	}
 	if stopXray {
-		tuic.GetManager().StopAll()
-		if err := job.NewTuicJob().FlushStoppedTraffic(); err != nil {
+		// Capture a final best-effort Xray batch while the core and traffic
+		// writer are still alive. Active connections can transfer more bytes
+		// until the core actually stops; this is not a lossless barrier.
+		if err := job.SharedXrayTrafficJob().FlushBeforeStop(); err != nil {
+			logger.Warning("persist final Xray traffic on shutdown failed:", err)
+			err2 = common.Combine(err2, err)
+		}
+		if err := job.NewTuicJob().StopAndFlushTraffic(); err != nil {
 			logger.Warning("persist final TUIC traffic on shutdown failed:", err)
-			err2 = err
+			err2 = common.Combine(err2, err)
 		}
 		if err := s.xrayService.StopXray(); err != nil && !strings.Contains(err.Error(), "xray is not running") {
 			err2 = common.Combine(err2, err)

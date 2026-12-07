@@ -4,6 +4,8 @@ package database
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -51,10 +53,49 @@ func Dialect() string {
 	return db.Dialector.Name()
 }
 
-const (
-	defaultUsername = "admin"
-	defaultPassword = "admin"
-)
+// A second panel process, migrate CLI or old service still shutting down can
+// race GORM's first CREATE TYPE/INDEX during AutoMigrate. PostgreSQL reports
+// that race as SQLSTATE 23505 on pg_type/pg_index. Serialize schema migration
+// across processes on a session advisory lock; the lock is distinct from the
+// traffic-allocation key used by the quota path.
+const schemaMigrationAdvisoryKey int64 = 0x50484f454e4959
+
+func withPostgresSchemaMigrationLock(pool *sql.DB, migrate func() error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", schemaMigrationAdvisoryKey); err != nil {
+		return err
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", schemaMigrationAdvisoryKey)
+	}()
+	return migrate()
+}
+
+// isConcurrentSchemaChangeErr identifies the PostgreSQL catalog race GORM can
+// hit when two processes migrate the same fresh schema. It does not hide real
+// duplicate data or constraint violations in tables.
+func isConcurrentSchemaChangeErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if !strings.Contains(msg, "sqlstate 23505") &&
+		!strings.Contains(msg, "duplicate key value violates unique constraint") {
+		return false
+	}
+	for _, catalog := range []string{"pg_type_", "pg_index", "pg_class", "pg_constraint", "pg_namespace"} {
+		if strings.Contains(msg, catalog) {
+			return true
+		}
+	}
+	return false
+}
 
 func initModels() error {
 	if err := dropLegacyResellerInboundUniqueIndex(); err != nil {
@@ -69,23 +110,55 @@ func initModels() error {
 		&xray.ClientTraffic{},
 		&model.HistoryOfSeeders{},
 		&model.Node{},
+		// Phase C fleet models are additive and intentionally independent from
+		// legacy nodes. Existing direct-node installations do not opt into the
+		// outbound agent control plane merely by upgrading.
+		&model.FleetTemplate{},
+		&model.FleetTemplateRevision{},
+		&model.FleetAgentEnrollment{},
+		&model.FleetAssignment{},
+		&model.FleetPool{},
+		&model.FleetPoolMember{},
+		&model.FleetAgentTunnelStatus{},
+		&model.ManagedTunnel{},
 		&model.ApiToken{},
+		&model.InitialSetup{},
+		&model.LoginProtection{},
+		&model.UserSession{},
+		&model.RecoveryCode{},
+		&model.WebhookSubscription{},
+		&model.WebhookDelivery{},
+		&model.DNSCertificateProfile{},
+		&model.RuleSetCatalog{},
+		&model.DashboardPreference{},
+		&model.OIDCProviderConfig{},
 		&model.ClientRecord{},
 		&model.ClientInbound{},
 		&model.ClientDevice{},
 		&model.ClientGroup{},
 		&model.InboundFallback{},
 		&model.NodeClientTraffic{},
+		&model.ResellerNodeCounterIncident{},
 		&model.ClientGlobalTraffic{},
 		&model.PPPClientTrafficCounter{},
+		&model.OpenVPNSessionCounter{},
 		&model.OutboundSubscription{},
 		&model.Reseller{},
 		&model.ResellerInbound{},
 		&model.ResellerClient{},
+		&model.ResellerClientMappingArchive{},
 		&model.ResellerTransaction{},
+		&model.ResellerSale{},
+		&model.ResellerCreationIntent{},
+		&model.ResellerHistoricalSale{},
+		&model.ResellerTrafficArchive{},
 		&model.BotNotifyState{},
 		&model.ClientInvite{},
 		&model.TuicTrafficReceipt{},
+		&model.XrayTrafficReceipt{},
+		&model.XrayTrafficInFlight{},
+		&model.TrafficSnapshotReceiver{},
+		&model.TrafficSnapshotSender{},
 		&model.UserTemplate{},
 		&model.SupportTicket{},
 		&model.SupportTicketMessage{},
@@ -95,14 +168,30 @@ func initModels() error {
 		&model.ResellerNotification{},
 	}
 	for _, mdl := range models {
-		if err := db.AutoMigrate(mdl); err != nil {
-			if isIgnorableDuplicateColumnErr(err, mdl) {
-				log.Printf("Ignoring duplicate column during auto migration for %T: %v", mdl, err)
+		var migrateErr error
+		for attempt := 0; ; attempt++ {
+			migrateErr = db.AutoMigrate(mdl)
+			if migrateErr == nil {
+				break
+			}
+			if isIgnorableDuplicateColumnErr(migrateErr, mdl) {
+				log.Printf("Ignoring duplicate column during auto migration for %T: %v", mdl, migrateErr)
+				migrateErr = nil
+				break
+			}
+			if isConcurrentSchemaChangeErr(migrateErr) && attempt < 3 {
+				time.Sleep(time.Duration(attempt+1) * 200 * time.Millisecond)
 				continue
 			}
-			log.Printf("Error auto migrating model: %v", err)
-			return err
+			log.Printf("Error auto migrating model %T: %v", mdl, migrateErr)
+			return migrateErr
 		}
+		if migrateErr != nil {
+			return migrateErr
+		}
+	}
+	if err := ensureOIDCIdentityIndex(); err != nil {
+		return err
 	}
 	if err := dropLegacyForeignKeys(); err != nil {
 		return err
@@ -121,6 +210,21 @@ func initModels() error {
 			log.Printf("Error resyncing postgres sequences: %v", err)
 			return err
 		}
+	}
+	return nil
+}
+
+// ensureOIDCIdentityIndex prevents one external identity from being bound to
+// two panel users. It is a partial unique index, deliberately excluding legacy
+// empty columns so an additive migration never changes existing user records.
+func ensureOIDCIdentityIndex() error {
+	if db == nil || !db.Migrator().HasTable("users") {
+		return nil
+	}
+	const query = `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc_identity ON users (oidc_issuer, oidc_subject) WHERE oidc_issuer <> '' AND oidc_subject <> ''`
+	if err := db.Exec(query).Error; err != nil {
+		log.Printf("Error creating OIDC identity index: %v", err)
+		return err
 	}
 	return nil
 }
@@ -150,7 +254,13 @@ func dropLegacyForeignKeys() error {
 }
 
 func pruneOrphanedClientInbounds() error {
-	res := db.Exec("DELETE FROM client_inbounds WHERE inbound_id NOT IN (SELECT id FROM inbounds)")
+	// Preserve evidence for reseller-owned clients. An orphaned link may be
+	// the only surviving sign of an unverified runtime association; deleting
+	// it would let quota checks mistake missing evidence for a local client.
+	res := db.Exec(`DELETE FROM client_inbounds WHERE inbound_id NOT IN (SELECT id FROM inbounds)
+		AND NOT EXISTS (SELECT 1 FROM clients c JOIN reseller_clients rc
+			ON LOWER(TRIM(rc.email)) = LOWER(TRIM(c.email))
+			WHERE c.id = client_inbounds.client_id)`)
 	if res.Error != nil {
 		log.Printf("Error pruning orphaned client_inbounds rows: %v", res.Error)
 		return res.Error
@@ -202,29 +312,11 @@ func isIgnorableDuplicateColumnErr(err error, mdl any) bool {
 	return false
 }
 
-// initUser creates a default admin user if the users table is empty.
-func initUser() error {
-	empty, err := isTableEmpty("users")
-	if err != nil {
-		log.Printf("Error checking if users table is empty: %v", err)
-		return err
-	}
-	if empty {
-		hashedPassword, err := crypto.HashPasswordAsBcrypt(defaultPassword)
-
-		if err != nil {
-			log.Printf("Error hashing default password: %v", err)
-			return err
-		}
-
-		user := &model.User{
-			Username: defaultUsername,
-			Password: hashedPassword,
-		}
-		return db.Create(user).Error
-	}
-	return nil
-}
+// initUser intentionally leaves a fresh panel without an account. The web
+// bootstrap service creates the first superadmin through a short-lived,
+// one-time setup link. Existing installations already have users and are not
+// modified by this behavior.
+func initUser() error { return nil }
 
 // runSeeders migrates user passwords to bcrypt and records seeder execution to prevent re-running.
 func runSeeders(isUsersEmpty bool) error {
@@ -808,19 +900,23 @@ func InitDB(dbPath string) error {
 	sqlDB.SetConnMaxLifetime(time.Hour)
 	sqlDB.SetConnMaxIdleTime(30 * time.Minute)
 
-	if err := initModels(); err != nil {
-		return err
+	bootstrap := func() error {
+		if err := initModels(); err != nil {
+			return err
+		}
+		usersEmpty, err := isTableEmpty("users")
+		if err != nil {
+			return err
+		}
+		if err := initUser(); err != nil {
+			return err
+		}
+		return runSeeders(usersEmpty)
 	}
-
-	isUsersEmpty, err := isTableEmpty("users")
-	if err != nil {
-		return err
+	if IsPostgres() {
+		return withPostgresSchemaMigrationLock(sqlDB, bootstrap)
 	}
-
-	if err := initUser(); err != nil {
-		return err
-	}
-	return runSeeders(isUsersEmpty)
+	return bootstrap()
 }
 
 func envInt(key string, def int) int {
