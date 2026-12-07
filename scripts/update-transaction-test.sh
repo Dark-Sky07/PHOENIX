@@ -97,22 +97,33 @@ for raw in sys.argv[1:]:
     name = Path(raw).name
     require = lambda needle: (_ for _ in ()).throw(SystemExit(f"{name}: missing runtime prerequisite guard: {needle}")) if needle not in text else None
     require("verify_runtime_prerequisites() {")
-    require("install_base\nif ! verify_runtime_prerequisites; then")
-    require("local required_commands=(curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk sudo)")
+    require("if ! install_base; then")
+    require("if ! verify_runtime_prerequisites; then")
+    require("local required_commands=(bash curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk python3 sudo)")
+    require("python3 sudo")
     require("command -v psql")
     require("command -v pg_dump")
     require("command -v pg_restore")
     require("ensure_pg_client || {")
+    require("command -v psql > /dev/null 2>&1 && command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1")
+    require("read_xray_api_port() {")
     require("verify_started_panel_runtime() {")
     require("if ! verify_started_panel_runtime; then")
+    require('port="$(read_xray_api_port "$config_path" 2>/dev/null || true)"')
     require("Verified Xray API listener on 127.0.0.1:${port}.")
+    require("Xray API/config did not become ready within 60 seconds")
+    require("if ! ${xui_folder}/x-ui migrate; then")
+    require("if ! config_after_install; then")
     # Compatibility updates from an old management script reach the new
     # installer first. That route must delegate before its legacy rm path.
     require('if [[ -f "${xui_folder}/x-ui" && "${PHOENIX_FORCE_INSTALL:-0}" != "1" ]]; then')
     require('phoenix_raw_fetch "$update_tmp" update.sh')
     if text.index('phoenix_raw_fetch "$update_tmp" update.sh') >= text.index('# Stop x-ui service and remove old resources'):
         raise SystemExit(f"{name}: legacy installer removes a live tree before updater handoff")
-    # The verification pass must happen before any daemon-specific installer.
+    # Base package installation must succeed before its verification pass, and
+    # the verification pass must happen before any daemon-specific installer.
+    if text.index("if ! install_base; then") >= text.index("if ! verify_runtime_prerequisites; then"):
+        raise SystemExit(f"{name}: base package installation must run before verification")
     if text.index("if ! verify_runtime_prerequisites; then") >= text.index("if ! install_openvpn; then"):
         raise SystemExit(f"{name}: prerequisite check must run before daemon installers")
 print("installer runtime prerequisite static checks passed")
@@ -125,7 +136,8 @@ import sys
 text = Path(sys.argv[1]).read_text()
 for needle in (
     "verify_runtime_prerequisites() {",
-    "install_base\nif ! verify_runtime_prerequisites; then",
+    "if ! install_base; then",
+    "local required_commands=(bash curl tar unzip openssl crontab ip ss sysctl sha256sum mktemp find grep sed awk python3 sudo)",
     "ensure_pg_client() {",
     "command -v psql",
     "command -v pg_dump",
@@ -171,3 +183,6 @@ PY
 # manager. Static ordering checks alone cannot catch a platform-specific
 # systemctl no-op being treated as a transactional activation failure.
 bash "${root_dir}/scripts/update-runtime-safety-test.sh"
+
+# Executes the legacy APT source recovery function against a disposable source tree.
+bash "${root_dir}/scripts/apt-source-recovery-test.sh"

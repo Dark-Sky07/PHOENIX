@@ -18,6 +18,7 @@ on:
       - "phoenix.sh"
       - "x-ui.sh"
       - ".nvmrc"
+      - "Dockerfile"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/docker.yml"
@@ -37,6 +38,7 @@ on:
       - "phoenix.sh"
       - "x-ui.sh"
       - ".nvmrc"
+      - "Dockerfile"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/docker.yml"
@@ -53,6 +55,10 @@ jobs:
         run: bash scripts/update-transaction-test.sh
       - name: Verify automatic first-admin provisioning
         run: bash scripts/installer-bootstrap-test.sh
+      - name: Verify full uninstall and stale-state cleanup guards
+        run: bash scripts/uninstall-contract-test.sh
+      - name: Verify Docker release build contract
+        run: python3 scripts/docker-release-contract-test.py
       - name: Verify backup-first counter-incident reconciliation guards
         run: bash scripts/reconcile-counter-incident-test.sh
       - name: Verify paired installer and management scripts
@@ -103,6 +109,47 @@ jobs:
           print(f'::error title=go-test-output::{output}')
           PYLOG
           exit 1
+
+  native-sidecar-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the pinned managed sing-box release variant
+        shell: bash
+        run: |
+          set -o pipefail
+          if scripts/build-singbox-sidecar.sh /tmp/phoenix-sing-box 2>&1 | tee /tmp/singbox-sidecar-build.log; then
+            exit 0
+          fi
+          python3 - <<'PYLOG'
+          from pathlib import Path
+          output = Path('/tmp/singbox-sidecar-build.log').read_text(errors='replace')[-4000:]
+          output = output.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
+          print(f'::error title=sing-box-sidecar-build-output::{output}')
+          PYLOG
+          exit 1
+      - name: Check every rendered managed-native protocol against the bundle
+        env:
+          PHOENIX_SING_BOX_BINARY: /tmp/phoenix-sing-box
+        run: go test ./internal/singbox -run '^TestRenderedConfigChecksWithBundledSingBox$' -count=1 -v
+
+  native-sidecar-windows-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Native listeners are deliberately disabled on Windows, but the panel
+      # itself ships for Windows and must keep the sidecar package compilable.
+      - name: Cross-compile the native sidecar package for Windows
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /tmp/phoenix-singbox-windows.test.exe ./internal/singbox
+
   openvpn-config-parser:
     runs-on: ubuntu-latest
     steps:

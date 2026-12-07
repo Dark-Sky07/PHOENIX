@@ -262,6 +262,8 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/sw.js", controller.ServePWAServiceWorker)
 	g.POST("/api/payment/webhook", controller.HandlePublicPaymentWebhook)
 	g.GET("/api/checkout/info", controller.HandlePublicCheckoutInfo)
+	// Phase D customer portal stays outside the operator panel session boundary.
+	controller.NewCustomerPortalController(g)
 	g.POST("/api/checkout/order", controller.HandlePublicCheckoutOrder)
 	g.GET("/api/checkout/status", controller.HandlePublicCheckoutStatus)
 	g.GET("/api/reseller-signup/info", controller.HandlePublicResellerSignupInfo)
@@ -271,6 +273,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/api/reseller-deposit/status", controller.HandlePublicResellerDepositStatus)
 	// Anonymous public pages: SPA shells without the /panel login gate.
 	g.GET("/panel/checkout", controller.PublicPanelSPA)
+	g.GET("/panel/portal", controller.PublicPanelSPA)
 	g.GET("/panel/reseller-signup", controller.PublicPanelSPA)
 	g.GET("/panel/reseller-deposit", controller.PublicPanelSPA)
 	s.api = controller.NewAPIController(g)
@@ -372,6 +375,12 @@ func (s *Server) startTask(restartXray bool) {
 	s.cron.AddJob("@every 5s", pppVPNJob)
 	go pppVPNJob.Run()
 
+	// AnyTLS, Naive and ShadowTLS are served by the bundled sing-box sidecar.
+	// The job owns both lifecycle reconciliation and its journaled accounting.
+	nativeSidecarJob := job.SharedNativeSidecarJob()
+	s.cron.AddJob("@every 5s", nativeSidecarJob)
+	go nativeSidecarJob.Run()
+
 	// check client ips from log file every 10 sec
 	s.cron.AddJob("@every 10s", job.NewCheckClientIpJob())
 
@@ -398,6 +407,24 @@ func (s *Server) startTask(restartXray bool) {
 
 	// Reseller quota/expiry in-panel notifications (once per episode)
 	s.cron.AddJob("@every 10m", job.NewResellerNotifyJob())
+
+	// Paid customer orders are claimed durably before provisioning. Ambiguous
+	// runtime/database outcomes deliberately remain for operator reconciliation
+	// instead of being retried as a duplicate client creation.
+	s.cron.AddFunc("@every 30s", func() {
+		if err := (service.ShopProductService{}).ProcessDueFulfillments(20); err != nil {
+			logger.Warning("process shop fulfillments failed:", err)
+		}
+	})
+
+	// Customer notification delivery is a durable, bounded outbox. It remains
+	// dormant until an administrator configures one of the fixed channel adapters
+	// and a customer verifies an endpoint.
+	s.cron.AddFunc("@every 30s", func() {
+		if err := (service.NotifierService{}).ProcessDue(50); err != nil {
+			logger.Warning("process customer notifications failed:", err)
+		}
+	})
 
 	// Durable, signed webhook deliveries. This worker only handles events an
 	// administrator explicitly subscribed to; it does no outbound work on a
@@ -599,6 +626,10 @@ func (s *Server) stop(stopXray bool, stopTgBot bool) error {
 		}
 		if err := job.NewTuicJob().StopAndFlushTraffic(); err != nil {
 			logger.Warning("persist final TUIC traffic on shutdown failed:", err)
+			err2 = common.Combine(err2, err)
+		}
+		if err := job.SharedNativeSidecarJob().FlushBeforeStop(); err != nil {
+			logger.Warning("persist final native sidecar traffic on shutdown failed:", err)
 			err2 = common.Combine(err2, err)
 		}
 		if err := s.xrayService.StopXray(); err != nil && !strings.Contains(err.Error(), "xray is not running") {

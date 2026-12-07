@@ -21,6 +21,8 @@ const ReconciliationPage = lazy(() => import('@/pages/resellers/ReconciliationPa
 const CheckoutPage = lazy(() => import('@/pages/checkout/CheckoutPage'));
 const ResellerSignupPage = lazy(() => import('@/pages/checkout/ResellerSignupPage'));
 const ResellerDepositPage = lazy(() => import('@/pages/checkout/ResellerDepositPage'));
+const CustomerPortalPage = lazy(() => import('@/pages/portal/CustomerPortalPage'));
+const CommercialPage = lazy(() => import('@/pages/commercial/CommercialPage'));
 
 function withSuspense(node: React.ReactNode) {
   return <Suspense fallback={null}>{node}</Suspense>;
@@ -93,6 +95,10 @@ export const appRoutes: RouteObject[] = [
         element: <AdminOnly>{withSuspense(<ResellersPage />)}</AdminOnly>,
       },
       {
+        path: 'commercial',
+        element: <AdminOnly>{withSuspense(<CommercialPage />)}</AdminOnly>,
+      },
+      {
         path: 'resellers/reconciliation',
         element: <AdminOnly>{withSuspense(<ReconciliationPage />)}</AdminOnly>,
       },
@@ -109,6 +115,12 @@ export const appRoutes: RouteObject[] = [
         element: <ResellerOnly>{withSuspense(<ResellerRenewalsPage />)}</ResellerOnly>,
       },
     ],
+  },
+  {
+    // Customer commercial portal has its own opaque cookie and never enters the
+    // admin/reseller PanelLayout authentication boundary.
+    path: 'portal',
+    element: withSuspense(<CustomerPortalPage />),
   },
   {
     // Public client checkout: opened from a signed per-client link

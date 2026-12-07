@@ -56,10 +56,6 @@ for raw in sys.argv[1:]:
         "guard_orphaned_panel_state() {",
         "PHOENIX_RECOVER_ORPHANED_INSTALL=1",
         "if ! guard_orphaned_panel_state; then",
-        "PHOENIX_ORPHANED_STATE_RECOVERY=1",
-        "prepare_reinstall_runtime() {",
-        'if [[ "${PHOENIX_ORPHANED_STATE_RECOVERY:-0}" == "1" ]]; then',
-        "XUI_BIN_FOLDER|XUI_MAIN_FOLDER",
         "show_runtime_failure_diagnostics() {",
         "journalctl -u x-ui.service -n 80 --no-pager",
         "show_runtime_failure_diagnostics",
@@ -70,15 +66,35 @@ for raw in sys.argv[1:]:
     download = text.index("# Download resources", guard)
     if guard >= download:
         raise SystemExit(f"{name}: residual-state guard runs after download/install work")
-    prepare = text.index("prepare_reinstall_runtime", guard)
-    if not guard < prepare < download:
-        raise SystemExit(f"{name}: runtime repair does not run after recovery guard and before extraction")
     if text.index("show_runtime_failure_diagnostics") >= text.index("if ! verify_started_panel_runtime; then"):
         raise SystemExit(f"{name}: runtime diagnostics are not available before runtime verification")
 print("installer stale-state and runtime diagnostic checks passed")
 PY
 
-python3 - "${root_dir}/internal/xray/process.go" "${root_dir}/main.go" <<'PY'
+python3 - "${root_dir}/install-phoenix.sh" "${root_dir}/install.sh" <<'PYCHECK'
+from pathlib import Path
+import sys
+
+for raw in sys.argv[1:]:
+    text = Path(raw).read_text()
+    name = Path(raw).name
+    for needle in (
+        "PHOENIX_ORPHANED_STATE_RECOVERY=1",
+        "prepare_reinstall_runtime() {",
+        "XUI_BIN_FOLDER|XUI_MAIN_FOLDER",
+        'if [[ "${PHOENIX_ORPHANED_STATE_RECOVERY:-0}" == "1" ]]; then',
+    ):
+        if needle not in text:
+            raise SystemExit(f"{name}: missing runtime recovery repair: {needle}")
+    guard = text.index("if ! guard_orphaned_panel_state; then")
+    prepare = text.index("prepare_reinstall_runtime", guard)
+    download = text.index("# Download resources", guard)
+    if not guard < prepare < download:
+        raise SystemExit(f"{name}: runtime repair does not run after recovery guard and before extraction")
+print("installer stale-runtime recovery checks passed")
+PYCHECK
+
+python3 - "${root_dir}/internal/xray/process.go" "${root_dir}/main.go" <<'PYCHECK'
 from pathlib import Path
 import sys
 
@@ -90,8 +106,6 @@ for needle in (
 ):
     if needle not in process:
         raise SystemExit(f"process.go: missing Xray binary validation: {needle}")
-if '"github.com/Dark-Sky07/phoenix/internal/xray"' not in main:
-    raise SystemExit("main.go: missing Xray runtime validation import")
 marker = 'if err := xray.ValidateBinary(); err != nil {'
 if marker not in main:
     raise SystemExit("main.go: panel starts before validating its managed Xray runtime")
@@ -100,4 +114,4 @@ if main.index(marker) > main.index("server = web.NewServer()"):
 if "os.Exit(23)" not in main[main.index(marker):main.index("server = web.NewServer()")]:
     raise SystemExit("main.go: invalid managed Xray runtime can enter a systemd restart loop")
 print("managed Xray binary validation checks passed")
-PY
+PYCHECK

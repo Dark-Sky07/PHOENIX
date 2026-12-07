@@ -193,8 +193,8 @@ func withResellerAllocationLock(handler gin.HandlerFunc) gin.HandlerFunc {
 
 // withResellerMetadataMutationLock serializes account configuration and
 // inbound-ownership mutations without treating an unrelated pending Xray poll
-// as a reason to reject them. These handlers do not allocate/release quota,
-// change balances, or delete traffic evidence.
+// marker as a reason to reject them. These handlers do not allocate/release
+// client quota, change balances, or delete traffic evidence.
 func withResellerMetadataMutationLock(handler gin.HandlerFunc) gin.HandlerFunc {
 	return withResellerMutationLock(service.LockResellerMetadataMutation, handler)
 }
