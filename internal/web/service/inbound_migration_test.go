@@ -10,6 +10,22 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/xray"
 )
 
+// TestMigrationRequirements_AllowsFreshInstall verifies that a fresh panel
+// without any user inbounds completes the installer migration successfully.
+// GORM treats Save on an empty slice as an error, but no write is required.
+func TestMigrationRequirements_AllowsFreshInstall(t *testing.T) {
+	dbDir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dbDir)
+	if err := database.InitDB(filepath.Join(dbDir, "x-ui.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	if err := (&InboundService{}).MigrationRequirements(); err != nil {
+		t.Fatalf("MigrationRequirements on an empty inbound set: %v", err)
+	}
+}
+
 // TestMigrationRequirements_BackfillsClientTrafficsWithMultiDomainInbound guards the
 // PostgreSQL fix where the externalProxy detection query (executed via .Scan) errored on
 // json_extract and rolled back the whole transaction — including the client_traffics

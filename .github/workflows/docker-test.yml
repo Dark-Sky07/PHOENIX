@@ -32,8 +32,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # Tag releases set PANEL_VERSION, which changes the linker path.
+          # Exercise that exact branch here so a green non-release build cannot
+          # mask a Docker publish failure.
           if docker buildx build --progress=plain \
             --platform linux/amd64,linux/arm64/v8,linux/arm/v7,linux/arm/v6,linux/386 \
+            --build-arg PANEL_VERSION=v0.0.0-phoenix \
             . 2>&1 | tee /tmp/docker-build.log; then
             exit 0
           fi

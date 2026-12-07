@@ -1,0 +1,215 @@
+.native-protocol-panel .ant-card-head {
+  min-height: 66px;
+}
+
+.native-protocol-panel .ant-card-head-title {
+  padding-block: 12px;
+}
+
+.native-protocol-panel .ant-card-extra {
+  padding-block: 12px;
+}
+
+.native-protocol-panel .ant-card-body {
+  padding: 4px 18px 14px;
+}
+
+.native-protocol-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.native-protocol-title-icon,
+.native-protocol-runtime-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.native-protocol-title-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  color: var(--phoenix-primary);
+  background: color-mix(in srgb, var(--phoenix-primary) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--phoenix-primary) 22%, transparent);
+  font-size: 17px;
+}
+
+.native-protocol-title-copy {
+  display: block;
+  margin-top: 2px;
+  color: var(--phoenix-text);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.native-protocol-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.native-protocol-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.native-protocol-runtime-icon {
+  width: 30px;
+  height: 30px;
+  margin-top: 1px;
+  border-radius: 10px;
+  color: var(--phoenix-warning);
+  background: color-mix(in srgb, var(--phoenix-warning) 13%, transparent);
+}
+
+.native-protocol-runtime-icon.is-running {
+  color: var(--phoenix-success);
+  background: color-mix(in srgb, var(--phoenix-success) 13%, transparent);
+}
+
+.native-protocol-runtime-icon.is-error {
+  color: var(--phoenix-error);
+  background: color-mix(in srgb, var(--phoenix-error) 12%, transparent);
+}
+
+.native-protocol-runtime-icon.is-unknown {
+  color: var(--phoenix-text-3);
+  background: var(--phoenix-surface-muted);
+}
+
+.native-protocol-summary p {
+  margin: 1px 0 5px;
+  color: var(--phoenix-text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.native-protocol-managed-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--phoenix-text-3);
+  font-size: 11.5px;
+}
+
+.native-protocol-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.native-protocol-tags span {
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--phoenix-primary) 20%, transparent);
+  border-radius: 999px;
+  color: var(--phoenix-primary);
+  background: color-mix(in srgb, var(--phoenix-primary) 7%, transparent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.native-protocol-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--phoenix-border);
+  border-radius: 12px;
+}
+
+.native-protocol-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--phoenix-surface-muted);
+}
+
+.native-protocol-stat + .native-protocol-stat {
+  border-inline-start: 1px solid var(--phoenix-border);
+}
+
+.native-protocol-stat span {
+  color: var(--phoenix-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.native-protocol-stat strong {
+  color: var(--phoenix-text);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.native-protocol-error {
+  margin: 0;
+}
+
+.native-protocol-error-message {
+  display: block;
+  max-height: 88px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.native-protocol-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+  color: var(--phoenix-text-3);
+  font-size: 12px;
+}
+
+.native-protocol-footer-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.native-protocol-last-reconciled {
+  color: var(--phoenix-text-3);
+  font-size: 11px;
+}
+
+.native-protocol-footer .ant-btn-link {
+  padding-inline: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  .native-protocol-panel .ant-card-body {
+    padding-inline: 12px;
+  }
+
+  .native-protocol-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .native-protocol-stat + .native-protocol-stat {
+    border-top: 1px solid var(--phoenix-border);
+    border-inline-start: 0;
+  }
+
+  .native-protocol-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+}

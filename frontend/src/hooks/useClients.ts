@@ -42,6 +42,8 @@ interface SubSettings {
   subJsonEnable: boolean;
   subClashURI: string;
   subClashEnable: boolean;
+  subSingboxURI: string;
+  subSingboxEnable: boolean;
 }
 
 export interface ClientQueryParams {
@@ -291,6 +293,8 @@ export function useClients() {
     subJsonEnable: !!defaults.subJsonEnable,
     subClashURI: (defaults.subClashURI as string) || '',
     subClashEnable: !!defaults.subClashEnable,
+    subSingboxURI: (defaults.subSingboxURI as string) || '',
+    subSingboxEnable: !!defaults.subSingboxEnable,
   }), [
     defaults.subEnable,
     defaults.subURI,
@@ -298,6 +302,8 @@ export function useClients() {
     defaults.subJsonEnable,
     defaults.subClashURI,
     defaults.subClashEnable,
+    defaults.subSingboxURI,
+    defaults.subSingboxEnable,
   ]);
 
   const ipLimitEnable = !!defaults.ipLimitEnable;

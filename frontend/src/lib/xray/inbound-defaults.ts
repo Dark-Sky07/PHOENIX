@@ -9,6 +9,7 @@ import {
 } from '@/schemas/protocols/inbound/masque';
 import type { MixedInboundSettings } from '@/schemas/protocols/inbound/mixed';
 import type { MtprotoInboundSettings } from '@/schemas/protocols/inbound/mtproto';
+import type { AnyTLSInboundSettings, NaiveInboundSettings, ShadowTLSInboundSettings, NativeInboundClient } from '@/schemas/protocols/inbound/native';
 import type { OpenvpnInboundSettings } from '@/schemas/protocols/inbound/openvpn';
 import type { L2tpInboundSettings } from '@/schemas/protocols/inbound/l2tp';
 import type { SstpInboundSettings } from '@/schemas/protocols/inbound/sstp';
@@ -142,6 +143,38 @@ export function createDefaultHysteriaClient(seed: HysteriaClientSeed = {}): Hyst
 // schema defaults already applied — no class instance, no XrayCommonClass.
 // Callers (form modals via Step 4, InboundsPage clone via Step 5) call
 // these instead of the legacy `Inbound.Settings.getSettings(protocol)`.
+
+export interface NativeInboundClientSeed {
+  email?: string;
+  password?: string;
+  enable?: boolean;
+}
+
+export function createDefaultNativeInboundClient(seed: NativeInboundClientSeed = {}): NativeInboundClient {
+  return {
+    email: seed.email ?? RandomUtil.randomLowerAndNum(10),
+    password: seed.password ?? RandomUtil.randomSeq(24),
+    enable: seed.enable ?? true,
+  };
+}
+
+export function createDefaultAnyTLSInboundSettings(
+  client: NativeInboundClientSeed = {},
+): AnyTLSInboundSettings {
+  return { certificate: { source: 'panel' }, clients: [createDefaultNativeInboundClient(client)] };
+}
+
+export function createDefaultNaiveInboundSettings(
+  client: NativeInboundClientSeed = {},
+): NaiveInboundSettings {
+  return { certificate: { source: 'panel' }, network: 'tcp', clients: [createDefaultNativeInboundClient(client)] };
+}
+
+export function createDefaultShadowTLSInboundSettings(
+  client: NativeInboundClientSeed = {},
+): ShadowTLSInboundSettings {
+  return { coverCertificate: { source: 'panel' }, version: 3, clients: [createDefaultNativeInboundClient(client)] };
+}
 
 export function createDefaultVlessInboundSettings(): VlessInboundSettings {
   return {
@@ -441,7 +474,10 @@ export type AnyInboundSettings =
   | SstpInboundSettings
   | PptpInboundSettings
   | MasqueInboundSettings
-  | TuicInboundSettings;
+  | TuicInboundSettings
+  | AnyTLSInboundSettings
+  | NaiveInboundSettings
+  | ShadowTLSInboundSettings;
 
 export function createDefaultMasqueInboundSettings(): MasqueInboundSettings {
   return { clients: [], address: [...MASQUE_DEFAULT_ADDRESS_POOL] };
@@ -467,6 +503,9 @@ export function createDefaultInboundSettings(protocol: string): AnyInboundSettin
     case 'pptp':        return createDefaultPptpInboundSettings();
     case 'masque':      return createDefaultMasqueInboundSettings();
     case 'tuic':        return createDefaultTuicInboundSettings();
+    case 'anytls':      return createDefaultAnyTLSInboundSettings();
+    case 'naive':       return createDefaultNaiveInboundSettings();
+    case 'shadowtls':   return createDefaultShadowTLSInboundSettings();
     default:            return null;
   }
 }

@@ -75,6 +75,7 @@ const BulkDetachInboundsModal = lazy(() => import('./BulkDetachInboundsModal'));
 const ClientTransferModal = lazy(() => import('./ClientTransferModal'));
 import { emptyFilters, activeFilterCount } from './filters';
 import type { ClientFilters } from './filters';
+import { buildClientExportRequest } from './clientTransfer';
 import './ClientsPage.css';
 
 const FILTER_STATE_KEY = 'clientsFilterState';
@@ -450,11 +451,13 @@ export default function ClientsPage() {
     }
   }
 
-  async function onExport() {
-    const msg = await HttpUtil.get('/panel/api/clients/export');
+  async function onExport(selection?: string[]) {
+    const request = buildClientExportRequest(selection);
+    const msg = await HttpUtil.get(request.url);
     if (!msg.success || !msg.obj) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    FileManager.downloadTextFile(JSON.stringify(msg.obj, null, 2), `phoenix-clients-${stamp}.json`, { type: 'application/json' });
+    const name = request.emails.length > 0 ? 'phoenix-selected-clients' : 'phoenix-clients';
+    FileManager.downloadTextFile(JSON.stringify(msg.obj, null, 2), `${name}-${stamp}.json`, { type: 'application/json' });
   }
 
   function onAdd() {
@@ -985,6 +988,13 @@ export default function ClientsPage() {
                               >
                                 {t('pages.clients.selectedCount', { count: selectedRowKeys.length })}
                               </Tag>
+                              <Button
+                                aria-label={t('pages.clients.exportSelected', 'Export selected')}
+                                icon={<DownloadOutlined />}
+                                onClick={() => onExport([...selectedRowKeys])}
+                              >
+                                {!isMobile && t('pages.clients.exportSelected', 'Export selected')}
+                              </Button>
                               <Button icon={<UsergroupAddOutlined />} onClick={() => setBulkAttachOpen(true)}>
                                 {!isMobile && t('pages.clients.attach')}
                               </Button>
@@ -1006,7 +1016,7 @@ export default function ClientsPage() {
                           <Button icon={<UploadOutlined />} onClick={() => setTransferOpen(true)}>
                             {!isMobile && t('pages.clients.import', 'Import')}
                           </Button>
-                          <Button icon={<DownloadOutlined />} onClick={onExport}>
+                          <Button icon={<DownloadOutlined />} onClick={() => onExport()}>
                             {!isMobile && t('pages.clients.export', 'Export')}
                           </Button>
                           <Dropdown

@@ -19,6 +19,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/l2tp"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
+	"github.com/Dark-Sky07/phoenix/internal/singbox"
 	"github.com/Dark-Sky07/phoenix/internal/tuic"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	"github.com/Dark-Sky07/phoenix/internal/util/random"
@@ -116,10 +117,15 @@ func listenIsInternalOnly(listen string) bool {
 // without this guard every duplicate became a duplicate profile in the
 // output (#5134). Link generation keys purely on (inbound, email), so
 // same-email entries are pure duplicates and dropping them is lossless.
+//
+// Managed sing-box inbounds deliberately persist a closed credential-only
+// settings.clients shape. Subscription/quota metadata belongs to the linked
+// canonical client record, not that sidecar payload, so native protocols need
+// a small join here before the normal subscription filter is applied.
 func (s *SubService) matchingClients(inbound *model.Inbound, subId string) []model.Client {
-	clients, err := s.inboundService.GetClients(inbound)
+	clients, err := s.subscriptionClients(inbound)
 	if err != nil {
-		logger.Error("SubService - GetClients: Unable to get clients from inbound")
+		logger.Error("SubService - subscription clients:", err)
 		return nil
 	}
 	var out []model.Client
@@ -136,6 +142,43 @@ func (s *SubService) matchingClients(inbound *model.Inbound, subId string) []mod
 		out = append(out, client)
 	}
 	return out
+}
+
+// subscriptionClients projects native sidecar credentials onto their linked
+// canonical records. The sidecar settings remain the authoritative source of
+// a native password and enable bit; canonical metadata supplies subId, quotas,
+// ownership and device limits. Generic Xray-backed inbounds keep their legacy
+// settings-backed behavior unchanged.
+func (s *SubService) subscriptionClients(inbound *model.Inbound) ([]model.Client, error) {
+	if inbound == nil || !singbox.IsNative(inbound.Protocol) {
+		return s.inboundService.GetClients(inbound)
+	}
+	settings, err := singbox.ParseSettings(inbound.Protocol, inbound.Settings)
+	if err != nil {
+		return nil, err
+	}
+	linked, err := s.inboundService.GetLinkedClients(inbound.Id)
+	if err != nil {
+		return nil, err
+	}
+	byEmail := make(map[string]model.Client, len(linked))
+	for _, client := range linked {
+		byEmail[strings.ToLower(strings.TrimSpace(client.Email))] = client
+	}
+	clients := make([]model.Client, 0, len(settings.Clients))
+	for _, credential := range settings.Clients {
+		client, ok := byEmail[strings.ToLower(credential.Email)]
+		if !ok {
+			// A credential without a canonical relation cannot have a
+			// subscription or quota. Do not leak it into a subscription.
+			continue
+		}
+		client.Email = credential.Email
+		client.Password = credential.Password
+		client.Enable = client.Enable && credential.Enable
+		clients = append(clients, client)
+	}
+	return clients, nil
 }
 
 // GetSubs retrieves subscription links for a given subscription ID and host.
@@ -172,10 +215,18 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, []string, int
 		}
 		s.projectThroughFallbackMaster(inbound)
 		for _, client := range clients {
+			link := s.GetLink(inbound, client.Email)
+			// ShadowTLS intentionally has no standalone URI: its encrypted
+			// payload needs a chained Shadowsocks outbound. It is represented
+			// safely in the sing-box subscription only, never as a misleading
+			// one-line text profile.
+			if strings.TrimSpace(link) == "" {
+				continue
+			}
 			if client.Enable {
 				hasEnabledClient = true
 			}
-			result = append(result, s.GetLink(inbound, client.Email))
+			result = append(result, link)
 			emails = append(emails, client.Email)
 			seenEmails[client.Email] = struct{}{}
 		}
@@ -364,7 +415,7 @@ func (s *SubService) getInboundsBySubId(subId string) ([]*model.Inbound, error) 
 		JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id
 		JOIN clients ON clients.id = client_inbounds.client_id
 		WHERE
-			inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','amneziawg','masque','tuic')
+			inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','amneziawg','masque','tuic','anytls','naive','shadowtls')
 			AND clients.sub_id = ? AND inbounds.enable = ?
 	)`, subId, true).Order("sub_sort_index ASC").Order("id ASC").Find(&inbounds).Error
 	if err != nil {
@@ -600,8 +651,73 @@ func (s *SubService) GetLink(inbound *model.Inbound, email string) string {
 		return s.genAmneziaWGLink(inbound, email)
 	case model.TUIC:
 		return s.genTuicLink(inbound, email)
+	case model.AnyTLS:
+		return s.genAnyTLSLink(inbound, email)
+	case model.Naive:
+		return s.genNaiveLink(inbound, email)
+	case model.ShadowTLS:
+		// A ShadowTLS transport is only usable with the companion
+		// Shadowsocks payload outbound. See SubSingboxService for the
+		// atomic two-outbound representation.
+		return ""
 	}
 	return ""
+}
+
+func nativeCredentialForEmail(inbound *model.Inbound, email string) (singbox.Client, bool) {
+	if inbound == nil || !singbox.IsNative(inbound.Protocol) {
+		return singbox.Client{}, false
+	}
+	settings, err := singbox.ParseSettings(inbound.Protocol, inbound.Settings)
+	if err != nil {
+		return singbox.Client{}, false
+	}
+	for _, client := range settings.Clients {
+		if strings.EqualFold(client.Email, email) {
+			return client, true
+		}
+	}
+	return singbox.Client{}, false
+}
+
+// genAnyTLSLink emits the portable AnyTLS URI understood by v2rayN and
+// compatible clients. Certificate selection stays server-side; the URI uses
+// the advertised host as its TLS name by default, so it contains no private
+// panel certificate paths or implementation-only sidecar settings.
+func (s *SubService) genAnyTLSLink(inbound *model.Inbound, email string) string {
+	if inbound == nil || inbound.Protocol != model.AnyTLS {
+		return ""
+	}
+	client, ok := nativeCredentialForEmail(inbound, email)
+	if !ok || !client.Enable {
+		return ""
+	}
+	link := fmt.Sprintf("anytls://%s@%s", encodeUserinfo(client.Password), joinHostPort(s.resolveInboundAddress(inbound), inbound.Port))
+	return buildLinkWithParams(link, nil, s.genRemark(inbound, client.Email, ""))
+}
+
+// genNaiveLink emits the v2rayN-compatible Naive URI. Userinfo is escaped
+// independently before joining with ':': parsers split raw userinfo first,
+// then percent-decode each side, which preserves email addresses and passwords
+// that contain ':' or '@'. Naive TCP maps to HTTPS and UDP maps to QUIC.
+func (s *SubService) genNaiveLink(inbound *model.Inbound, email string) string {
+	if inbound == nil || inbound.Protocol != model.Naive {
+		return ""
+	}
+	client, ok := nativeCredentialForEmail(inbound, email)
+	if !ok || !client.Enable {
+		return ""
+	}
+	settings, err := singbox.ParseSettings(inbound.Protocol, inbound.Settings)
+	if err != nil {
+		return ""
+	}
+	scheme := "naive+https"
+	if settings.Network == "udp" {
+		scheme = "naive+quic"
+	}
+	link := fmt.Sprintf("%s://%s:%s@%s", scheme, encodeUserinfo(client.Email), encodeUserinfo(client.Password), joinHostPort(s.resolveInboundAddress(inbound), inbound.Port))
+	return buildLinkWithParams(link, nil, s.genRemark(inbound, client.Email, ""))
 }
 
 func joinHostPort(host string, port int) string {
