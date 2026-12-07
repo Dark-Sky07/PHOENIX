@@ -61,7 +61,7 @@ export const sections: readonly Section[] = [
     id: 'authentication',
     title: 'Authentication',
     description:
-      'Two authentication modes are supported. UI sessions use a cookie set by the login endpoint. Programmatic clients (bots, scripts, remote panels) authenticate with a Bearer token taken from Settings → Security → API Token. Both work for every endpoint under /panel/api/*.',
+      'Two authentication modes are supported. UI sessions use a cookie set by the login endpoint. Programmatic clients (bots, scripts, remote panels) authenticate with a Bearer token taken from Settings → Security → API Token. Both work for routine endpoints under /panel/api/*. High-impact operations deliberately require an interactive superadmin browser session and refuse Bearer tokens: API-token/admin-account management, certificate issuance, database export or restore, external backups, audit-log erasure, accounting reconciliation repair, and OpenVPN revocation.',
     endpoints: [
       {
         method: 'POST',
@@ -97,6 +97,136 @@ export const sections: readonly Section[] = [
         summary: 'Returns whether 2FA is enabled on the panel — used by the login page to decide whether to show the OTP field.',
         response: '{\n  "success": true,\n  "obj": false\n}',
       },
+    ],
+  },
+
+  {
+    id: 'customer-portal',
+    title: 'Customer Portal foundation',
+    description: 'The public customer portal has a separate opaque cookie and account store; it never accepts panel or reseller sessions. Passwords are bcrypt hashes, sessions are server-side digest records, and logout needs the one-time CSRF value returned at login or registration.',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/api/portal/catalog',
+        summary: 'List active, fixed-price customer products. Product availability is curated by the panel; responses contain no administrator or template secrets.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/register',
+        summary: 'Create a separate customer account and start a portal session. Requires an email and a 12–128 character password. The response returns a CSRF token only to the newly authenticated browser.',
+        body: '{\n  "email": "customer@example.com",\n  "password": "a-long-unique-password"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/login',
+        summary: 'Authenticate a customer account and issue the portal-only HttpOnly cookie. Invalid credentials are deliberately indistinguishable.',
+        body: '{\n  "email": "customer@example.com",\n  "password": "a-long-unique-password"\n}',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/me',
+        summary: 'Return the logged-in customer identity and rotate a fresh portal CSRF token after a page reload. It does not expose password hashes, panel authority, or service secrets.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/orders',
+        summary: 'Create a fixed-price order for one active catalogue product. Requires the portal session, same-origin request and X-Phoenix-Customer-CSRF. The response contains only the payment handoff details and immutable customer order ID.',
+        body: '{\n  "productId": 1\n}',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/orders',
+        summary: 'List the authenticated customer’s own recent orders and fulfillment state. No other customer order can be queried through this endpoint.',
+      },
+      { method: 'GET', path: '/api/portal/receipts', summary: 'List the authenticated customer’s payment receipts. Receipts are payment evidence, not tax invoices, and never expose another customer’s data.' },
+      { method: 'GET', path: '/api/portal/support', summary: 'List only the authenticated customer’s support threads.' },
+      { method: 'POST', path: '/api/portal/support', summary: 'Open a customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.', body: '{\n  "subject": "Need help",\n  "message": "Please help with my service."\n}' },
+      { method: 'GET', path: '/api/portal/support/:id', summary: 'Read one support thread only when it belongs to the current customer.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/api/portal/support/:id/reply', summary: 'Reply to an open customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.', params: [{ name: 'id', in: 'path', type: 'integer' }], body: '{\n  "message": "Thank you."\n}' },
+      {
+        method: 'GET',
+        path: '/api/portal/services',
+        summary: 'List only the authenticated customer’s provisioned services and their non-secret lifecycle state. Connection credentials are deliberately absent.',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/services/:id/links',
+        summary: 'Reveal connection links only for one active service owned by the authenticated customer. These links are credentials: do not share or store them in notifications.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Customer service ID.' }],
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/notifications/endpoints',
+        summary: 'List only the current customer’s notification destinations. Encrypted addresses and verification secrets are never returned.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints',
+        summary: 'Add a disabled Email, Telegram chat ID, or E.164 SMS destination and queue a short-lived verification proof. Requires the customer CSRF header and same-origin request.',
+        body: '{\n  "channel": "email",\n  "address": "customer@example.com"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints/:id/verify',
+        summary: 'Confirm control of a destination using its six-digit, 15-minute verification proof. Five invalid attempts expire the proof.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Notification destination ID.' }],
+        body: '{\n  "code": "123456"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints/:id/delete',
+        summary: 'Remove one customer-owned notification destination and its delivery history. Requires the customer CSRF header and same-origin request.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Notification destination ID.' }],
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/notifications/deliveries',
+        summary: 'List delivery state for the current customer only. Notification bodies and destination addresses are intentionally not exposed.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/logout',
+        summary: 'Revoke the active portal session. Requires X-Phoenix-Customer-CSRF and rejects a mismatched Origin header.',
+        params: [{ name: 'X-Phoenix-Customer-CSRF', in: 'header', type: 'string', desc: 'CSRF token returned during portal login or registration.' }],
+      },
+    ],
+  },
+
+
+  {
+    id: 'commercial-admin',
+    title: 'Commercial administration',
+    description: 'Administrator control plane for the curated customer catalogue, fulfillment review, fixed notifier adapters, and signed declarative addon catalog. Mutations require an interactive superadmin browser session; notifier credentials are encrypted and never returned.',
+    endpoints: [
+      { method: 'GET', path: '/panel/api/commercial/products', summary: 'List all customer shop products, including inactive products.' },
+      { method: 'POST', path: '/panel/api/commercial/products', summary: 'Create a fixed-price customer product from a reviewed template. Interactive superadmin required.', body: '{\n  "slug": "starter-30",\n  "name": "Starter",\n  "templateId": 1,\n  "currency": "USD",\n  "amountMinor": 1299,\n  "active": true\n}' },
+      { method: 'POST', path: '/panel/api/commercial/products/:id', summary: 'Update one curated product. Existing orders retain their immutable snapshot. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/orders', summary: 'List customer shop order operations without exposing snapshots or customer session data.' },
+      { method: 'GET', path: '/panel/api/commercial/fulfillment/issues', summary: 'List orders whose runtime/SQL provisioning outcome requires operator reconciliation.' },
+      { method: 'GET', path: '/panel/api/commercial/notifier/providers', summary: 'List fixed Email, Telegram, and SMS adapter state. Secrets are never returned.' },
+      { method: 'POST', path: '/panel/api/commercial/notifier/providers/:channel', summary: 'Configure one closed notifier adapter (email SMTP TLS/STARTTLS, Telegram Bot API, or Twilio SMS). Recent interactive superadmin authentication required.', params: [{ name: 'channel', in: 'path', type: 'string', desc: 'email, telegram, or sms.' }] },
+      { method: 'GET', path: '/panel/api/commercial/addons/publishers', summary: 'List curated addon publisher trust anchors.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/publishers', summary: 'Register a publisher Ed25519 public key. Private keys are never accepted. Interactive superadmin required.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/publishers/:id/enabled', summary: 'Explicitly approve or revoke a publisher before releases are accepted. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/addons/releases', summary: 'List signed declarative addon releases; executable artifacts and URLs are not part of the model.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/releases', summary: 'Publish a canonical signed declarative addon manifest from an approved publisher. Interactive superadmin required.' },
+      { method: 'GET', path: '/panel/api/commercial/addons/installations', summary: 'List explicit addon approval records.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/releases/:id/installation', summary: 'Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/support', summary: 'List customer support-thread metadata for operator triage.' },
+      { method: 'GET', path: '/panel/api/commercial/support/:id', summary: 'Read one customer support conversation before responding. Interactive superadmin required; customer message content is never sent through notifier deliveries.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/panel/api/commercial/support/:id/reply', summary: 'Reply to a customer support thread and queue a generic portal notification. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/panel/api/commercial/support/:id/close', summary: 'Close a customer support thread. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+    ],
+  },
+
+  {
+    id: 'bootstrap-security',
+    title: 'Bootstrap and session security',
+    description: 'Fresh panels have no shared credential. The local operator reads the short-lived setup token from the protected server file and enters it in the setup form. Setup tokens are never returned by an API or placed in a URL.',
+    endpoints: [
+      { method: 'GET', path: '/setup', summary: 'Render the first-administrator setup form only while no administrator exists.' },
+      { method: 'POST', path: '/setup', summary: 'Atomically consume the one-time local setup token and create the first superadmin. The form accepts token, username, password, and confirmPassword.' },
+      { method: 'POST', path: '/reauth', summary: 'Reconfirm the current browser session with password and, when enabled, TOTP or a single-use recovery code. Renews the short recent-authentication proof; bearer tokens are refused.' },
     ],
   },
 
@@ -205,6 +335,39 @@ export const sections: readonly Section[] = [
         params: [
           { name: 'data', in: 'body (form)', type: 'string', desc: 'JSON-encoded inbound payload.' },
         ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/inbounds/verifiedNodeSnapshot',
+        summary: 'Experimental signed node snapshot for a separately provisioned bearer-token sender stream. Fails closed on incomplete local data; does not poll the runtime or prove historical completeness.',
+        params: [{ name: 'challenge', in: 'body (json)', type: 'string', desc: 'Base64 unpredictable 32-byte challenge, echoed in the signed snapshot.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/inbounds/trafficReadiness',
+        summary: 'Experimental authenticated readiness challenge for an already registered global snapshot receiver. Does not activate a sender or attest reconciliation.',
+        params: [
+          { name: 'version', in: 'body (json)', type: 'integer', desc: 'Protocol version, currently 1.' },
+          { name: 'sender', in: 'body (json)', type: 'string', desc: 'Registered sender identity.' },
+          { name: 'generation', in: 'body (json)', type: 'string', desc: 'Registered generation.' },
+          { name: 'nonce', in: 'body (json)', type: 'string', desc: 'Base64 unpredictable 32-byte challenge.' },
+          { name: 'mac', in: 'body (json)', type: 'string', desc: 'Base64 token-derived challenge HMAC.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": { "challenge": {}, "lastSequence": 0, "mac": "base64" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/inbounds/pushVerifiedClientTraffics',
+        summary: 'Experimental ordered global snapshot receiver. Requires a bearer token bound to a pre-provisioned sender and generation; the current legacy endpoint is not protected by this route.',
+        params: [
+          { name: 'version', in: 'body (json)', type: 'integer', desc: 'Envelope protocol version, currently 1.' },
+          { name: 'sender', in: 'body (json)', type: 'string', desc: 'Registered sender identity.' },
+          { name: 'generation', in: 'body (json)', type: 'string', desc: 'Registered sender generation.' },
+          { name: 'sequence', in: 'body (json)', type: 'integer', desc: 'Durably reserved, strictly increasing sequence.' },
+          { name: 'snapshot', in: 'body (json)', type: 'string', desc: 'Base64 of the exact JSON traffic array bytes.' },
+          { name: 'mac', in: 'body (json)', type: 'string', desc: 'Base64 HMAC of the envelope using the token-derived key.' },
+        ],
+        response: '{\n  "success": true\n}',
       },
       {
         method: 'POST',
@@ -319,12 +482,12 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/server/getDb',
-        summary: 'Stream the SQLite database file as an attachment. Use as a manual backup.',
+        summary: 'Stream the database backup as an attachment. Requires an interactive superadmin browser session; Bearer tokens are refused.',
       },
       {
         method: 'GET',
         path: '/panel/api/server/getMigration',
-        summary: 'Stream a cross-engine migration file as an attachment: a .dump (SQL text) on SQLite, or a .db SQLite database built from the live data on PostgreSQL.',
+        summary: 'Stream a cross-engine migration file as an attachment: a .dump (SQL text) on SQLite, or a .db SQLite database built from live PostgreSQL data. Requires an interactive superadmin browser session; Bearer tokens are refused.',
       },
       {
         method: 'GET',
@@ -424,6 +587,26 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/server/stopPPPVPNService',
+        summary: 'Stop all managed SSTP/PPTP daemons and hold reconciliation until the service is started again.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/startPPPVPNService',
+        summary: 'Resume managed SSTP/PPTP reconciliation and reconcile enabled inbounds immediately.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/restartPPPVPNService',
+        summary: 'Stop and start the managed SSTP/PPTP daemons using the current inbound configuration.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/updatePPPVPNService',
+        summary: 'Resume SSTP/PPTP reconciliation and apply the current inbound configuration.',
+      },
+      {
+        method: 'POST',
         path: '/panel/api/server/installXray/:version',
         summary: 'Download, verify, and install the latest compatible Xray-core release; failed updates roll back automatically.',
         params: [
@@ -501,7 +684,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/server/importDB',
-        summary: 'Restore the panel DB from an uploaded SQLite file (multipart form, field name "db"). The panel restarts after restore. Destructive.',
+        summary: 'Restore the panel DB from an uploaded SQLite file (multipart form, field name "db"). The panel restarts after restore. Destructive and restricted to an interactive superadmin browser session; Bearer tokens are refused.',
         params: [
           { name: 'db', in: 'body (multipart)', type: 'file', desc: 'SQLite database file to upload.' },
         ],
@@ -550,7 +733,10 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/clients/export',
-        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Resellers receive only their assigned clients and inbounds; traffic counters and database IDs are excluded.',
+        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Repeat email to export only an exact selected set; unknown, blank, or reseller-out-of-scope selections are rejected instead of being silently omitted. Without email, exports every authorized client. Traffic counters and database IDs are excluded.',
+        params: [
+          { name: 'email', in: 'query', type: 'string', optional: true, desc: 'Repeat for each client email to export, for example ?email=alice&email=bob. Omit for the full authorized scope; selected values are normalized case-insensitively and must all exist in the caller scope.' },
+        ],
         response: '{\n  "format": "phoenix-client-transfer",\n  "version": 1,\n  "exportedAt": "2026-01-01T00:00:00Z",\n  "clients": []\n}',
       },
       {
@@ -570,6 +756,7 @@ export const sections: readonly Section[] = [
           { name: 'search', in: 'query', type: 'string', desc: 'Case-insensitive substring match on email / subId / comment.' },
           { name: 'filter', in: 'query', type: 'string', desc: 'Status bucket: online | active | deactive | depleted | expiring.' },
           { name: 'protocol', in: 'query', type: 'string', desc: 'Match clients attached to at least one inbound of this protocol (vless, vmess, trojan, shadowsocks, ...).' },
+          { name: 'reseller', in: 'query', type: 'string', optional: true, desc: 'Admin-only comma-separated reseller IDs. Matches only explicit reseller-client ownership mappings, never inbound assignment.' },
           { name: 'sort', in: 'query', type: 'string', desc: 'Sort key: enable | email | inboundIds | traffic | remaining | expiryTime.' },
           { name: 'order', in: 'query', type: 'string', desc: 'ascend or descend.' },
         ],
@@ -593,6 +780,7 @@ export const sections: readonly Section[] = [
         params: [
           { name: 'client', in: 'body (json)', type: 'object', desc: 'Client fields: email, subId, id (uuid), password, auth, flow, totalGB, expiryTime, limitIp, tgId (numeric Telegram user ID, 0 = none), comment, enable.' },
           { name: 'inboundIds', in: 'body (json)', type: 'integer[]', desc: 'Inbound IDs to attach the client to. At least one required.' },
+          { name: 'salePrice', in: 'body (json)', type: 'object', optional: true, desc: 'For reseller-created clients: optional self-declared {amountMinor, currency}; non-negative integer minor units and a supported currency code. Not payment verification.' },
         ],
         body: '{\n  "client": {\n    "email": "alice@example.com",\n    "totalGB": 53687091200,\n    "expiryTime": 1735689600000,\n    "tgId": 0,\n    "limitIp": 0,\n    "enable": true\n  },\n  "inboundIds": [3, 5]\n}',
         response: '{\n  "success": true,\n  "msg": "Client added"\n}',
@@ -649,7 +837,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/clients/resetAllTraffics',
-        summary: 'Reset the up/down counters for every client globally. Quotas and expiry are not affected. Triggers an Xray restart if any counter actually moved.',
+        summary: 'Admin only; reseller requests are temporarily rejected to protect usage accounting. Reset the up/down counters for every client globally. Quotas and expiry are not affected. Triggers an Xray restart if any counter actually moved.',
         response: '{\n  "success": true\n}',
       },
       {
@@ -718,7 +906,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/clients/bulkResetTraffic',
-        summary: 'Zero up/down counters for many clients in one call. Loops the single-reset path so each client is re-enabled across its attached inbounds and pushed to Xray/remote nodes. Returns the count of successfully reset clients.',
+        summary: 'Admin only; reseller requests are temporarily rejected to protect usage accounting. Zero up/down counters for many clients in one call. Loops the single-reset path so each client is re-enabled across its attached inbounds and pushed to Xray/remote nodes. Returns the count of successfully reset clients.',
         body: '{\n  "emails": ["alice", "bob"]\n}',
         response: '{\n  "success": true,\n  "obj": {\n    "affected": 2\n  }\n}',
       },
@@ -761,7 +949,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/clients/resetTraffic/:email',
-        summary: 'Zero out a single client’s up/down counters. Re-enables the client across every attached inbound and pushes the change to Xray (or the remote node) so depleted users can connect again immediately.',
+        summary: 'Admin only; reseller requests are temporarily rejected to protect usage accounting. Zero out a single client’s up/down counters. Re-enables the client across every attached inbound and pushes the change to Xray (or the remote node) so depleted users can connect again immediately.',
         params: [
           { name: 'email', in: 'path', type: 'string', desc: 'Client email.' },
         ],
@@ -769,7 +957,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/clients/updateTraffic/:email',
-        summary: 'Manually adjust a client’s upload + download counters. Useful for migrations from external accounting systems.',
+        summary: 'Admin only; reseller requests are temporarily rejected to protect usage accounting. Manually adjust a client’s upload + download counters. Useful for migrations from external accounting systems.',
         params: [
           { name: 'email', in: 'path', type: 'string', desc: 'Client email.' },
         ],
@@ -911,6 +1099,67 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/nodes/nodeSnapshot/producer',
+        summary: 'Stage a token-bound node snapshot producer. Interactive superadmin only; requires reconciliation confirmation and never resets existing state.',
+        params: [
+          { name: 'tokenId', in: 'body (json)', type: 'integer', desc: 'Full-scope API token ID on this node.' },
+          { name: 'reconciled', in: 'body (json)', type: 'boolean', desc: 'Confirm manual accounting and migration review.' },
+        ],
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/nodes/nodeSnapshot/producer/:tokenId',
+        summary: 'Read the existing node snapshot producer identity and generation without revealing a token. Interactive superadmin only.',
+        params: [{ name: 'tokenId', in: 'path', type: 'integer', desc: 'Producer API token ID.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/nodeSnapshot/receiver/:id',
+        summary: 'Probe a fresh nonce-bound signed snapshot, then register a node receiver and disable legacy sync. Interactive superadmin only; failures do not fall back. Does not lift quota blocks.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Local node ID.' },
+          { name: 'sender', in: 'body (json)', type: 'string', desc: 'Producer GUID transferred securely.' },
+          { name: 'generation', in: 'body (json)', type: 'string', desc: 'Producer generation transferred securely.' },
+          { name: 'reconciled', in: 'body (json)', type: 'boolean', desc: 'Confirm manual accounting and migration review.' },
+        ],
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/nodes/trafficSnapshot/sender/:id',
+        summary: 'Read a provisioned sender identity, generation and last reserved sequence. Interactive superadmin session only; no token secret is returned.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Local node ID.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/trafficSnapshot/sender/:id',
+        summary: 'Experimental: register a new verified snapshot sender for a node. Interactive superadmin session only; reconciled must be true. This stages the identity without enabling verified mode; it never resets an existing sequence.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Local node ID; must use HTTPS with standard TLS verification.' },
+          { name: 'reconciled', in: 'body (json)', type: 'boolean', desc: 'Confirm manual accounting and rollout review.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/trafficSnapshot/sender/:id/activate',
+        summary: 'Activate a staged sender after a fresh authenticated receiver readiness check. Interactive superadmin only; readiness does not establish accounting completeness or secure incoming snapshots.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Local node ID.' },
+          { name: 'reconciled', in: 'body (json)', type: 'boolean', desc: 'Confirm manual accounting and rollout review.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/trafficSnapshot/receiver',
+        summary: 'Experimental: register a verified snapshot receiver, binding an existing API token to the sender and generation. Interactive superadmin session only; existing streams cannot be replaced or reset.',
+        params: [
+          { name: 'tokenId', in: 'body (json)', type: 'integer', desc: 'Existing enabled, unexpired full-scope API token ID.' },
+          { name: 'sender', in: 'body (json)', type: 'string', desc: 'Reconciled sender panel GUID.' },
+          { name: 'generation', in: 'body (json)', type: 'string', desc: 'Generation supplied by the sender over a secure channel.' },
+          { name: 'reconciled', in: 'body (json)', type: 'boolean', desc: 'Confirm manual accounting and rollout review.' },
+        ],
+      },
+      {
+        method: 'POST',
         path: '/panel/api/nodes/add',
         summary: 'Register a new remote node. Provide its URL, apiToken, and optional remark / allowPrivateAddress flag.',
         body:
@@ -999,7 +1248,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/backuptotgbot',
-        summary: 'Send a fresh DB backup to every Telegram chat configured as an admin recipient. No body, no params.',
+        summary: 'Send a fresh DB backup to every Telegram chat configured as an admin recipient. No body, no params. Requires an interactive superadmin browser session; Bearer tokens are refused.',
       },
     ],
   },
@@ -1008,7 +1257,7 @@ export const sections: readonly Section[] = [
     id: 'settings',
     title: 'Settings',
     description:
-      'Panel configuration and user credentials. All endpoints live under /panel/api/setting and require a logged-in session or Bearer token.',
+      'Panel configuration and user credentials. Standard endpoints accept a logged-in session or Bearer token. API-token management, panel-admin management, certificate issuance, cloud-backup execution, and audit-log erasure require an interactive superadmin browser session and refuse Bearer tokens.',
     endpoints: [
       {
         method: 'POST',
@@ -1056,18 +1305,18 @@ export const sections: readonly Section[] = [
     id: 'api-tokens',
     title: 'API Tokens',
     description:
-      'Manage Bearer tokens used for programmatic auth (bots, central panels acting on this node, CI). Each token has a unique name and an enabled flag — disable to revoke without deleting, delete to revoke permanently. Tokens are stored as SHA-256 hashes and the plaintext is returned only once, in the create response — it cannot be retrieved afterwards, so copy it then. Send one as <code>Authorization: Bearer &lt;token&gt;</code> on any /panel/api/* request — the token is a full-admin credential.',
+      'Manage Bearer tokens used for programmatic auth (bots, central panels acting on this node, CI). Each token has a unique name and an enabled flag — disable to revoke without deleting, delete to revoke permanently. Tokens are stored as SHA-256 hashes and the plaintext is returned only once, in the create response — it cannot be retrieved afterwards, so copy it then. A full-scope token can automate standard panel API operations, but it cannot access browser-session-only high-impact operations or manage API tokens/admin accounts itself.',
     endpoints: [
       {
         method: 'GET',
         path: '/panel/api/setting/apiTokens',
-        summary: 'List every API token, enabled or not. The token value is never returned — only metadata.',
+        summary: 'List every API token, enabled or not. The token value is never returned — only metadata. Requires an interactive superadmin browser session; Bearer tokens are refused.',
         response: '{\n  "success": true,\n  "obj": [\n    {\n      "id": 1,\n      "name": "default",\n      "enabled": true,\n      "createdAt": 1736000000\n    }\n  ]\n}',
       },
       {
         method: 'POST',
         path: '/panel/api/setting/apiTokens/create',
-        summary: 'Mint a new API token. Name must be unique and 1-64 characters; the token string is server-generated and returned only in this response — it is stored hashed and cannot be retrieved later.',
+        summary: 'Mint a new API token. Name must be unique and 1-64 characters; the token string is server-generated and returned only in this response — it is stored hashed and cannot be retrieved later. Requires an interactive superadmin browser session plus a recent password confirmation; Bearer tokens are refused.',
         params: [
           { name: 'name', in: 'body', type: 'string', desc: 'Human-readable label, e.g. "central-panel-a".' },
         ],
@@ -1078,7 +1327,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/setting/apiTokens/delete/:id',
-        summary: 'Permanently delete a token. Any caller using it stops authenticating immediately.',
+        summary: 'Permanently delete a token. Any caller using it stops authenticating immediately. Requires an interactive superadmin browser session plus a recent password confirmation; Bearer tokens are refused.',
         params: [
           { name: 'id', in: 'path', type: 'number', desc: 'Token row ID.' },
         ],
@@ -1087,7 +1336,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/setting/apiTokens/setEnabled/:id',
-        summary: 'Toggle a token enabled/disabled without deleting it. Disabled tokens are rejected by checkAPIAuth on the next request.',
+        summary: 'Toggle a token enabled/disabled without deleting it. Disabled tokens are rejected by checkAPIAuth on the next request. Requires an interactive superadmin browser session plus a recent password confirmation; Bearer tokens are refused.',
         params: [
           { name: 'id', in: 'path', type: 'number', desc: 'Token row ID.' },
           { name: 'enabled', in: 'body', type: 'boolean', desc: 'New enabled state.' },
@@ -1104,7 +1353,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/setting/cert/issue',
-        summary: "Issue a Let's Encrypt (RFC 8555 HTTP-01 on port 80, auto-renewed daily) or 1-year self-signed certificate and optionally apply its paths to the panel.",
+        summary: "Issue a Let's Encrypt (RFC 8555 HTTP-01 on port 80, auto-renewed daily) or 1-year self-signed certificate and optionally apply its paths to the panel. Requires an interactive superadmin browser session; Bearer tokens are refused.",
         params: [
           { name: 'domain', in: 'body', type: 'string', desc: 'Hostname (or IP for self-signed) to issue for.' },
           { name: 'email', in: 'body', type: 'string', optional: true, desc: 'Optional ACME contact email.' },
@@ -1123,7 +1372,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/setting/cloudBackup/run',
-        summary: 'Immediately upload a database snapshot to the configured S3 / Cloudflare R2 / MinIO or WebDAV cloud storage and apply retention cleanup.',
+        summary: 'Immediately upload a database snapshot to the configured S3 / Cloudflare R2 / MinIO or WebDAV cloud storage and apply retention cleanup. Requires an interactive superadmin browser session; Bearer tokens are refused.',
         response: '{\n  "success": true,\n  "obj": {\n    "key": "phoenix-backups/x-ui-backup-20261019-120000.db"\n  }\n}',
       },
       {
@@ -1135,7 +1384,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/setting/auditLogs/clear',
-        summary: 'Clear all recorded security audit log entries.',
+        summary: 'Clear all recorded security audit log entries. Requires an interactive superadmin browser session; Bearer tokens are refused.',
         response: '{\n  "success": true\n}',
       },
     ],
@@ -1399,9 +1648,25 @@ export const sections: readonly Section[] = [
         method: 'GET',
         path: '/panel/api/resellers/list',
         summary:
-          'Every reseller with its live usage snapshot: inbound/client counts, allocated and consumed traffic and quota flags.',
+          'Every reseller with its live usage snapshot: inbound/client counts, allocated and consumed traffic and quota flags. Read-only views include a warnings array when reconciliation is needed; quota decisions still fail closed.',
         response:
           '{\n  "success": true,\n  "obj": [\n    {\n      "reseller": { "id": 1, "username": "reseller1", "trafficLimit": 1099511627776, "clientLimit": 100, "clientLimit": 100 },\n      "inboundCount": 2,\n      "clientCount": 12,\n      "usedTraffic": 10737418240,\n      "allocatedTraffic": 549755813888\n    }\n  ]\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/resellers/reconciliation',
+        summary:
+          'Admin-only operational snapshot: counter incidents, in-flight poll markers, fallback files, traffic journals, dangling reseller client mappings and Xray API reachability. Read-only; never clears evidence.',
+        response:
+          '{\n  "success": true,\n  "obj": {\n    "available": true,\n    "danglingMappings": [],\n    "dbIncidents": [],\n    "inFlightPolls": [],\n    "fallbackFiles": [],\n    "xrayApi": { "port": 62789, "reachable": true },\n    "warnings": []\n  }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/resellers/reconciliation/repair',
+        summary:
+          'Interactive-superadmin-only, backup-first repair. Bearer tokens are refused. Dry-run by default; body { "confirm": "RECONCILE_COUNTER_INCIDENTS", "dryRun": false } archives dangling mappings and marker files before deleting them. Traffic journals are never cleared and no service is stopped or restarted.',
+        response:
+          '{\n  "success": true,\n  "obj": { "dryRun": false, "backupDir": "/etc/x-ui/reconciliation-backups/20261126-220000.000", "archivedMappings": 1, "clearedIncidents": 1, "clearedPolls": 0, "movedFallbackFiles": 1 }\n}',
       },
       {
         method: 'GET',
@@ -1433,9 +1698,61 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/resellers/report/:id/sales',
+        summary: 'Recorded account creations, initial traffic and self-declared prices by UTC period. Amounts are exact decimal strings in currency minor units; unknown historical prices are counted separately. Declarations are not verified payments.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' },
+          { name: 'period', in: 'query', type: 'string', optional: true, desc: 'daily, monthly or yearly.' },
+          { name: 'from', in: 'query', type: 'integer', optional: true, desc: 'Inclusive Unix milliseconds.' },
+          { name: 'to', in: 'query', type: 'integer', optional: true, desc: 'Exclusive Unix milliseconds.' },
+        ],
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/resellers/report/:id/sales/export',
+        summary: 'Export the recorded account creation report as CSV; accepts the same filters as the sales report.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/resellers/report/:id/sales/history',
+        summary: 'List the latest 500 manually recorded historical sales, with their source reference and actor.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/resellers/report/:id/sales/history',
+        summary: 'Administrator-only append of a historical sale. Records are self-reported, not verified payments. Reference must be unique for the reseller; check against recorded sales before importing.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' },
+          { name: 'reference', in: 'body (json)', type: 'string', desc: 'Unique source reference.' },
+          { name: 'source', in: 'body (json)', type: 'string', desc: 'Evidence or source description.' },
+          { name: 'email', in: 'body (json)', type: 'string' },
+          { name: 'soldAt', in: 'body (json)', type: 'integer', desc: 'Sale time in Unix milliseconds, not in the future.' },
+          { name: 'trafficBytes', in: 'body (json)', type: 'integer', desc: 'Initial traffic allocation in bytes.' },
+          { name: 'amountMinor', in: 'body (json)', type: 'integer', optional: true, desc: 'Declared amount in currency minor units; omit for unknown.' },
+          { name: 'currency', in: 'body (json)', type: 'string', optional: true, desc: 'Currency code when an amount is supplied.' },
+        ],
+      },
+      {
+        method: 'GET',
         path: '/panel/api/resellers/export',
         summary:
           'Download the full resellers list with live usage numbers as CSV (UTF-8 with BOM; one row per reseller).',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/resellers/transfer/:id',
+        summary:
+          'Export one reseller as a versioned portable JSON transfer. Current exports include sanitized, complete definitions for the reseller’s assigned inbounds plus explicitly assigned client configurations/attachments, so they can be restored on a new server. Reseller passwords, sessions, Telegram links, traffic counters, and payment or ledger history are intentionally excluded.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/resellers/transfer/import',
+        summary:
+          'Import a portable reseller JSON transfer. Current V3 files safely create missing inbound definitions under the importing administrator so they are visible in the destination panel, restore selected-reseller client/global/archive usage exactly, reuse only an identical destination inbound, and reject accounting or configuration conflicts instead of overwriting destination state. V1 and V2 files remain supported; V1 requires matching destination inbounds and older files cannot restore usage they did not contain. A new reseller gets a generated password returned once; existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or attachments outside the transferred inbound set.',
+        params: [{ name: 'transfer', in: 'body (json)', type: 'object', desc: 'A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id.' }],
       },
       {
         method: 'POST',
@@ -1615,6 +1932,21 @@ export const sections: readonly Section[] = [
           'Download the signed-in reseller own client report as CSV (UTF-8 with BOM, CRLF rows, RFC 4180 quoting; traffic in binary GB).',
       },
       {
+        method: 'GET',
+        path: '/panel/api/reseller/sales',
+        summary: 'The signed-in reseller’s recorded account creations and initial traffic by UTC period.',
+        params: [
+          { name: 'period', in: 'query', type: 'string', optional: true, desc: 'daily, monthly or yearly.' },
+          { name: 'from', in: 'query', type: 'integer', optional: true, desc: 'Inclusive Unix milliseconds.' },
+          { name: 'to', in: 'query', type: 'integer', optional: true, desc: 'Exclusive Unix milliseconds.' },
+        ],
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/reseller/sales/export',
+        summary: 'Export the signed-in reseller’s account creation report as CSV; accepts the same filters as the sales report.',
+      },
+      {
         method: 'POST',
         path: '/panel/api/reseller/password',
         summary:
@@ -1791,23 +2123,23 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/setting/admins',
-        summary: 'List all panel admin accounts and their RBAC roles/permissions (owner only).',
+        summary: 'List all panel admin accounts and their RBAC roles/permissions (interactive superadmin browser session only; Bearer tokens are refused).',
       },
       {
         method: 'POST',
         path: '/panel/api/setting/admins/create',
-        summary: 'Create a new panel admin account with an RBAC role and granular permissions (owner only).',
+        summary: 'Create a new panel admin account with an RBAC role and granular permissions. Requires an interactive superadmin browser session plus a recent password confirmation; Bearer tokens are refused.',
       },
       {
         method: 'POST',
         path: '/panel/api/setting/admins/update/:id',
-        summary: 'Update a panel admin account RBAC role, permissions, or status (owner only).',
+        summary: 'Update a panel admin account RBAC role, permissions, or status. Requires an interactive superadmin browser session plus a recent password confirmation; Bearer tokens are refused.',
         params: [{ name: 'id', in: 'path', type: 'integer' }],
       },
       {
         method: 'POST',
         path: '/panel/api/setting/admins/delete/:id',
-        summary: 'Delete a secondary panel admin account (owner only).',
+        summary: 'Delete a secondary panel admin account. Requires an interactive superadmin browser session plus a recent password confirmation; Bearer tokens are refused.',
         params: [{ name: 'id', in: 'path', type: 'integer' }],
       },
     ],
@@ -1905,6 +2237,106 @@ export const sections: readonly Section[] = [
         ],
         response: '{ "success": true, "obj": "pending" }',
       },
+    ],
+  },
+
+  {
+    id: 'openvpn',
+    title: 'OpenVPN revocation',
+    description: 'Explicit superadmin revocation of an OpenVPN client. The endpoint removes the current certificate fingerprint from the daemon allowlist and kills managed sessions after validating their numeric client IDs. It does not prove final traffic or release quota.',
+    endpoints: [
+      {
+        method: 'POST',
+        path: '/panel/api/openvpn/revoke',
+        summary: 'Revoke one client on every managed OpenVPN daemon generation. Requires an interactive superadmin browser session plus a recent password confirmation; Bearer tokens are refused. A conflict response means the operation is incomplete and quota must not be released.',
+        params: [
+          { name: 'email', in: 'body (json)', type: 'string', desc: 'Client certificate CN (email).' },
+        ],
+        body: '{ "email": "alice@example.com" }',
+        response: '{ "success": true, "msg": "authorization revoked and current sessions confirmed terminated; verify final usage before quota changes" }',
+        errorResponse: '{ "success": false, "msg": "revocation incomplete; verify sessions and accounting before releasing quota" }',
+      },
+    ],
+  },
+
+  {
+    id: 'security-operations',
+    title: 'Sessions, recovery codes, and webhooks',
+    description: 'All endpoints in this section require an interactive superadmin browser session and reject API bearer tokens. Mutating endpoints additionally require a password-confirmed recent authentication (valid for 10 minutes); call POST /reauth first when necessary.',
+    endpoints: [
+      { method: 'GET', path: '/panel/api/setting/sessions', summary: 'List the current administrator’s tracked browser sessions. Legacy pre-upgrade cookies remain valid until normal expiry but are not retroactively listed.' },
+      { method: 'POST', path: '/panel/api/setting/sessions/revoke/:id', summary: 'Revoke one tracked browser session immediately.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/setting/recoveryCodes/regenerate', summary: 'Invalidate unused recovery codes and return ten new high-entropy codes once. Only hashes are stored.' },
+      { method: 'GET', path: '/panel/api/setting/webhooks', summary: 'List configured webhook destinations without exposing signing secrets.' },
+      { method: 'POST', path: '/panel/api/setting/webhooks/create', summary: 'Create an HTTPS-only, SSRF-checked webhook subscription. The HMAC signing secret is returned once and stored encrypted.', body: '{ "name": "security-events", "url": "https://events.example.com/phoenix", "events": ["security.login.success", "audit.mutation"] }' },
+      { method: 'POST', path: '/panel/api/setting/webhooks/delete/:id', summary: 'Delete a webhook subscription and its queued deliveries.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/setting/webhooks/setEnabled/:id', summary: 'Enable or disable a webhook subscription without deleting its configuration.', params: [{ name: 'id', in: 'path', type: 'number' }, { name: 'enabled', in: 'body', type: 'boolean' }] },
+      { method: 'GET', path: '/panel/api/setting/webhooks/deliveries', summary: 'List durable webhook delivery status, attempts, HTTP response status, and redacted error information.' },
+      { method: 'POST', path: '/panel/api/setting/webhooks/deliveries/:id/replay', summary: 'Queue one durable delivery for a fresh retry.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+    ],
+  },
+
+  {
+    id: 'phase-c-fleet',
+    title: 'Phase C fleet control plane',
+    description: 'Opt-in outbound Node Agent enrollment, immutable fleet template revisions, explicit staged deployment/rollback, and provider-neutral managed tunnel contracts. Read endpoints work for authenticated administrators. Every mutation requires a recently reauthenticated interactive superadmin; copied API bearer tokens are refused. Bootstrap and rotating agent credentials are returned exactly once and are never returned by reads.',
+    endpoints: [
+      { method: 'GET', path: '/panel/api/fleet/templates', summary: 'List opt-in fleet templates and their current revisions.' },
+      { method: 'GET', path: '/panel/api/fleet/templates/:id', summary: 'Read one template with its immutable revision history and canonical desired-state documents.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/templates', summary: 'Create an enabled fleet template at immutable revision 1. The document only permits labels, inbound-sync policy, and managed-tunnel IDs.', body: '{ "name": "de-fra-edge", "description": "Frankfurt edge", "document": { "schemaVersion": 1, "labels": { "region": "de-fra" }, "node": { "inboundSyncMode": "all" }, "managedTunnelIds": [] } }' },
+      { method: 'POST', path: '/panel/api/fleet/templates/:id/disable', summary: 'Pause or resume desired-state delivery from a template without mutating its immutable revision history.', params: [{ name: 'id', in: 'path', type: 'number' }], body: '{ "enabled": false }' },
+      { method: 'POST', path: '/panel/api/fleet/templates/:id/revisions', summary: 'Append a new immutable canonical configuration revision. Creating a revision does not deploy it.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/templates/:id/deploy', summary: 'Stage one existing revision to an explicit canary/cohort list of enabled enrollments. No implicit all-node rollout occurs.', params: [{ name: 'id', in: 'path', type: 'number' }], body: '{ "revision": 2, "enrollmentIds": [4, 9] }' },
+      { method: 'POST', path: '/panel/api/fleet/templates/:id/rollback', summary: 'Explicitly target a prior immutable revision to selected enrolled agents; it uses the same safe staged machinery as deploy.', params: [{ name: 'id', in: 'path', type: 'number' }], body: '{ "revision": 1, "enrollmentIds": [4] }' },
+      { method: 'GET', path: '/panel/api/fleet/pools', summary: 'List reusable fleet cohorts, optional template bindings, and their enrollment IDs.' },
+      { method: 'POST', path: '/panel/api/fleet/pools', summary: 'Create a reusable canary or regional pool. Bind templateId to reject accidental deployments of a different template.', body: '{ "name": "fra-canary", "templateId": 2, "enrollmentIds": [4, 9], "enabled": true }' },
+      { method: 'POST', path: '/panel/api/fleet/pools/:id', summary: 'Replace a pool’s membership/binding and enabled state.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/pools/:id/delete', summary: 'Delete a fleet cohort without deleting its agents, assignments, template history, or legacy nodes.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'GET', path: '/panel/api/fleet/enrollments', summary: 'List fleet agent enrollment health, non-secret capability metadata, credential expiry, and desired/applied assignment state.' },
+      { method: 'POST', path: '/panel/api/fleet/enrollments', summary: 'Create a one-time outbound Agent bootstrap enrollment. Optionally link it to an existing legacy node without changing the node transport. The bootstrap token is returned once.', body: '{ "name": "fra-agent-1", "nodeId": 3 }' },
+      { method: 'POST', path: '/panel/api/fleet/enrollments/:id/installer', summary: 'Invalidate an unused bootstrap token and return a reviewed local installer script. The panel never dials the node, stores SSH credentials, or executes this script. The script only downloads a checksum-verified official PHOENIX release over HTTPS, enrolls once, then writes a token-free systemd unit.', params: [{ name: 'id', in: 'path', type: 'number' }], body: '{ "panelUrl": "https://panel.example.com/panel-base", "certSha256": "optional-base64-certificate-sha256" }' },
+      { method: 'POST', path: '/panel/api/fleet/enrollments/:id/update', summary: 'Queue one enrolled official-update-capable agent as an explicit initial canary. The panel pins the latest numeric official release tag and matching architecture-specific SHA-256 at queue time. A post-restart check-in must attest the pinned version before the update is verified, and a recent superadmin must explicitly review that health before selecting another agent or cohort. This route has no request body and accepts no URL, binary, version, arguments, environment, upload, or script.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/enrollments/update/cohort', summary: 'Queue a later explicit cohort of 1-5 enrolled agents after a healthy initial canary for the same pinned release was explicitly reviewed. The sole body field is the selected enrollmentIds list. All selected agents must declare the canary architecture; the panel copies only that reviewed canary’s pinned tag and SHA-256. Repeating an identical selection returns the persisted cohort and never selects or updates another agent.', body: '{ "enrollmentIds": [12, 15, 18] }' },
+      { method: 'POST', path: '/panel/api/fleet/enrollments/:id/update/recover', summary: 'Explicitly request recovery for one reachable agent from only its verified fixed local pre-update backup. The request has no body and cannot select or supply a binary, URL, artifact, path, command, arguments, environment, or script. An offline/non-booting node requires local operator recovery.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/enrollments/:id/update/review', summary: 'Record recent-superadmin review of one healthy post-restart verified or locally recovered canary. This only opens the gate for a separately selected next agent; it never starts another update.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/enrollments/:id/rotate', summary: 'Rotate a live agent credential and return the replacement once. The current agent must be updated before its next check-in.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/enrollments/:id/disable', summary: 'Disable or re-enable an enrollment. A reachable disabled agent receives a terminal response, stops managed connectors, and receives no desired state; offline nodes need local isolation.', params: [{ name: 'id', in: 'path', type: 'number' }], body: '{ "enabled": false }' },
+      { method: 'GET', path: '/panel/api/fleet/tunnels', summary: 'List provider-neutral managed tunnel endpoint contracts without exposing provider configuration.' },
+      { method: 'POST', path: '/panel/api/fleet/tunnels', summary: 'Create a managed tunnel endpoint. Target hosts are limited to localhost/private IPs and providerConfig is encrypted at rest. The built-in cloudflared adapter expects tunnelId plus Cloudflare credential JSON under credentials; the agent chooses its locally configured executable, never the panel.', body: '{ "name": "app-public", "provider": "cloudflared", "publicHostname": "app.example.com", "targetHost": "127.0.0.1", "targetPort": 3000, "protocol": "http", "providerConfig": { "tunnelId": "11111111-1111-4111-8111-111111111111", "credentials": { "AccountTag": "…", "TunnelSecret": "…", "TunnelID": "11111111-1111-4111-8111-111111111111" } }, "enabled": true }' },
+      { method: 'POST', path: '/panel/api/fleet/tunnels/:id', summary: 'Update an endpoint contract. Omit providerConfig to retain a stored encrypted provider configuration.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/fleet/tunnels/:id/delete', summary: 'Delete an unused managed tunnel endpoint contract.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+    ],
+  },
+
+  {
+    id: 'phase-b-integrations',
+    title: 'Phase B integrations',
+    description: 'DNS-01 profiles, secure Prometheus scraping, cached routing-list catalogs, and per-administrator dashboard preferences. Certificate and catalog mutations require an interactive superadmin with recent authentication; secrets are never returned after storage.',
+    endpoints: [
+      { method: 'GET', path: '/metrics', summary: 'Prometheus/OpenMetrics scrape endpoint. Send a Bearer token with legacy read/full access or granular metrics:read capability; responses expose only operational metrics.' },
+      { method: 'GET', path: '/panel/api/metrics', summary: 'Authenticated API alias for the Prometheus scrape endpoint; use basePath/metrics for normal Prometheus scrape configuration.' },
+      { method: 'GET', path: '/sso/oidc/login', summary: 'Begin standards-based OIDC Authorization Code + PKCE sign-in. Redirects the browser to the configured provider.' },
+      { method: 'GET', path: '/sso/oidc/callback', summary: 'OIDC redirect callback. Validates state, nonce, issuer, audience, expiry, and signed ID token before creating a panel session.' },
+      { method: 'GET', path: '/sso/oidc/status', summary: 'Return whether an administrator enabled generic OIDC sign-in, without exposing provider configuration.' },
+      { method: 'GET', path: '/panel/api/dashboard/preference', summary: 'Return the signed-in administrator’s dashboard layout, hidden widgets, and refresh interval.' },
+      { method: 'POST', path: '/panel/api/dashboard/preference', summary: 'Save the signed-in administrator’s dashboard layout and refresh interval. Bearer tokens are refused.', body: '{ "layout": ["resources", "services", "network", "info"], "hiddenWidgets": ["safety"], "refreshSeconds": 5 }' },
+      { method: 'GET', path: '/dashboard/preference', summary: 'Route-registration alias for the dashboard preference read endpoint; clients should use /panel/api/dashboard/preference.' },
+      { method: 'POST', path: '/dashboard/preference', summary: 'Route-registration alias for the dashboard preference write endpoint; clients should use /panel/api/dashboard/preference.' },
+      { method: 'GET', path: '/panel/api/setting/cert/dns-profiles', summary: 'List DNS-01 certificate profiles without revealing provider credentials.' },
+      { method: 'POST', path: '/panel/api/setting/cert/dns-profiles', summary: 'Create a manual or Cloudflare DNS-01 profile. Cloudflare credentials are encrypted at rest.', body: '{ "name": "wildcard", "domains": ["example.com", "*.example.com"], "provider": "cloudflare", "providerToken": "shown-once", "applyToPanel": true, "enabled": true }' },
+      { method: 'POST', path: '/panel/api/setting/cert/dns-profiles/:id', summary: 'Update a DNS-01 certificate profile. Leaving providerToken empty preserves a stored credential.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/setting/cert/dns-profiles/:id/issue', summary: 'Issue or renew a DNS-01 certificate. Manual profiles return required _acme-challenge TXT values; Cloudflare profiles complete automatically.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/setting/cert/dns-profiles/:id/complete', summary: 'After publishing returned manual DNS TXT records, verify propagation and complete the pending ACME order.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/setting/cert/dns-profiles/:id/delete', summary: 'Delete a DNS-01 certificate profile; managed certificate files are left untouched for explicit operator review.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'GET', path: '/panel/api/setting/oidc', summary: 'Return generic OIDC provider configuration without exposing the stored client secret.' },
+      { method: 'POST', path: '/panel/api/setting/oidc', summary: 'Configure or disable a standards-compliant OIDC provider, optional domain allow-list, auto-provisioning policy, and safe group-to-role mappings. Requires recent interactive superadmin authentication.' },
+      { method: 'GET', path: '/panel/api/xray/rule-sets', summary: 'List cached rule-set catalogs. Pass entries=true to include normalized, reviewable entries.' },
+      { method: 'GET', path: '/panel/api/xray/rule-sets/:id', summary: 'Read one cached routing-list catalog and its entries.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/xray/rule-sets', summary: 'Create a HTTPS-only, SSRF-protected remote domain or IP rule-set catalog.', body: '{ "name": "private-networks", "url": "https://example.com/rules.txt", "kind": "ip", "enabled": true, "refreshMinutes": 360 }' },
+      { method: 'POST', path: '/panel/api/xray/rule-sets/:id', summary: 'Update catalog metadata and refresh cadence.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/xray/rule-sets/:id/refresh', summary: 'Fetch, validate, normalize, and atomically replace the cached entries while retaining the last good cache on failure.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'DELETE', path: '/panel/api/xray/rule-sets/:id', summary: 'Delete one cached rule-set catalog.', params: [{ name: 'id', in: 'path', type: 'number' }] },
+      { method: 'POST', path: '/panel/api/xray/rule-sets/:id/del', summary: 'Axios-friendly alias for deleting one cached rule-set catalog.', params: [{ name: 'id', in: 'path', type: 'number' }] },
     ],
   },
 

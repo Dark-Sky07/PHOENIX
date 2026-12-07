@@ -14,6 +14,16 @@ import (
 	"gorm.io/gorm"
 )
 
+// localTrafficDepleted is for node status displays that have only local
+// counters. Enforcement also considers global snapshots in SQL below.
+func localTrafficDepleted(total, up, down int64) bool {
+	return up < 0 || down < 0 || (total > 0 && (up >= total || down >= total-up))
+}
+
+// Avoid overflowing up+down when deciding whether an inbound is depleted.
+// Negative stored counters are treated as corrupt and fail closed.
+const depletedInboundsCond = `((total > 0 AND (CASE WHEN up < 0 OR down < 0 OR up >= total THEN 1 WHEN down >= total - up THEN 1 ELSE 0 END) = 1) OR (expiry_time > 0 AND expiry_time <= ?))`
+
 func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error) {
 	now := time.Now().Unix() * 1000
 	needRestart := false
@@ -22,43 +32,55 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 		var tags []string
 		err := tx.Table("inbounds").
 			Select("inbounds.tag").
-			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL AND protocol NOT IN (?, ?, ?, ?)", now, true, model.OpenVPN, model.L2TP, model.SSTP, model.PPTP).
+			Where(depletedInboundsCond+" AND enable = ? AND node_id IS NULL AND protocol NOT IN ?", now, true, []model.Protocol{
+				model.OpenVPN, model.L2TP, model.SSTP, model.PPTP,
+				model.AnyTLS, model.Naive, model.ShadowTLS,
+			}).
 			Scan(&tags).Error
 		if err != nil {
 			return false, 0, err
 		}
-		s.xrayApi.Init(p.GetAPIPort())
-		for _, tag := range tags {
-			err1 := s.xrayApi.DelInbound(tag)
-			if err1 == nil {
-				logger.Debug("Inbound disabled by api:", tag)
-			} else {
-				logger.Debug("Error in disabling inbound by api:", err1)
+		if len(tags) > 0 {
+			if err := s.xrayApi.Init(p.GetAPIPort()); err != nil {
+				logger.Warning("Cannot initialize Xray API to disable inbounds:", err)
 				needRestart = true
+			} else {
+				for _, tag := range tags {
+					if err := s.xrayApi.DelInbound(tag); err != nil {
+						logger.Debug("Error in disabling inbound by api:", err)
+						needRestart = true
+					} else {
+						logger.Debug("Inbound disabled by api:", tag)
+					}
+				}
+				s.xrayApi.Close()
 			}
 		}
-		s.xrayApi.Close()
 	}
 
 	result := tx.Model(model.Inbound{}).
-		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
+		Where(depletedInboundsCond+" AND enable = ? AND node_id IS NULL", now, true).
 		Update("enable", false)
 	err := result.Error
 	count := result.RowsAffected
 	return needRestart, count, err
 }
 
-// depletedClientsCond matches clients that exhausted their quota or expired.
-// Besides the local counters it also trips on the cross-panel usage a master
-// pushed into client_global_traffics — that's what lets a node cut a client
-// whose combined usage exceeds the quota even though the local share doesn't
-// (placeholders: now).
-const depletedClientsCond = `((total > 0 AND up + down >= total)
-	OR (expiry_time > 0 AND expiry_time <= ?)
-	OR (total > 0 AND EXISTS (
-		SELECT 1 FROM client_global_traffics g
-		WHERE LOWER(TRIM(g.email)) = LOWER(TRIM(client_traffics.email)) AND g.up + g.down >= client_traffics.total
-	)))`
+// The effective usage is the per-direction maximum of local counters and all
+// master snapshots, matching overlayGlobalTraffic and reseller accounting.
+// Use subtraction rather than adding counters: PostgreSQL bigint addition can
+// overflow and SQLite may round oversized integers to float.
+const maxGlobalUp = `COALESCE((SELECT MAX(g.up) FROM client_global_traffics g WHERE LOWER(TRIM(g.email)) = LOWER(TRIM(client_traffics.email))), 0)`
+const maxGlobalDown = `COALESCE((SELECT MAX(g.down) FROM client_global_traffics g WHERE LOWER(TRIM(g.email)) = LOWER(TRIM(client_traffics.email))), 0)`
+const effectiveUp = `(CASE WHEN client_traffics.up > ` + maxGlobalUp + ` THEN client_traffics.up ELSE ` + maxGlobalUp + ` END)`
+const effectiveDown = `(CASE WHEN client_traffics.down > ` + maxGlobalDown + ` THEN client_traffics.down ELSE ` + maxGlobalDown + ` END)`
+
+// A corrupt local or upstream direction is not made safe by MAX hiding it
+// behind another snapshot. Disable the affected client even with an unlimited
+// quota; the original counters remain available for manual reconciliation.
+// CASE avoids evaluating subtraction before rejecting negative values.
+const negativeGlobalTraffic = `EXISTS (SELECT 1 FROM client_global_traffics g WHERE LOWER(TRIM(g.email)) = LOWER(TRIM(client_traffics.email)) AND (g.up < 0 OR g.down < 0))`
+const depletedClientsCond = `((CASE WHEN client_traffics.up < 0 OR client_traffics.down < 0 OR ` + negativeGlobalTraffic + ` THEN 1 WHEN total > 0 AND ` + effectiveUp + ` >= total THEN 1 WHEN total > 0 AND ` + effectiveDown + ` >= total - ` + effectiveUp + ` THEN 1 ELSE 0 END) = 1 OR (expiry_time > 0 AND expiry_time <= ?))`
 
 func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, []int, error) {
 	now := time.Now().Unix() * 1000
@@ -110,6 +132,12 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, []int,
 	localByInbound := make(map[int]map[string]struct{})
 	remoteByInbound := make(map[int][]target)
 	for _, t := range targets {
+		if isNativeProtocol(t.Protocol) {
+			// DesiredNativeInstances filters credentials against the shared
+			// traffic row. Do not rewrite the closed settings blob (or call
+			// Xray) merely because quota enforcement disabled this client.
+			continue
+		}
 		if t.NodeID == nil {
 			localTargets = append(localTargets, t)
 			if localByInbound[t.InboundID] == nil {
@@ -123,30 +151,34 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, []int,
 	}
 
 	if p != nil && len(localTargets) > 0 {
-		s.xrayApi.Init(p.GetAPIPort())
-		for _, t := range localTargets {
-			// OpenVPN and L2TP are reconciled by their host-daemon jobs, not
-			// by the Xray API. The canonical client/stat rows and settings
-			// below are the source of truth for the next daemon reconcile.
-			if t.Protocol == model.OpenVPN || t.Protocol == model.L2TP || t.Protocol == model.SSTP || t.Protocol == model.PPTP {
-				continue
+		if err := s.xrayApi.Init(p.GetAPIPort()); err != nil {
+			logger.Warning("Cannot initialize Xray API to disable clients:", err)
+			needRestart = true
+		} else {
+			for _, t := range localTargets {
+				// OpenVPN and L2TP are reconciled by their host-daemon jobs, not
+				// by the Xray API. The canonical client/stat rows and settings
+				// below are the source of truth for the next daemon reconcile.
+				if t.Protocol == model.OpenVPN || t.Protocol == model.L2TP || t.Protocol == model.SSTP || t.Protocol == model.PPTP || isNativeProtocol(t.Protocol) {
+					continue
+				}
+				err1 := s.xrayApi.RemoveUser(t.Tag, t.Email)
+				if err1 == nil {
+					logger.Debug("Client disabled by api:", t.Email)
+				} else if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", t.Email)) {
+					logger.Debug("User is already disabled. Nothing to do more...")
+				} else {
+					logger.Debug("Error in disabling client by api:", err1)
+					needRestart = true
+				}
 			}
-			err1 := s.xrayApi.RemoveUser(t.Tag, t.Email)
-			if err1 == nil {
-				logger.Debug("Client disabled by api:", t.Email)
-			} else if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", t.Email)) {
-				logger.Debug("User is already disabled. Nothing to do more...")
-			} else {
-				logger.Debug("Error in disabling client by api:", err1)
-				needRestart = true
-			}
+			s.xrayApi.Close()
 		}
-		s.xrayApi.Close()
 	}
 
 	for inboundID, emails := range localByInbound {
 		if _, _, mErr := s.markClientsDisabledInSettings(tx, inboundID, emails); mErr != nil {
-			logger.Warning("disableInvalidClients: settings.JSON sync failed for inbound", inboundID, ":", mErr)
+			return true, 0, nil, fmt.Errorf("disable client settings for inbound %d: %w", inboundID, mErr)
 		}
 	}
 
@@ -163,7 +195,7 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, []int,
 		if err := tx.Model(&model.ClientRecord{}).
 			Where("LOWER(TRIM(email)) IN ?", depletedEmails).
 			Updates(map[string]any{"enable": false, "updated_at": now}).Error; err != nil {
-			logger.Warning("disableInvalidClients update clients.enable:", err)
+			return true, 0, nil, fmt.Errorf("disable client records: %w", err)
 		}
 	}
 
@@ -204,28 +236,51 @@ func (s *InboundService) markClientsDisabledInSettings(tx *gorm.DB, inboundID in
 	snapshot := ib
 
 	settings := map[string]any{}
-	if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
+	if !json.Valid([]byte(ib.Settings)) {
+		return nil, nil, fmt.Errorf("invalid inbound settings JSON")
+	}
+	decoder := json.NewDecoder(strings.NewReader(ib.Settings))
+	decoder.UseNumber()
+	if err := decoder.Decode(&settings); err != nil {
 		return nil, nil, err
 	}
-	clients, _ := settings["clients"].([]any)
+	clients, ok := settings["clients"].([]any)
+	if !ok {
+		return nil, nil, fmt.Errorf("inbound %d has invalid clients", inboundID)
+	}
 	now := time.Now().Unix() * 1000
 	mutated := false
+	matched := make(map[string]bool, len(emails))
 	for i := range clients {
 		entry, ok := clients[i].(map[string]any)
 		if !ok {
+			return nil, nil, fmt.Errorf("inbound %d has invalid client", inboundID)
+		}
+		email, ok := entry["email"].(string)
+		if !ok || transferEmailKey(email) == "" {
+			return nil, nil, fmt.Errorf("inbound %d has client without email", inboundID)
+		}
+		key := transferEmailKey(email)
+		if _, hit := emails[key]; !hit {
 			continue
 		}
-		email, _ := entry["email"].(string)
-		if _, hit := emails[transferEmailKey(email)]; !hit {
-			continue
-		}
+		matched[key] = true
 		if cur, exists := entry["enable"].(bool); exists && !cur {
 			continue
 		}
 		entry["enable"] = false
-		entry["updated_at"] = now
+		// Native sidecar settings deliberately contain only credentials.
+		// Canonical lifecycle timestamps belong in clients, not sidecar JSON.
+		if !isNativeProtocol(ib.Protocol) {
+			entry["updated_at"] = now
+		}
 		clients[i] = entry
 		mutated = true
+	}
+	for email := range emails {
+		if !matched[email] {
+			return nil, nil, fmt.Errorf("client %q missing from inbound %d settings", email, inboundID)
+		}
 	}
 	if !mutated {
 		return &snapshot, &ib, nil
@@ -236,8 +291,16 @@ func (s *InboundService) markClientsDisabledInSettings(tx *gorm.DB, inboundID in
 		return nil, nil, marshalErr
 	}
 	ib.Settings = string(bs)
-	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).
-		Update("settings", ib.Settings).Error; err != nil {
+	if isNativeProtocol(ib.Protocol) {
+		if err := normalizeNativeInboundSettings(&ib); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).Updates(map[string]any{
+		"settings":        ib.Settings,
+		"stream_settings": ib.StreamSettings,
+		"sniffing":        ib.Sniffing,
+	}).Error; err != nil {
 		return nil, nil, err
 	}
 	return &snapshot, &ib, nil
@@ -247,6 +310,11 @@ func (s *InboundService) disableRemoteClients(tx *gorm.DB, inboundID int, emails
 	oldSnapshot, ib, err := s.markClientsDisabledInSettings(tx, inboundID, emails)
 	if err != nil {
 		return err
+	}
+	if isNativeProtocol(ib.Protocol) {
+		// Native protocols are local sidecar state and never have an Xray
+		// runtime representation, including legacy rows that still carry a node.
+		return nil
 	}
 
 	rt, err := s.runtimeFor(ib)

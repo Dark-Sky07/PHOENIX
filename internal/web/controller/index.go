@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"crypto/subtle"
 	"net/http"
 	"text/template"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/web/service/tgbot"
 	"github.com/Dark-Sky07/phoenix/internal/web/session"
 
+	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 )
 
@@ -29,6 +32,7 @@ type IndexController struct {
 	settingService  service.SettingService
 	userService     panel.UserService
 	resellerService service.ResellerService
+	oidcService     service.OIDCService
 	tgbot           tgbot.Tgbot
 }
 
@@ -46,7 +50,13 @@ func (a *IndexController) initRouter(g *gin.RouterGroup) {
 
 	g.POST("/login", middleware.CSRFMiddleware(), a.login)
 	g.POST("/logout", middleware.CSRFMiddleware(), a.logout)
+	g.POST("/reauth", middleware.CSRFMiddleware(), a.reauth)
 	g.POST("/getTwoFactorEnable", middleware.CSRFMiddleware(), a.getTwoFactorEnable)
+	// Generic OIDC uses browser redirects and PKCE. It deliberately lives
+	// outside /panel/api so no pre-existing panel session is required.
+	g.GET("/sso/oidc/login", a.oidcLogin)
+	g.GET("/sso/oidc/callback", a.oidcCallback)
+	g.GET("/sso/oidc/status", a.oidcStatus)
 }
 
 // index handles the root route, redirecting logged-in users to the panel or showing the login page.
@@ -57,6 +67,92 @@ func (a *IndexController) index(c *gin.Context) {
 		return
 	}
 	serveDistPage(c, "login.html")
+}
+
+const (
+	oidcStateKey    = "OIDC_STATE"
+	oidcNonceKey    = "OIDC_NONCE"
+	oidcVerifierKey = "OIDC_VERIFIER"
+)
+
+func (a *IndexController) oidcRedirectURI(c *gin.Context) string {
+	scheme := "http"
+	if c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	host, _ := a.settingService.GetWebDomain()
+	if host == "" {
+		host = c.Request.Host
+	}
+	basePath := c.GetString("base_path")
+	if basePath == "" {
+		basePath = "/"
+	}
+	return scheme + "://" + host + basePath + "sso/oidc/callback"
+}
+
+func (a *IndexController) oidcStatus(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	config, err := a.oidcService.GetConfig()
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": true, "obj": false})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "obj": config.Enabled})
+}
+
+func (a *IndexController) oidcLogin(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+	defer cancel()
+	begin, err := a.oidcService.Begin(ctx, a.oidcRedirectURI(c))
+	if err != nil {
+		c.String(http.StatusBadRequest, "OIDC sign-in is unavailable: %v", err)
+		return
+	}
+	s := sessions.Default(c)
+	s.Set(oidcStateKey, begin.State)
+	s.Set(oidcNonceKey, begin.Nonce)
+	s.Set(oidcVerifierKey, begin.CodeVerifier)
+	if err := s.Save(); err != nil {
+		c.String(http.StatusInternalServerError, "Unable to prepare OIDC sign-in")
+		return
+	}
+	c.Redirect(http.StatusFound, begin.AuthorizationURL)
+}
+
+func (a *IndexController) oidcCallback(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	s := sessions.Default(c)
+	expectedState, _ := s.Get(oidcStateKey).(string)
+	nonce, _ := s.Get(oidcNonceKey).(string)
+	verifier, _ := s.Get(oidcVerifierKey).(string)
+	s.Delete(oidcStateKey)
+	s.Delete(oidcNonceKey)
+	s.Delete(oidcVerifierKey)
+	_ = s.Save() // consume state even when the provider sends an error
+
+	providedState := c.Query("state")
+	if expectedState == "" || subtle.ConstantTimeCompare([]byte(expectedState), []byte(providedState)) != 1 {
+		c.String(http.StatusBadRequest, "OIDC sign-in state was invalid or expired")
+		return
+	}
+	if reason := c.Query("error"); reason != "" {
+		c.String(http.StatusUnauthorized, "OIDC provider rejected sign-in: %s", reason)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	user, err := a.oidcService.Complete(ctx, a.oidcRedirectURI(c), c.Query("code"), nonce, verifier)
+	if err != nil {
+		c.String(http.StatusUnauthorized, "OIDC sign-in failed: %v", err)
+		return
+	}
+	if err := session.SetLoginUser(c, user); err != nil {
+		c.String(http.StatusInternalServerError, "Unable to create session")
+		return
+	}
+	c.Redirect(http.StatusFound, c.GetString("base_path")+"panel/")
 }
 
 // login handles user authentication and session creation.
@@ -89,6 +185,7 @@ func (a *IndexController) login(c *gin.Context) {
 			Status:   tgbot.LoginFail,
 			Reason:   reason,
 		})
+		emitLoginWebhook(false, safeUser, remoteIP, reason)
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 		return
 	}
@@ -118,6 +215,7 @@ func (a *IndexController) login(c *gin.Context) {
 			Status:   tgbot.LoginFail,
 			Reason:   reason,
 		})
+		emitLoginWebhook(false, safeUser, remoteIP, reason)
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 		return
 	}
@@ -130,6 +228,7 @@ func (a *IndexController) login(c *gin.Context) {
 		Time:     timeStr,
 		Status:   tgbot.LoginSuccess,
 	})
+	emitLoginWebhook(true, safeUser, remoteIP, "")
 
 	if err := session.SetLoginUser(c, user); err != nil {
 		logger.Warning("Unable to save session:", err)
@@ -163,6 +262,7 @@ func (a *IndexController) loginReseller(c *gin.Context, form LoginForm, remoteIP
 			Status:   tgbot.LoginFail,
 			Reason:   reason,
 		})
+		emitLoginWebhook(false, safeUser, remoteIP, reason)
 		pureJsonMsg(c, http.StatusOK, false, err.Error())
 		return true
 	}
@@ -175,6 +275,7 @@ func (a *IndexController) loginReseller(c *gin.Context, form LoginForm, remoteIP
 		Time:     timeStr,
 		Status:   tgbot.LoginSuccess,
 	})
+	emitLoginWebhook(true, safeUser, remoteIP, "")
 
 	if err := session.SetLoginReseller(c, reseller); err != nil {
 		logger.Warning("Unable to save reseller session:", err)
@@ -184,11 +285,52 @@ func (a *IndexController) loginReseller(c *gin.Context, form LoginForm, remoteIP
 	return true
 }
 
+func emitLoginWebhook(success bool, username, ip, reason string) {
+	event := "security.login.failure"
+	if success {
+		event = "security.login.success"
+	}
+	// Deliberately no password, TOTP value, recovery code, cookie or request
+	// payload is ever forwarded to an event subscriber.
+	(service.WebhookService{}).Emit(event, map[string]any{"username": username, "ip": ip, "reason": reason})
+}
+
 func loginFailureReason(err error) string {
 	if err != nil && err.Error() == "invalid 2fa code" {
 		return "invalid 2FA code"
 	}
 	return "invalid credentials"
+}
+
+// reauth proves that the person holding an existing browser session still
+// knows the primary credential (and TOTP/recovery code when configured). High
+// impact endpoints can require this short-lived proof without accepting API
+// bearer tokens as an equivalent credential.
+func (a *IndexController) reauth(c *gin.Context) {
+	user := session.GetLoginUser(c)
+	if user == nil {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	var form struct {
+		Password      string `json:"password" form:"password"`
+		TwoFactorCode string `json:"twoFactorCode" form:"twoFactorCode"`
+	}
+	if err := c.ShouldBind(&form); err != nil || form.Password == "" {
+		pureJsonMsg(c, http.StatusBadRequest, false, "password is required")
+		return
+	}
+	confirmed, err := a.userService.CheckUser(user.Username, form.Password, form.TwoFactorCode)
+	if err != nil || confirmed == nil || confirmed.Id != user.Id {
+		pureJsonMsg(c, http.StatusUnauthorized, false, "reauthentication failed")
+		return
+	}
+	session.SetRecentAuthentication(c)
+	if err := sessions.Default(c).Save(); err != nil {
+		pureJsonMsg(c, http.StatusInternalServerError, false, "unable to save authentication")
+		return
+	}
+	jsonMsg(c, "reauthentication successful", nil)
 }
 
 func (a *IndexController) logout(c *gin.Context) {

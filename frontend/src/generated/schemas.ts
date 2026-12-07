@@ -1462,6 +1462,15 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": "read",
         "type": "string"
       },
+      "scopes": {
+        "example": [
+          "clients:read"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "token": {
         "example": "new-token-string",
         "type": "string"
@@ -1969,7 +1978,10 @@ export const SCHEMAS: Record<string, unknown> = {
           "openvpn",
           "l2tp",
           "masque",
-          "tuic"
+          "tuic",
+          "shadowtls",
+          "anytls",
+          "naive"
         ],
         "example": "vless",
         "type": "string"
@@ -2417,6 +2429,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 86400,
         "type": "integer"
       },
+      "verifiedGlobalPush": {
+        "description": "Experimental rollout mode; ordinary node edits do not alter it. When\nenabled the sender never falls back to unversioned global traffic.",
+        "type": "boolean"
+      },
       "xrayError": {
         "type": "string"
       },
@@ -2461,6 +2477,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "tlsVerifyMode",
       "updatedAt",
       "uptimeSecs",
+      "verifiedGlobalPush",
       "xrayError",
       "xrayState",
       "xrayVersion"

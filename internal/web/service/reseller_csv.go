@@ -1,9 +1,11 @@
 package service
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	moneycurrency "github.com/Dark-Sky07/phoenix/internal/util/currency"
 )
@@ -12,9 +14,24 @@ import (
 // readable when the file is opened by double click.
 var csvBOM = []byte{0xEF, 0xBB, 0xBF}
 
-// csvEscape quotes a field following RFC 4180 (comma, quote, CR or LF force
-// quoting; embedded quotes are doubled).
+// csvEscape neutralizes spreadsheet formulas in untrusted text before RFC
+// 4180 quoting. CSV quotes alone do not prevent Excel or other spreadsheet
+// applications from interpreting a cell as a formula. The apostrophe is an
+// intentional text prefix and becomes part of the CSV value for other tools.
 func csvEscape(field string) string {
+	for _, r := range field {
+		if r == '\t' || r == '\r' || r == '\n' || unicode.IsControl(r) || r == '\uFEFF' {
+			field = "'" + field
+			break
+		}
+		if unicode.IsSpace(r) {
+			continue
+		}
+		if strings.ContainsRune("=+-@", r) {
+			field = "'" + field
+		}
+		break
+	}
 	if strings.ContainsAny(field, ",\"\r\n") {
 		return `"` + strings.ReplaceAll(field, `"`, `""`) + `"`
 	}
@@ -93,12 +110,49 @@ func RenderResellerClientsCSV(report *ResellerReport) []byte {
 	return w.bytes()
 }
 
+// RenderResellerSalesCSV renders account sales, quota and declared amounts by UTC period.
+func RenderResellerSalesCSV(report *ResellerSalesReport) []byte {
+	w := &csvRowBuilder{}
+	w.row("period", "sales", "historical_sales", "traffic_gb", "traffic_bytes", "unknown_prices", "declared_amounts_minor")
+	if report == nil {
+		return w.bytes()
+	}
+	for _, bucket := range report.Buckets {
+		amounts := make([]string, 0, len(bucket.AmountsMinor))
+		for code, amount := range bucket.AmountsMinor {
+			amounts = append(amounts, code+":"+amount)
+		}
+		sort.Strings(amounts)
+		w.row(
+			bucket.Period,
+			strconv.FormatInt(bucket.Sales, 10),
+			strconv.FormatInt(bucket.HistoricalSales, 10),
+			csvGB(bucket.TrafficBytes),
+			strconv.FormatInt(bucket.TrafficBytes, 10),
+			strconv.FormatInt(bucket.UnknownPrices, 10),
+			csvEscape(strings.Join(amounts, ";")),
+		)
+	}
+	return w.bytes()
+}
+
 // RenderResellerListCSV renders the admin resellers list as CSV: one row per
 // reseller with live usage numbers. Empty limit fields mean "unlimited".
 func RenderResellerListCSV(stats []*ResellerStat) []byte {
 	w := &csvRowBuilder{}
-	w.row("id", "username", "name", "comment", "enabled", "clients", "client_limit", "online",
-		"used_gb", "allocated_gb", "traffic_limit_gb", "currency", "balance", "price_per_gb", "expiry")
+	hasWarnings := false
+	for _, stat := range stats {
+		if stat != nil && len(stat.Warnings) > 0 {
+			hasWarnings = true
+			break
+		}
+	}
+	header := []string{"id", "username", "name", "comment", "enabled", "clients", "client_limit", "online",
+		"used_gb", "allocated_gb", "traffic_limit_gb", "currency", "balance", "price_per_gb", "expiry"}
+	if hasWarnings {
+		header = append(header, "warnings")
+	}
+	w.row(header...)
 	for _, stat := range stats {
 		if stat == nil || stat.Reseller == nil {
 			continue
@@ -117,7 +171,7 @@ func RenderResellerListCSV(stats []*ResellerStat) []byte {
 		if r.TrafficLimit > 0 {
 			trafficLimit = csvGB(r.TrafficLimit)
 		}
-		w.row(
+		row := []string{
 			strconv.Itoa(r.Id),
 			csvEscape(r.Username),
 			csvEscape(r.Name),
@@ -133,7 +187,11 @@ func RenderResellerListCSV(stats []*ResellerStat) []byte {
 			strconv.FormatFloat(RoundMoney(r.Deposit-stat.Cost, currencyCode), 'f', fractionDigits, 64),
 			strconv.FormatFloat(r.PricePerGB, 'f', fractionDigits, 64),
 			csvDate(r.ExpiryTime),
-		)
+		}
+		if hasWarnings {
+			row = append(row, csvEscape(strings.Join(stat.Warnings, ";")))
+		}
+		w.row(row...)
 	}
 	return w.bytes()
 }

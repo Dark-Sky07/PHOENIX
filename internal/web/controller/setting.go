@@ -32,15 +32,17 @@ type updateUserForm struct {
 
 // SettingController handles settings and user management operations.
 type SettingController struct {
-	settingService     service.SettingService
-	userService        panel.UserService
-	panelService       panel.PanelService
-	apiTokenService    panel.ApiTokenService
-	xrayService        service.XrayService
-	certService        service.CertService
-	discordService     service.DiscordService
-	cloudBackupService service.CloudBackupService
-	auditLogService    service.AuditLogService
+	settingService        service.SettingService
+	userService           panel.UserService
+	panelService          panel.PanelService
+	apiTokenService       panel.ApiTokenService
+	xrayService           service.XrayService
+	certService           service.CertService
+	discordService        service.DiscordService
+	cloudBackupService    service.CloudBackupService
+	auditLogService       service.AuditLogService
+	dnsCertificateService service.DNSCertificateService
+	oidcService           service.OIDCService
 }
 
 // NewSettingController creates a new SettingController and initializes its routes.
@@ -64,8 +66,25 @@ func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/apiTokens/create", a.createApiToken)
 	g.POST("/apiTokens/delete/:id", a.deleteApiToken)
 	g.POST("/apiTokens/setEnabled/:id", a.setApiTokenEnabled)
+	g.GET("/sessions", a.listSessions)
+	g.POST("/sessions/revoke/:id", a.revokeSession)
+	g.POST("/recoveryCodes/regenerate", a.regenerateRecoveryCodes)
+	g.GET("/webhooks", a.listWebhooks)
+	g.POST("/webhooks/create", a.createWebhook)
+	g.POST("/webhooks/delete/:id", a.deleteWebhook)
+	g.POST("/webhooks/setEnabled/:id", a.setWebhookEnabled)
+	g.GET("/webhooks/deliveries", a.listWebhookDeliveries)
+	g.POST("/webhooks/deliveries/:id/replay", a.replayWebhookDelivery)
 	g.GET("/cert/status", a.getCertStatus)
 	g.POST("/cert/issue", a.issueCert)
+	g.GET("/cert/dns-profiles", a.listDNSCertificateProfiles)
+	g.POST("/cert/dns-profiles", a.createDNSCertificateProfile)
+	g.POST("/cert/dns-profiles/:id", a.updateDNSCertificateProfile)
+	g.POST("/cert/dns-profiles/:id/issue", a.issueDNSCertificateProfile)
+	g.POST("/cert/dns-profiles/:id/complete", a.completeDNSCertificateProfile)
+	g.POST("/cert/dns-profiles/:id/delete", a.deleteDNSCertificateProfile)
+	g.GET("/oidc", a.getOIDCConfig)
+	g.POST("/oidc", a.saveOIDCConfig)
 	g.POST("/discord/test", a.testDiscord)
 	g.POST("/cloudBackup/run", a.runCloudBackup)
 	g.GET("/auditLogs", a.listAuditLogs)
@@ -257,10 +276,115 @@ func (a *SettingController) getDefaultXrayConfig(c *gin.Context) {
 	jsonObj(c, defaultJsonConfig, nil)
 }
 
+func (a *SettingController) listSessions(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	user := session.GetLoginUser(c)
+	rows, err := session.ListTrackedSessions(user.Id)
+	jsonObj(c, rows, err)
+}
+
+func (a *SettingController) revokeSession(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err == nil {
+		err = session.RevokeTrackedSession(session.GetLoginUser(c).Id, id)
+	}
+	jsonMsg(c, "session revoked", err)
+}
+
+// regenerateRecoveryCodes returns plaintext codes once and never persists or
+// logs them. A code can be used in the normal 2FA field if the authenticator is
+// unavailable; it is consumed atomically.
+func (a *SettingController) regenerateRecoveryCodes(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	codes, err := a.userService.GenerateRecoveryCodes(session.GetLoginUser(c).Id)
+	jsonObj(c, gin.H{"codes": codes}, err)
+}
+
+type webhookCreateForm struct {
+	Name   string   `json:"name" form:"name"`
+	URL    string   `json:"url" form:"url"`
+	Events []string `json:"events" form:"events"`
+}
+
+func (a *SettingController) listWebhooks(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	rows, err := (service.WebhookService{}).List()
+	jsonObj(c, rows, err)
+}
+
+func (a *SettingController) createWebhook(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	var form webhookCreateForm
+	if err := c.ShouldBind(&form); err != nil {
+		jsonMsg(c, "invalid webhook form", err)
+		return
+	}
+	row, err := (service.WebhookService{}).Create(form.Name, form.URL, form.Events)
+	jsonObj(c, row, err)
+}
+
+func (a *SettingController) deleteWebhook(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err == nil {
+		err = (service.WebhookService{}).Delete(id)
+	}
+	jsonMsg(c, "webhook deleted", err)
+}
+
+func (a *SettingController) setWebhookEnabled(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	var form apiTokenEnabledForm
+	if err == nil {
+		err = c.ShouldBind(&form)
+	}
+	if err == nil {
+		err = (service.WebhookService{}).SetEnabled(id, form.Enabled)
+	}
+	jsonMsg(c, "webhook updated", err)
+}
+
+func (a *SettingController) listWebhookDeliveries(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "200"))
+	rows, err := (service.WebhookService{}).ListDeliveries(limit)
+	jsonObj(c, rows, err)
+}
+
+func (a *SettingController) replayWebhookDelivery(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err == nil {
+		err = (service.WebhookService{}).Replay(id)
+	}
+	jsonMsg(c, "webhook delivery queued", err)
+}
+
 type apiTokenCreateForm struct {
-	Name       string `json:"name" form:"name"`
-	Scope      string `json:"scope" form:"scope"`
-	ExpireDays int    `json:"expireDays" form:"expireDays" validate:"gte=0"`
+	Name       string   `json:"name" form:"name"`
+	Scope      string   `json:"scope" form:"scope"`
+	Scopes     []string `json:"scopes" form:"scopes"`
+	ExpireDays int      `json:"expireDays" form:"expireDays" validate:"gte=0"`
 }
 
 type apiTokenEnabledForm struct {
@@ -268,6 +392,9 @@ type apiTokenEnabledForm struct {
 }
 
 func (a *SettingController) listApiTokens(c *gin.Context) {
+	if !a.ensureSuperAdmin(c) {
+		return
+	}
 	rows, err := a.apiTokenService.List()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.getSettings"), err)
@@ -277,12 +404,21 @@ func (a *SettingController) listApiTokens(c *gin.Context) {
 }
 
 func (a *SettingController) createApiToken(c *gin.Context) {
+	if !a.ensureRecentSuperAdmin(c) {
+		return
+	}
 	form := &apiTokenCreateForm{}
 	if err := c.ShouldBind(form); err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
 		return
 	}
-	row, err := a.apiTokenService.CreateWithOptions(form.Name, form.Scope, form.ExpireDays)
+	var row *panel.ApiTokenView
+	var err error
+	if len(form.Scopes) > 0 {
+		row, err = a.apiTokenService.CreateWithPermissions(form.Name, form.Scopes, form.ExpireDays)
+	} else {
+		row, err = a.apiTokenService.CreateWithOptions(form.Name, form.Scope, form.ExpireDays)
+	}
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
 		return
@@ -291,6 +427,9 @@ func (a *SettingController) createApiToken(c *gin.Context) {
 }
 
 func (a *SettingController) deleteApiToken(c *gin.Context) {
+	if !a.ensureRecentSuperAdmin(c) {
+		return
+	}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
@@ -300,6 +439,9 @@ func (a *SettingController) deleteApiToken(c *gin.Context) {
 }
 
 func (a *SettingController) setApiTokenEnabled(c *gin.Context) {
+	if !a.ensureRecentSuperAdmin(c) {
+		return
+	}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
@@ -325,6 +467,9 @@ func (a *SettingController) getCertStatus(c *gin.Context) {
 }
 
 func (a *SettingController) issueCert(c *gin.Context) {
+	if !a.ensureSuperAdmin(c) {
+		return
+	}
 	form := &certIssueForm{ApplyToPanel: true}
 	if err := c.ShouldBind(form); err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
@@ -348,11 +493,115 @@ func (a *SettingController) issueCert(c *gin.Context) {
 	jsonObj(c, st, nil)
 }
 
+func (a *SettingController) listDNSCertificateProfiles(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	rows, err := a.dnsCertificateService.List()
+	jsonObj(c, rows, err)
+}
+
+func (a *SettingController) createDNSCertificateProfile(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	var input service.DNSCertificateProfileInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		jsonMsg(c, "invalid DNS certificate profile", err)
+		return
+	}
+	row, err := a.dnsCertificateService.Create(input)
+	jsonObj(c, row, err)
+}
+
+func (a *SettingController) updateDNSCertificateProfile(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "invalid DNS certificate profile id", err)
+		return
+	}
+	var input service.DNSCertificateProfileInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		jsonMsg(c, "invalid DNS certificate profile", err)
+		return
+	}
+	row, err := a.dnsCertificateService.Update(id, input)
+	jsonObj(c, row, err)
+}
+
+func (a *SettingController) issueDNSCertificateProfile(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "invalid DNS certificate profile id", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Minute)
+	defer cancel()
+	result, err := a.dnsCertificateService.Issue(ctx, id)
+	jsonObj(c, result, err)
+}
+
+func (a *SettingController) completeDNSCertificateProfile(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "invalid DNS certificate profile id", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Minute)
+	defer cancel()
+	result, err := a.dnsCertificateService.CompleteManual(ctx, id)
+	jsonObj(c, result, err)
+}
+
+func (a *SettingController) deleteDNSCertificateProfile(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err == nil {
+		err = a.dnsCertificateService.Delete(id)
+	}
+	jsonMsg(c, "DNS certificate profile deleted", err)
+}
+
+func (a *SettingController) getOIDCConfig(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	view, err := a.oidcService.GetConfig()
+	jsonObj(c, view, err)
+}
+
+func (a *SettingController) saveOIDCConfig(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	var input service.OIDCConfigInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		jsonMsg(c, "invalid OIDC configuration", err)
+		return
+	}
+	view, err := a.oidcService.SaveConfig(input)
+	jsonObj(c, view, err)
+}
+
 func (a *SettingController) testDiscord(c *gin.Context) {
 	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), a.discordService.SendTestMessage())
 }
 
 func (a *SettingController) runCloudBackup(c *gin.Context) {
+	if !a.ensureSuperAdmin(c) {
+		return
+	}
 	key, err := a.cloudBackupService.BackupNow()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
@@ -375,6 +624,9 @@ func (a *SettingController) listAuditLogs(c *gin.Context) {
 }
 
 func (a *SettingController) clearAuditLogs(c *gin.Context) {
+	if !a.ensureSuperAdmin(c) {
+		return
+	}
 	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), a.auditLogService.Clear())
 }
 
@@ -388,18 +640,17 @@ type adminForm struct {
 }
 
 func (a *SettingController) ensureSuperAdmin(c *gin.Context) bool {
-	if c.GetBool("api_authed") {
-		return true
-	}
-	user := session.GetLoginUser(c)
-	if !panel.IsSuperAdmin(user) {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), errors.New("superadmin permission required"))
-		return false
-	}
-	return true
+	return requireInteractiveSuperAdmin(c)
+}
+
+func (a *SettingController) ensureRecentSuperAdmin(c *gin.Context) bool {
+	return requireRecentInteractiveSuperAdmin(c)
 }
 
 func (a *SettingController) listAdmins(c *gin.Context) {
+	if !a.ensureSuperAdmin(c) {
+		return
+	}
 	admins, err := a.userService.ListAdmins()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.getSettings"), err)
@@ -409,7 +660,7 @@ func (a *SettingController) listAdmins(c *gin.Context) {
 }
 
 func (a *SettingController) createAdmin(c *gin.Context) {
-	if !a.ensureSuperAdmin(c) {
+	if !a.ensureRecentSuperAdmin(c) {
 		return
 	}
 	var form adminForm
@@ -426,7 +677,7 @@ func (a *SettingController) createAdmin(c *gin.Context) {
 }
 
 func (a *SettingController) updateAdmin(c *gin.Context) {
-	if !a.ensureSuperAdmin(c) {
+	if !a.ensureRecentSuperAdmin(c) {
 		return
 	}
 	id, err := strconv.Atoi(c.Param("id"))
@@ -448,7 +699,7 @@ func (a *SettingController) updateAdmin(c *gin.Context) {
 }
 
 func (a *SettingController) deleteAdmin(c *gin.Context) {
-	if !a.ensureSuperAdmin(c) {
+	if !a.ensureRecentSuperAdmin(c) {
 		return
 	}
 	id, err := strconv.Atoi(c.Param("id"))

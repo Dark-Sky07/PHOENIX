@@ -95,6 +95,10 @@ func TestAPIRoutesDocumented(t *testing.T) {
 			basePath = "/panel/api/server"
 		case "node.go":
 			basePath = "/panel/api/nodes"
+		case "fleet.go":
+			basePath = "/panel/api/fleet"
+		case "commercial.go":
+			basePath = "/panel/api/commercial"
 		case "setting.go":
 			basePath = "/panel/api/setting"
 		case "xray_setting.go":

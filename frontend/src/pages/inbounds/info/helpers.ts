@@ -17,6 +17,8 @@ const LINK_PROTOCOLS: ReadonlySet<string> = new Set([
   Protocols.SHADOWSOCKS,
   Protocols.HYSTERIA,
   Protocols.TUIC,
+  Protocols.ANYTLS,
+  Protocols.NAIVE,
 ]);
 
 export function hasShareLink(protocol: string): boolean {
