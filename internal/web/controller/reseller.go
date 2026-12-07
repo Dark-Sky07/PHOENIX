@@ -309,7 +309,7 @@ func (a *ResellerController) importTransfer(c *gin.Context) {
 		return
 	}
 	report, err := a.resellerService.ImportTransfer(&service.InboundService{}, envelope)
-	if report != nil && report.ClientReport != nil && report.ClientReport.NeedRestart {
+	if report != nil && (report.NeedRestart || (report.ClientReport != nil && report.ClientReport.NeedRestart)) {
 		a.xrayService.SetToNeedRestart()
 	}
 	if err != nil {

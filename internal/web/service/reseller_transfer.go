@@ -17,7 +17,7 @@ import (
 
 const (
 	resellerTransferFormat      = "phoenix-reseller-transfer"
-	resellerTransferVersion     = 1
+	resellerTransferVersion     = 2
 	maxResellerTransferInbounds = 1000
 )
 
@@ -40,21 +40,24 @@ type ResellerTransferAccount struct {
 	ClientLimit  int     `json:"clientLimit"`
 	ExpiryTime   int64   `json:"expiryTime"`
 	PricePerGB   float64 `json:"pricePerGb"`
-	Deposit      float64 `json:"deposit"`
+	// Deposit is accepted only to read legacy V1 files; V2 never exports or imports balances.
+	Deposit float64 `json:"deposit,omitempty"`
 }
 
 // ResellerTransferEnvelope is a versioned server-to-server backup for one
-// reseller. Inbound primary keys are intentionally represented by portable
-// identities, while each client includes the same portable attachment
-// metadata as a client transfer. A destination must already contain matching
-// inbounds; this operation never creates or modifies an inbound.
+// reseller. Inbound primary keys are represented by portable identities. V2
+// additionally carries sanitized, complete inbound definitions so a fresh
+// destination can restore the reseller without manually recreating listeners.
+// V1 files remain importable and retain their matching-inbound requirement.
 type ResellerTransferEnvelope struct {
-	Format     string                     `json:"format"`
-	Version    int                        `json:"version"`
-	ExportedAt string                     `json:"exportedAt"`
-	Reseller   ResellerTransferAccount    `json:"reseller"`
-	Inbounds   []ClientTransferInboundRef `json:"inbounds"`
-	Clients    []ClientTransferEntry      `json:"clients"`
+	Format             string                              `json:"format"`
+	Version            int                                 `json:"version"`
+	ExportedAt         string                              `json:"exportedAt"`
+	Reseller           ResellerTransferAccount             `json:"reseller"`
+	Inbounds           []ClientTransferInboundRef          `json:"inbounds"`
+	InboundDefinitions []ResellerTransferInboundDefinition `json:"inboundDefinitions,omitempty"`
+	Fallbacks          []ResellerTransferFallback          `json:"fallbacks,omitempty"`
+	Clients            []ClientTransferEntry               `json:"clients"`
 }
 
 // ResellerTransferReport makes an import outcome explicit. When the username
@@ -62,13 +65,16 @@ type ResellerTransferEnvelope struct {
 // authoritative; the report marks that case rather than silently overwriting
 // an unrelated local account.
 type ResellerTransferReport struct {
-	ResellerID        int                   `json:"resellerId"`
-	Username          string                `json:"username"`
-	CreatedReseller   bool                  `json:"createdReseller"`
-	ExistingReseller  bool                  `json:"existingReseller"`
-	GeneratedPassword string                `json:"generatedPassword,omitempty"`
-	InboundCount      int                   `json:"inboundCount"`
-	ClientReport      *ClientTransferReport `json:"clientReport,omitempty"`
+	ResellerID          int                   `json:"resellerId"`
+	Username            string                `json:"username"`
+	CreatedReseller     bool                  `json:"createdReseller"`
+	ExistingReseller    bool                  `json:"existingReseller"`
+	GeneratedPassword   string                `json:"generatedPassword,omitempty"`
+	InboundCount        int                   `json:"inboundCount"`
+	CreatedInboundCount int                   `json:"createdInboundCount,omitempty"`
+	ReusedInboundCount  int                   `json:"reusedInboundCount,omitempty"`
+	NeedRestart         bool                  `json:"needRestart,omitempty"`
+	ClientReport        *ClientTransferReport `json:"clientReport,omitempty"`
 }
 
 func resellerTransferAccountFromModel(reseller *model.Reseller) ResellerTransferAccount {
@@ -86,41 +92,37 @@ func resellerTransferAccountFromModel(reseller *model.Reseller) ResellerTransfer
 		ClientLimit:  reseller.ClientLimit,
 		ExpiryTime:   reseller.ExpiryTime,
 		PricePerGB:   reseller.PricePerGB,
-		Deposit:      reseller.Deposit,
 	}
 }
 
 // ExportTransfer exports exactly one reseller's explicit account, inbound, and
-// client ownership. It does not include credentials for signing into the
-// reseller account, session state, payment history, traffic counters, or any
-// attachment outside the reseller's assigned inbound set.
+// client ownership. V2 exports the listener definitions with every client list
+// filtered out (native sidecar listeners retain only this reseller's client
+// credentials because that protocol cannot be staged without one). Therefore a
+// shared inbound never leaks another reseller's credentials or counters.
 func (s *ResellerService) ExportTransfer(resellerID int) (*ResellerTransferEnvelope, error) {
 	reseller, err := s.Get(resellerID)
 	if err != nil {
 		return nil, err
 	}
-	inboundIDs, err := s.OwnedInboundIds(resellerID)
+	assignedInboundIDs, err := s.OwnedInboundIds(resellerID)
 	if err != nil {
 		return nil, err
-	}
-	if len(inboundIDs) > maxResellerTransferInbounds {
-		return nil, fmt.Errorf("reseller transfer contains too many inbounds")
 	}
 	emails, err := s.OwnedEmailSet(resellerID)
 	if err != nil {
 		return nil, err
 	}
-
-	db := database.GetDB()
-	inbounds := make([]ClientTransferInboundRef, 0, len(inboundIDs))
-	for _, inboundID := range inboundIDs {
-		ref, refErr := buildTransferInboundRef(db, inboundID, "")
-		if refErr != nil {
-			return nil, refErr
-		}
-		// Flow is a client attachment property, not inbound configuration.
-		ref.FlowOverride = nil
-		inbounds = append(inbounds, ref)
+	// A reseller can own a client on a shared inbound without owning that
+	// inbound's membership row. Include those attachment inbounds in the
+	// transfer, but mark only original membership rows as Assigned below so an
+	// import never expands reseller inbound visibility by accident.
+	inboundIDs, err := resellerTransferInboundIDs(assignedInboundIDs, emails)
+	if err != nil {
+		return nil, err
+	}
+	if len(inboundIDs) > maxResellerTransferInbounds {
+		return nil, fmt.Errorf("reseller transfer contains too many inbounds")
 	}
 
 	clients, err := (&ClientService{}).ExportClients(&ClientTransferScope{
@@ -132,28 +134,64 @@ func (s *ResellerService) ExportTransfer(resellerID int) (*ResellerTransferEnvel
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range clients.Clients {
-		if len(entry.InboundRefs) == 0 {
-			return nil, fmt.Errorf("client %q has no attachment in this reseller's assigned inbounds", entry.Client.Email)
+	for index := range clients.Clients {
+		if len(clients.Clients[index].InboundRefs) == 0 {
+			return nil, fmt.Errorf("client %q has no attachment in this reseller transfer", clients.Clients[index].Client.Email)
 		}
+		sanitizeResellerTransferClient(&clients.Clients[index].Client)
 	}
 
+	definitions, refs, fallbacks, err := buildResellerTransferInboundDefinitions(inboundIDs, assignedInboundIDs, clients.Clients)
+	if err != nil {
+		return nil, err
+	}
 	return &ResellerTransferEnvelope{
-		Format:     resellerTransferFormat,
-		Version:    resellerTransferVersion,
-		ExportedAt: time.Now().UTC().Format(time.RFC3339),
-		Reseller:   resellerTransferAccountFromModel(reseller),
-		Inbounds:   inbounds,
-		Clients:    clients.Clients,
+		Format:             resellerTransferFormat,
+		Version:            resellerTransferVersion,
+		ExportedAt:         time.Now().UTC().Format(time.RFC3339),
+		Reseller:           resellerTransferAccountFromModel(reseller),
+		Inbounds:           refs,
+		InboundDefinitions: definitions,
+		Fallbacks:          fallbacks,
+		Clients:            clients.Clients,
 	}, nil
 }
-
 func setForTransferInboundIDs(ids []int) map[int]struct{} {
 	out := make(map[int]struct{}, len(ids))
 	for _, id := range ids {
 		out[id] = struct{}{}
 	}
 	return out
+}
+
+func resellerTransferInboundIDs(assignedInboundIDs []int, emails map[string]struct{}) ([]int, error) {
+	ids := append([]int(nil), assignedInboundIDs...)
+	keys := make([]string, 0, len(emails))
+	for email := range emails {
+		if key := transferEmailKey(email); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return transferUniqueInts(ids), nil
+	}
+	var records []model.ClientRecord
+	if err := database.GetDB().Where("LOWER(TRIM(email)) IN ?", keys).Find(&records).Error; err != nil {
+		return nil, err
+	}
+	clientIDs := make([]int, 0, len(records))
+	for _, record := range records {
+		clientIDs = append(clientIDs, record.Id)
+	}
+	if len(clientIDs) == 0 {
+		return transferUniqueInts(ids), nil
+	}
+	var attachmentIDs []int
+	if err := database.GetDB().Model(&model.ClientInbound{}).Where("client_id IN ?", clientIDs).Pluck("inbound_id", &attachmentIDs).Error; err != nil {
+		return nil, err
+	}
+	ids = append(ids, attachmentIDs...)
+	return transferUniqueInts(ids), nil
 }
 
 func resellerTransferClientEnvelope(envelope ResellerTransferEnvelope) ClientTransferEnvelope {
@@ -333,29 +371,9 @@ func (s *ResellerService) createTransferredReseller(account ResellerTransferAcco
 		_ = s.Delete(reseller.Id)
 		return nil, "", err
 	}
-	if account.Deposit > 0 {
-		now := time.Now().UnixMilli()
-		err := database.GetDB().Transaction(func(tx *gorm.DB) error {
-			if err := tx.Model(&model.Reseller{}).Where("id = ?", reseller.Id).Updates(map[string]any{
-				"deposit":    account.Deposit,
-				"updated_at": now,
-			}).Error; err != nil {
-				return err
-			}
-			return tx.Create(&model.ResellerTransaction{
-				ResellerId: reseller.Id,
-				Type:       "adjust",
-				Amount:     account.Deposit,
-				Balance:    account.Deposit,
-				Comment:    "Opening balance imported from reseller transfer",
-				CreatedAt:  now,
-			}).Error
-		})
-		if err != nil {
-			_ = s.Delete(reseller.Id)
-			return nil, "", err
-		}
-	}
+	// Deposit and ledger history are intentionally local to a panel. A transfer
+	// always starts a new destination reseller at a zero balance, even for a
+	// legacy V1 file that still contains a deposit field.
 	reseller, err := s.Get(reseller.Id)
 	if err != nil {
 		return nil, "", err
@@ -376,7 +394,7 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 	if envelope.Format != resellerTransferFormat {
 		return nil, errors.New("unsupported reseller transfer format")
 	}
-	if envelope.Version != resellerTransferVersion {
+	if envelope.Version != 1 && envelope.Version != resellerTransferVersion {
 		return nil, errors.New("unsupported reseller transfer version")
 	}
 	if len(envelope.Clients) > maxTransferClients {
@@ -385,26 +403,6 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 	if err := validateResellerTransferAccount(envelope.Reseller); err != nil {
 		return nil, err
 	}
-	inboundIDs, err := resolveResellerTransferInbounds(envelope.Inbounds)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateResellerTransferMembership(envelope, inboundIDs); err != nil {
-		return nil, err
-	}
-	if err := validateResellerTransferDestinationClients(inboundIDs, envelope.Clients); err != nil {
-		return nil, err
-	}
-	clientEnvelope := resellerTransferClientEnvelope(envelope)
-	preflight, err := (&ClientService{}).ValidateClientTransfer(inboundSvc, clientEnvelope, nil)
-	if err != nil {
-		return nil, err
-	}
-	if len(preflight.Errors) > 0 {
-		return &ResellerTransferReport{Username: strings.TrimSpace(envelope.Reseller.Username), ClientReport: &ClientTransferReport{
-			Total: len(envelope.Clients), Failed: len(envelope.Clients), Preflight: true, Errors: preflight.Errors,
-		}}, errors.New("reseller transfer validation failed")
-	}
 
 	var reseller model.Reseller
 	lookupErr := database.GetDB().Where("username = ?", strings.TrimSpace(envelope.Reseller.Username)).First(&reseller).Error
@@ -412,29 +410,94 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 		return nil, lookupErr
 	}
 	if lookupErr == nil {
-		// Existing accounts are destination authority. This also avoids a
-		// transfer file taking ownership of an administrator's local billing
-		// and credential choices merely because usernames match.
+		// Existing accounts are destination authority. Check the exclusive
+		// ownership namespace before a V2 file can create any inbound.
 		if err := s.validateTransferClientOwnership(reseller.Id, envelope.Clients); err != nil {
 			return nil, err
 		}
 	} else {
-		// A custom subscription hostname belongs to the destination server's
-		// namespace. Check it before creating a reseller so a conflict cannot
-		// leave a partially imported account behind.
 		if strings.TrimSpace(envelope.Reseller.SubDomain) != "" {
 			if _, err := s.CheckSubDomainAvailable(0, envelope.Reseller.SubDomain); err != nil {
 				return nil, err
 			}
 		}
-		// Check the global ownership namespace before creating anything. A
-		// reseller-client mapping is exclusive, so a transfer can never claim
-		// a client that belongs to another destination tenant.
 		if err := s.validateTransferClientOwnership(0, envelope.Clients); err != nil {
 			return nil, err
 		}
-		if err := validateResellerTransferQuota(envelope.Reseller, envelope.Clients, preflight); err != nil {
+	}
+
+	var inboundIDs []int
+	var assignedInboundIDs []int
+	var inboundResult *resellerTransferInboundImportResult
+	var err error
+	if envelope.Version == resellerTransferVersion {
+		// V2 definitions are validated and restored before any client or
+		// reseller mutation. Matching destination inbounds are compared
+		// structurally and reused; a same identity with different settings is a
+		// hard conflict rather than an overwrite.
+		if err := validateResellerTransferInboundDefinitions(envelope); err != nil {
 			return nil, err
+		}
+		inboundResult, err = restoreResellerTransferInboundDefinitions(inboundSvc, envelope)
+		if err != nil {
+			return nil, err
+		}
+		inboundIDs = inboundResult.ids
+		assignedInboundIDs, err = resellerTransferAssignedInboundIDs(envelope, inboundIDs)
+		if err != nil {
+			if rollbackErr := rollbackCreatedResellerTransferInbounds(inboundSvc, inboundResult); rollbackErr != nil {
+				err = fmt.Errorf("%w (rollback imported inbounds: %v)", err, rollbackErr)
+			}
+			return nil, err
+		}
+	} else {
+		// V1 deliberately contained references only. Keep those files portable
+		// in the old safe mode: every referenced destination inbound must exist.
+		inboundIDs, err = resolveResellerTransferInbounds(envelope.Inbounds)
+		if err != nil {
+			return nil, err
+		}
+		assignedInboundIDs = inboundIDs
+	}
+
+	cleanupCreatedInbounds := func(cause error) error {
+		if inboundResult == nil || len(inboundResult.createdID) == 0 {
+			return cause
+		}
+		if rollbackErr := rollbackCreatedResellerTransferInbounds(inboundSvc, inboundResult); rollbackErr != nil {
+			return fmt.Errorf("%w (rollback imported inbounds: %v)", cause, rollbackErr)
+		}
+		return cause
+	}
+	if err := validateResellerTransferMembership(envelope, inboundIDs); err != nil {
+		return nil, cleanupCreatedInbounds(err)
+	}
+	if err := validateResellerTransferDestinationClients(inboundIDs, envelope.Clients); err != nil {
+		return nil, cleanupCreatedInbounds(err)
+	}
+	clientEnvelope := resellerTransferClientEnvelope(envelope)
+	preflight, err := (&ClientService{}).ValidateClientTransfer(inboundSvc, clientEnvelope, nil)
+	if err != nil {
+		return nil, cleanupCreatedInbounds(err)
+	}
+	if len(preflight.Errors) > 0 {
+		report := &ResellerTransferReport{
+			Username: strings.TrimSpace(envelope.Reseller.Username),
+			ClientReport: &ClientTransferReport{
+				Total: len(envelope.Clients), Failed: len(envelope.Clients), Preflight: true, Errors: preflight.Errors,
+			},
+		}
+		if inboundResult != nil {
+			report.InboundCount = len(inboundIDs)
+			report.CreatedInboundCount = inboundResult.created
+			report.ReusedInboundCount = inboundResult.reused
+			report.NeedRestart = inboundResult.restart
+		}
+		return report, cleanupCreatedInbounds(errors.New("reseller transfer validation failed"))
+	}
+	if lookupErr != nil {
+		if err := validateResellerTransferQuota(envelope.Reseller, envelope.Clients, preflight); err != nil {
+			return nil, cleanupCreatedInbounds(err)
 		}
 	}
 
@@ -443,7 +506,7 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 	if lookupErr != nil {
 		createdReseller, password, createErr := s.createTransferredReseller(envelope.Reseller)
 		if createErr != nil {
-			return nil, createErr
+			return nil, cleanupCreatedInbounds(createErr)
 		}
 		reseller = *createdReseller
 		created = true
@@ -458,8 +521,19 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 		GeneratedPassword: generatedPassword,
 		InboundCount:      len(inboundIDs),
 	}
-	if len(inboundIDs) > 0 {
-		if err := s.AssignInbounds(reseller.Id, inboundIDs); err != nil {
+	if inboundResult != nil {
+		report.CreatedInboundCount = inboundResult.created
+		report.ReusedInboundCount = inboundResult.reused
+		report.NeedRestart = inboundResult.restart
+	}
+	if len(assignedInboundIDs) > 0 {
+		if err := s.AssignInbounds(reseller.Id, assignedInboundIDs); err != nil {
+			if created {
+				if deleteErr := s.Delete(reseller.Id); deleteErr != nil {
+					err = fmt.Errorf("%w (remove transferred reseller: %v)", err, deleteErr)
+				}
+				return report, cleanupCreatedInbounds(err)
+			}
 			return report, err
 		}
 	}
@@ -468,7 +542,15 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 	}
 	clientReport, importErr := (&ClientService{}).ImportClients(inboundSvc, clientEnvelope, nil)
 	report.ClientReport = clientReport
+	if clientReport != nil {
+		report.NeedRestart = report.NeedRestart || clientReport.NeedRestart
+	}
 	if importErr != nil {
+		// Keep a visible, safely scoped transfer state instead of deleting a
+		// partially applied runtime change. Re-importing the same V2 file is
+		// idempotent for matching inbounds/assignments and completes the
+		// remaining clients, providing durable reconciliation after a runtime
+		// failure.
 		return report, importErr
 	}
 	if clientReport.Preflight || clientReport.Failed > 0 {
