@@ -247,13 +247,41 @@ func (a *ClientController) clientTransferScope(c *gin.Context) (*service.ClientT
 	}, reseller, nil
 }
 
+// selectedClientExportEmails parses repeated ?email= query parameters. Its
+// presence is meaningful: a blank value must never fall back to a full export,
+// because callers that intended a selective transfer could otherwise download
+// every account they are allowed to read. Repeated parameters also preserve
+// arbitrary valid client labels, including labels that contain commas.
+func selectedClientExportEmails(c *gin.Context) ([]string, error) {
+	if _, legacy := c.GetQuery("emails"); legacy {
+		return nil, fmt.Errorf("use repeated email query parameters for a selected client export")
+	}
+	emails, selected := c.GetQueryArray("email")
+	if !selected {
+		return nil, nil
+	}
+	for index, raw := range emails {
+		email := strings.TrimSpace(raw)
+		if email == "" {
+			return nil, fmt.Errorf("client export selection contains an empty email")
+		}
+		emails[index] = email
+	}
+	return emails, nil
+}
+
 func (a *ClientController) exportClients(c *gin.Context) {
+	selectedEmails, err := selectedClientExportEmails(c)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
 	scope, _, err := a.clientTransferScope(c)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	envelope, err := a.clientService.ExportClients(scope)
+	envelope, err := a.clientService.ExportClients(scope, selectedEmails...)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return

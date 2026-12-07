@@ -126,6 +126,33 @@ func scopeAllowsInbound(scope *ClientTransferScope, id int) bool {
 	}()
 }
 
+// normalizeTransferExportSelection makes the selected-client path use the
+// same case- and whitespace-insensitive identity as transfer imports. A nil
+// result means the caller requested the backwards-compatible full export.
+func normalizeTransferExportSelection(emails []string) (map[string]struct{}, error) {
+	if len(emails) == 0 {
+		return nil, nil
+	}
+	if len(emails) > maxTransferClients {
+		return nil, common.NewError("client export selection contains too many clients")
+	}
+	selected := make(map[string]struct{}, len(emails))
+	for _, email := range emails {
+		trimmed := strings.TrimSpace(email)
+		if trimmed == "" {
+			return nil, common.NewError("client export selection contains an empty email")
+		}
+		if err := validateClientEmail(trimmed); err != nil {
+			return nil, err
+		}
+		selected[transferEmailKey(trimmed)] = struct{}{}
+	}
+	if len(selected) > maxTransferClients {
+		return nil, common.NewError("client export selection contains too many clients")
+	}
+	return selected, nil
+}
+
 func newTransferError(index int, email, message string) ClientTransferEntryError {
 	return ClientTransferEntryError{Index: index, Email: strings.TrimSpace(email), Error: message}
 }
@@ -179,10 +206,35 @@ func buildTransferInboundRef(db *gorm.DB, inboundID int, flowOverride string) (C
 // importing a backup must not overwrite usage accumulated on the destination.
 // Each attachment also carries a portable inbound identity and fallback-parent
 // hint so imports do not silently attach to an unrelated destination ID.
-func (s *ClientService) ExportClients(scope *ClientTransferScope) (*ClientTransferEnvelope, error) {
+//
+// Omitting selectedEmails retains the legacy full authorized-scope export.
+// Supplying one or more emails instead produces an exact, normalized subset;
+// unknown or out-of-scope selections fail rather than silently creating a
+// partial transfer file.
+func (s *ClientService) ExportClients(scope *ClientTransferScope, selectedEmails ...string) (*ClientTransferEnvelope, error) {
+	selected, err := normalizeTransferExportSelection(selectedEmails)
+	if err != nil {
+		return nil, err
+	}
+	if len(selected) > 0 && scope != nil && scope.Reseller {
+		for email := range selected {
+			if !scopeAllowsEmail(scope, email) {
+				return nil, common.NewError("client export selection is outside the reseller scope")
+			}
+		}
+	}
+
 	db := database.GetDB()
+	query := db.Order("id ASC")
+	if len(selected) > 0 {
+		emails := make([]string, 0, len(selected))
+		for email := range selected {
+			emails = append(emails, email)
+		}
+		query = query.Where("LOWER(TRIM(email)) IN ?", emails)
+	}
 	var rows []model.ClientRecord
-	if err := db.Order("id ASC").Find(&rows).Error; err != nil {
+	if err := query.Find(&rows).Error; err != nil {
 		return nil, err
 	}
 
@@ -192,10 +244,12 @@ func (s *ClientService) ExportClients(scope *ClientTransferScope) (*ClientTransf
 		ExportedAt: time.Now().UTC().Format(time.RFC3339),
 		Clients:    make([]ClientTransferEntry, 0, len(rows)),
 	}
+	exported := make(map[string]struct{}, len(rows))
 	for _, row := range rows {
 		if !scopeAllowsEmail(scope, row.Email) {
 			continue
 		}
+		exported[transferEmailKey(row.Email)] = struct{}{}
 		var links []model.ClientInbound
 		if err := db.Where("client_id = ?", row.Id).Order("inbound_id ASC").Find(&links).Error; err != nil {
 			return nil, err
@@ -236,6 +290,9 @@ func (s *ClientService) ExportClients(scope *ClientTransferScope) (*ClientTransf
 			entry.FlowOverridesByRef = nil
 		}
 		out.Clients = append(out.Clients, entry)
+	}
+	if len(selected) > 0 && len(exported) != len(selected) {
+		return nil, common.NewError("one or more selected clients were not found")
 	}
 	return out, nil
 }

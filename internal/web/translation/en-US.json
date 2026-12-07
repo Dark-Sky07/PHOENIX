@@ -826,6 +826,7 @@
     "clients": {
       "import": "Import",
       "export": "Export",
+      "exportSelected": "Export selected",
       "tabBasics": "Basics",
       "tabCredentials": "Credentials",
       "add": "Add Client",
