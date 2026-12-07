@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { ThemeProvider } from '@/hooks/useTheme';
 import { Status } from '@/models/status';
@@ -134,6 +134,7 @@ const statusObj = {
   tcpCount: 392, udpCount: 107, uptime: 3197021, appUptime: 266400,
   appStats: { threads: 23, mem: 155189248, uptime: 266400 },
   xray: { state: 'running', errorMsg: '', version: '25.9.11', color: 'green' },
+  nativeSidecar: { supported: true, state: 'running', errorMsg: '', inboundCount: 2, clientCount: 7, lastReconciledAt: 1731800000000 },
   openvpn: { state: 'running', errorMsg: '', inboundCount: 1, onlineClients: 14, manualStop: false, color: 'green' },
   l2tp: { state: 'stop', errorMsg: '', inboundCount: 1, onlineClients: 0, manualStop: true, color: 'orange' },
 };
@@ -205,6 +206,7 @@ describe('smoke: redesigned pages', () => {
     statusObj.counterIncidents = { available: true, databaseCount: 0, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 };
     statusObj.nodeSnapshotSafety = { available: true, nodeCount: 0 };
     statusObj.openvpn.errorMsg = '';
+    statusObj.nativeSidecar = { supported: true, state: 'running', errorMsg: '', inboundCount: 2, clientCount: 7, lastReconciledAt: 1731800000000 };
     cleanup();
     vi.restoreAllMocks();
   });
@@ -215,7 +217,14 @@ describe('smoke: redesigned pages', () => {
     expect(container.querySelector('.dash-hero')).toBeTruthy();
     expect(container.querySelector('.accounting-safety-panel.is-healthy')).toBeTruthy();
     expect(screen.getByText('Accounting protection active')).toBeTruthy();
-    expect(container.querySelector('.reseller-traffic-warning')).toBeTruthy();
+    // Healthy accounting is summarized by the safety card instead of an
+    // unconditional page-wide warning; protocol-specific advice appears only
+    // when that managed service is configured.
+    expect(container.querySelector('.reseller-traffic-warning')).toBeNull();
+    expect(container.querySelector('.native-protocol-panel.is-running')).toBeTruthy();
+    expect(screen.getByText('Native protocols')).toBeTruthy();
+    expect(screen.getByText('ShadowTLS v3')).toBeTruthy();
+    expect(screen.getByText('7')).toBeTruthy();
     const openvpnWarning = container.querySelector('.openvpn-credential-warning');
     expect(openvpnWarning).toBeTruthy();
     expect(openvpnWarning?.textContent).toContain('A session ending without that evidence leaves a durable incident');
@@ -228,6 +237,39 @@ describe('smoke: redesigned pages', () => {
     expect(screen.getByText('185.92.14.37')).toBeTruthy();
     const realErrors = errors.filter(isRealError);
     expect(realErrors, JSON.stringify(realErrors.map((a) => String(a[0]).slice(0, 200)))).toEqual([]);
+  });
+
+  it('keeps unavailable native-sidecar status neutral and only links to managed inbounds', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.nativeSidecar = undefined as never;
+    const { container } = wrap(<><IndexPage /><CurrentPath /></>);
+
+    const panel = container.querySelector('.native-protocol-panel');
+    expect(panel?.classList.contains('is-unknown')).toBe(true);
+    expect(screen.getByText('Status unavailable')).toBeTruthy();
+    expect(within(panel as HTMLElement).queryAllByRole('button')).toHaveLength(1);
+    fireEvent.click(within(panel as HTMLElement).getByRole('button', { name: /Open Inbounds/ }));
+    expect(screen.getByTestId('current-path').textContent).toBe('/inbounds');
+  });
+
+  it('does not infer an empty native runtime before its first reconciliation', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.nativeSidecar = { supported: true, state: 'unknown', errorMsg: '', inboundCount: 0, clientCount: 0, lastReconciledAt: 0 };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.native-protocol-panel.is-unknown')).toBeTruthy();
+    expect(screen.getByText('Awaiting verification')).toBeTruthy();
+    expect(screen.getByText(/has not completed its first reconciliation/i)).toBeTruthy();
+  });
+
+  it('surfaces native reconciliation failure without presenting it as running', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.nativeSidecar = { supported: true, state: 'error', errorMsg: 'managed native runtime needs administrator review; inspect panel logs', inboundCount: 1, clientCount: 2, lastReconciledAt: 1731800000000 };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.native-protocol-panel.is-error')).toBeTruthy();
+    expect(screen.getByText('Managed native runtime needs review')).toBeTruthy();
+    expect(screen.getByText('managed native runtime needs administrator review; inspect panel logs')).toBeTruthy();
   });
 
   it('shows daemon errors even while OpenVPN is running', async () => {

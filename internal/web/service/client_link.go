@@ -13,14 +13,63 @@ import (
 )
 
 func (s *ClientService) SyncInbound(tx *gorm.DB, inboundId int, clients []model.Client) error {
-	return s.syncInbound(tx, inboundId, clients, false, nil)
+	return s.syncInboundWithNativeBoundary(tx, inboundId, clients, false)
 }
 
 // SyncInboundPreservingExisting rebuilds only the association rows for an
 // imported inbound. Existing ClientRecord rows remain authoritative; clients
 // absent from the canonical table are created from the imported payload.
 func (s *ClientService) SyncInboundPreservingExisting(tx *gorm.DB, inboundId int, clients []model.Client) error {
-	return s.syncInbound(tx, inboundId, clients, true, nil)
+	return s.syncInboundWithNativeBoundary(tx, inboundId, clients, true)
+}
+
+// syncInboundWithNativeBoundary keeps native sidecar settings deliberately
+// credential-only. Generic client data belongs to the canonical clients table;
+// allowing SyncInbound to copy a transient client envelope back into a native
+// row would either leak quota/subscription metadata into the sidecar contract
+// or overwrite those canonical values with zeroes after normalization.
+func (s *ClientService) syncInboundWithNativeBoundary(tx *gorm.DB, inboundId int, clients []model.Client, preserveExisting bool) error {
+	if tx == nil {
+		tx = database.GetDB()
+	}
+	var inbound model.Inbound
+	if err := tx.Where("id = ?", inboundId).Take(&inbound).Error; err != nil {
+		return err
+	}
+	if !isNativeProtocol(inbound.Protocol) {
+		return s.syncInbound(tx, inboundId, clients, preserveExisting, nil)
+	}
+
+	// Keep the caller's generic client payload only for creating a previously
+	// unseen canonical record. It is never written back to the sidecar row, and
+	// it must never overwrite an existing canonical record: settings.clients is
+	// deliberately only a per-inbound credential envelope.
+	canonicalClients := append([]model.Client(nil), clients...)
+	for i := range canonicalClients {
+		if strings.TrimSpace(canonicalClients[i].Email) != "" && strings.TrimSpace(canonicalClients[i].SubID) == "" {
+			canonicalClients[i].SubID = uuid.NewString()
+		}
+	}
+
+	// Bulk/transfer paths can stage a generic model.Client payload in the
+	// settings JSON. Canonicalize it before rebuilding associations, so every
+	// persistence path obeys the exact same closed sidecar boundary.
+	if err := normalizeNativeInboundSettings(&inbound); err != nil {
+		return err
+	}
+	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundId).Updates(map[string]any{
+		"settings":        inbound.Settings,
+		"stream_settings": inbound.StreamSettings,
+		"sniffing":        inbound.Sniffing,
+	}).Error; err != nil {
+		return err
+	}
+	// Client records are authoritative for quotas, subscriptions, groups and
+	// lifecycle state. The native list supplies only per-inbound credentials,
+	// therefore existing records must never be rewritten from it. New records
+	// do retain the complete caller payload so a client created through the
+	// normal service API does not lose its subscription and quota metadata.
+	return s.syncInbound(tx, inboundId, canonicalClients, true, nil)
 }
 
 // syncNodeInbound preserves canonical reseller-owned records while maintaining

@@ -193,8 +193,8 @@ func (s *TicketService) CloseTicket(ticketId int, resellerId int) error {
 type PaymentWebhookPayload struct {
 	OrderId      string  `json:"orderId"`
 	Gateway      string  `json:"gateway"`
-	TargetType   string  `json:"targetType"` // reseller_deposit | reseller_quota | client_renew
-	TargetRef    string  `json:"targetRef"`  // reseller username or client email
+	TargetType   string  `json:"targetType"` // reseller_deposit | reseller_quota | client_renew | shop_product
+	TargetRef    string  `json:"targetRef"`  // reseller username, client email, or persisted shop order id
 	Amount       float64 `json:"amount"`
 	AddGB        int64   `json:"addGb"`
 	AddDays      int     `json:"addDays"`
@@ -265,6 +265,11 @@ func (s *PaymentWebhookService) ProcessWebhook(p PaymentWebhookPayload) (*model.
 	if (probeErr == nil && probe.TargetType == "client_renew") ||
 		(errors.Is(probeErr, gorm.ErrRecordNotFound) && p.TargetType == "client_renew") {
 		return s.processClientRenewalPayment(p)
+	}
+	// Shop orders must already exist: public callbacks may never mint an
+	// entitlement by supplying a target reference.
+	if probeErr == nil && probe.TargetType == "shop_product" {
+		return (ShopProductService{}).ProcessPayment(p)
 	}
 	return nil, common.NewError("unsupported or missing payment order target")
 }

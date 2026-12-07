@@ -2004,7 +2004,10 @@
               "openvpn",
               "l2tp",
               "masque",
-              "tuic"
+              "tuic",
+              "shadowtls",
+              "anytls",
+              "naive"
             ],
             "example": "vless",
             "type": "string"
@@ -2945,6 +2948,14 @@
       "description": "Two authentication modes are supported. UI sessions use a cookie set by the login endpoint. Programmatic clients (bots, scripts, remote panels) authenticate with a Bearer token taken from Settings → Security → API Token. Both work for routine endpoints under /panel/api/*. High-impact operations deliberately require an interactive superadmin browser session and refuse Bearer tokens: API-token/admin-account management, certificate issuance, database export or restore, external backups, audit-log erasure, accounting reconciliation repair, and OpenVPN revocation."
     },
     {
+      "name": "Customer Portal foundation",
+      "description": "The public customer portal has a separate opaque cookie and account store; it never accepts panel or reseller sessions. Passwords are bcrypt hashes, sessions are server-side digest records, and logout needs the one-time CSRF value returned at login or registration."
+    },
+    {
+      "name": "Commercial administration",
+      "description": "Administrator control plane for the curated customer catalogue, fulfillment review, fixed notifier adapters, and signed declarative addon catalog. Mutations require an interactive superadmin browser session; notifier credentials are encrypted and never returned."
+    },
+    {
       "name": "Bootstrap and session security",
       "description": "Fresh panels have no shared credential. The local operator reads the short-lived setup token from the protected server file and enters it in the setup form. Setup tokens are never returned by an API or placed in a URL."
     },
@@ -3206,6 +3217,1360 @@
                 "example": {
                   "success": true,
                   "obj": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/catalog": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List active, fixed-price customer products. Product availability is curated by the panel; responses contain no administrator or template secrets.",
+        "operationId": "get_api_portal_catalog",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/register": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Create a separate customer account and start a portal session. Requires an email and a 12–128 character password. The response returns a CSRF token only to the newly authenticated browser.",
+        "operationId": "post_api_portal_register",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "email": "customer@example.com",
+                "password": "a-long-unique-password"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/login": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Authenticate a customer account and issue the portal-only HttpOnly cookie. Invalid credentials are deliberately indistinguishable.",
+        "operationId": "post_api_portal_login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "email": "customer@example.com",
+                "password": "a-long-unique-password"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/me": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Return the logged-in customer identity and rotate a fresh portal CSRF token after a page reload. It does not expose password hashes, panel authority, or service secrets.",
+        "operationId": "get_api_portal_me",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/orders": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Create a fixed-price order for one active catalogue product. Requires the portal session, same-origin request and X-Phoenix-Customer-CSRF. The response contains only the payment handoff details and immutable customer order ID.",
+        "operationId": "post_api_portal_orders",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "productId": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List the authenticated customer’s own recent orders and fulfillment state. No other customer order can be queried through this endpoint.",
+        "operationId": "get_api_portal_orders",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/receipts": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List the authenticated customer’s payment receipts. Receipts are payment evidence, not tax invoices, and never expose another customer’s data.",
+        "operationId": "get_api_portal_receipts",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/support": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List only the authenticated customer’s support threads.",
+        "operationId": "get_api_portal_support",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Open a customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.",
+        "operationId": "post_api_portal_support",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "subject": "Need help",
+                "message": "Please help with my service."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/support/{id}": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Read one support thread only when it belongs to the current customer.",
+        "operationId": "get_api_portal_support_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/support/{id}/reply": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Reply to an open customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.",
+        "operationId": "post_api_portal_support_id_reply",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "message": "Thank you."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/services": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List only the authenticated customer’s provisioned services and their non-secret lifecycle state. Connection credentials are deliberately absent.",
+        "operationId": "get_api_portal_services",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/services/{id}/links": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Reveal connection links only for one active service owned by the authenticated customer. These links are credentials: do not share or store them in notifications.",
+        "operationId": "get_api_portal_services_id_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Customer service ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/notifications/endpoints": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List only the current customer’s notification destinations. Encrypted addresses and verification secrets are never returned.",
+        "operationId": "get_api_portal_notifications_endpoints",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Add a disabled Email, Telegram chat ID, or E.164 SMS destination and queue a short-lived verification proof. Requires the customer CSRF header and same-origin request.",
+        "operationId": "post_api_portal_notifications_endpoints",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "channel": "email",
+                "address": "customer@example.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/notifications/endpoints/{id}/verify": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Confirm control of a destination using its six-digit, 15-minute verification proof. Five invalid attempts expire the proof.",
+        "operationId": "post_api_portal_notifications_endpoints_id_verify",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Notification destination ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "code": "123456"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/notifications/endpoints/{id}/delete": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Remove one customer-owned notification destination and its delivery history. Requires the customer CSRF header and same-origin request.",
+        "operationId": "post_api_portal_notifications_endpoints_id_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Notification destination ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/notifications/deliveries": {
+      "get": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "List delivery state for the current customer only. Notification bodies and destination addresses are intentionally not exposed.",
+        "operationId": "get_api_portal_notifications_deliveries",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/logout": {
+      "post": {
+        "tags": [
+          "Customer Portal foundation"
+        ],
+        "summary": "Revoke the active portal session. Requires X-Phoenix-Customer-CSRF and rejects a mismatched Origin header.",
+        "operationId": "post_api_portal_logout",
+        "parameters": [
+          {
+            "name": "X-Phoenix-Customer-CSRF",
+            "in": "header",
+            "required": true,
+            "description": "CSRF token returned during portal login or registration.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/products": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List all customer shop products, including inactive products.",
+        "operationId": "get_panel_api_commercial_products",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Create a fixed-price customer product from a reviewed template. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_products",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "slug": "starter-30",
+                "name": "Starter",
+                "templateId": 1,
+                "currency": "USD",
+                "amountMinor": 1299,
+                "active": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/products/{id}": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Update one curated product. Existing orders retain their immutable snapshot. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_products_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/orders": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List customer shop order operations without exposing snapshots or customer session data.",
+        "operationId": "get_panel_api_commercial_orders",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/fulfillment/issues": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List orders whose runtime/SQL provisioning outcome requires operator reconciliation.",
+        "operationId": "get_panel_api_commercial_fulfillment_issues",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/notifier/providers": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List fixed Email, Telegram, and SMS adapter state. Secrets are never returned.",
+        "operationId": "get_panel_api_commercial_notifier_providers",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/notifier/providers/{channel}": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Configure one closed notifier adapter (email SMTP TLS/STARTTLS, Telegram Bot API, or Twilio SMS). Recent interactive superadmin authentication required.",
+        "operationId": "post_panel_api_commercial_notifier_providers_channel",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "description": "email, telegram, or sms.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/publishers": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List curated addon publisher trust anchors.",
+        "operationId": "get_panel_api_commercial_addons_publishers",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Register a publisher Ed25519 public key. Private keys are never accepted. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_publishers",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/publishers/{id}/enabled": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Explicitly approve or revoke a publisher before releases are accepted. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_publishers_id_enabled",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/releases": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List signed declarative addon releases; executable artifacts and URLs are not part of the model.",
+        "operationId": "get_panel_api_commercial_addons_releases",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Publish a canonical signed declarative addon manifest from an approved publisher. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_releases",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/installations": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List explicit addon approval records.",
+        "operationId": "get_panel_api_commercial_addons_installations",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/addons/releases/{id}/installation": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_addons_releases_id_installation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "List customer support-thread metadata for operator triage.",
+        "operationId": "get_panel_api_commercial_support",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support/{id}": {
+      "get": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Read one customer support conversation before responding. Interactive superadmin required; customer message content is never sent through notifier deliveries.",
+        "operationId": "get_panel_api_commercial_support_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support/{id}/reply": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Reply to a customer support thread and queue a generic portal notification. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_support_id_reply",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/commercial/support/{id}/close": {
+      "post": {
+        "tags": [
+          "Commercial administration"
+        ],
+        "summary": "Close a customer support thread. Interactive superadmin required.",
+        "operationId": "post_panel_api_commercial_support_id_close",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
                 }
               }
             }
@@ -6246,8 +7611,19 @@
         "tags": [
           "Clients"
         ],
-        "summary": "Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Resellers receive only their assigned clients and inbounds; traffic counters and database IDs are excluded.",
+        "summary": "Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Repeat email to export only an exact selected set; unknown, blank, or reseller-out-of-scope selections are rejected instead of being silently omitted. Without email, exports every authorized client. Traffic counters and database IDs are excluded.",
         "operationId": "get_panel_api_clients_export",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "query",
+            "required": false,
+            "description": "Repeat for each client email to export, for example ?email=alice&email=bob. Omit for the full authorized scope; selected values are normalized case-insensitively and must all exist in the caller scope.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful response",
@@ -11592,136 +12968,6 @@
         }
       }
     },
-    "/panel/api/resellers/transfer/{id}": {
-      "get": {
-        "tags": [
-          "Resellers (نمایندگی)"
-        ],
-        "summary": "Export one reseller as a versioned portable transfer envelope. The export contains account configuration, portable inbound identities and explicitly assigned clients, but never the reseller password hash, deposits, or ledger rows. Admin only.",
-        "operationId": "get_panel_api_resellers_transfer_id",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Reseller id.",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean"
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "obj": {}
-                  }
-                },
-                "example": {
-                  "format": "phoenix-reseller-transfer",
-                  "version": 1,
-                  "reseller": {
-                    "username": "reseller1"
-                  },
-                  "inbounds": [],
-                  "clients": []
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/panel/api/resellers/transfer/import": {
-      "post": {
-        "tags": [
-          "Resellers (نمایندگی)"
-        ],
-        "summary": "Preflight and import a reseller transfer envelope. Destination inbounds must match portable identities; existing destination accounts remain authoritative, while a newly created reseller receives a generated destination password returned once. Admin only.",
-        "operationId": "post_panel_api_resellers_transfer_import",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              },
-              "example": {
-                "format": "phoenix-reseller-transfer",
-                "version": 1,
-                "reseller": {
-                  "username": "reseller1"
-                },
-                "inbounds": [],
-                "clients": []
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean"
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "obj": {}
-                  }
-                },
-                "example": {
-                  "success": true,
-                  "obj": {
-                    "resellerId": 1,
-                    "createdReseller": true,
-                    "generatedPassword": "shown-once",
-                    "inboundCount": 1
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Error response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean"
-                    },
-                    "msg": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "example": {
-                  "success": false,
-                  "msg": "reseller transfer import failed"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/panel/api/resellers/reconciliation": {
       "get": {
         "tags": [
@@ -12222,6 +13468,96 @@
         ],
         "summary": "Download the full resellers list with live usage numbers as CSV (UTF-8 with BOM; one row per reseller).",
         "operationId": "get_panel_api_resellers_export",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/resellers/transfer/{id}": {
+      "get": {
+        "tags": [
+          "Resellers (نمایندگی)"
+        ],
+        "summary": "Export one reseller as a versioned portable JSON transfer. Current exports include sanitized, complete definitions for the reseller’s assigned inbounds plus explicitly assigned client configurations/attachments, so they can be restored on a new server. Reseller passwords, sessions, Telegram links, traffic counters, and payment or ledger history are intentionally excluded.",
+        "operationId": "get_panel_api_resellers_transfer_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Reseller id.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/resellers/transfer/import": {
+      "post": {
+        "tags": [
+          "Resellers (نمایندگی)"
+        ],
+        "summary": "Import a portable reseller JSON transfer. Current V3 files safely create missing inbound definitions under the importing administrator so they are visible in the destination panel, restore selected-reseller client/global/archive usage exactly, reuse only an identical destination inbound, and reject accounting or configuration conflicts instead of overwriting destination state. V1 and V2 files remain supported; V1 requires matching destination inbounds and older files cannot restore usage they did not contain. A new reseller gets a generated password returned once; existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or attachments outside the transferred inbound set.",
+        "operationId": "post_panel_api_resellers_transfer_import",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "transfer": {
+                    "type": "object",
+                    "description": "A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id."
+                  }
+                },
+                "required": [
+                  "transfer"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful response",

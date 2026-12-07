@@ -12,12 +12,13 @@ import (
 var dashboardWidgetIDs = map[string]struct{}{
 	"safety":    {},
 	"resources": {},
+	"native":    {},
 	"services":  {},
 	"network":   {},
 	"info":      {},
 }
 
-var defaultDashboardLayout = []string{"safety", "resources", "services", "network", "info"}
+var defaultDashboardLayout = []string{"safety", "resources", "native", "services", "network", "info"}
 
 type DashboardPreferenceService struct{}
 

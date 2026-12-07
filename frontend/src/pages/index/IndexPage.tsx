@@ -50,6 +50,7 @@ import { usePanelUpdateInfo } from '@/api/queries/usePanelUpdateInfo';
 import AccountingSafetyPanel from './AccountingSafetyPanel';
 import ResourceTile from './ResourceTile';
 import ServicePanel from './ServicePanel';
+import NativeProtocolsPanel from './NativeProtocolsPanel';
 import NetworkPanel from './NetworkPanel';
 const JsonEditor = lazy(() => import('@/components/form/JsonEditor'));
 const PanelUpdateModal = lazy(() => import('./PanelUpdateModal'));
@@ -113,11 +114,12 @@ interface DashboardPreference {
 }
 
 const DASHBOARD_WIDGETS = [
-  { id: 'safety', label: 'Safety and accounting alerts' },
-  { id: 'resources', label: 'Resource tiles' },
-  { id: 'services', label: 'Service controls' },
-  { id: 'network', label: 'Network activity' },
-  { id: 'info', label: 'Panel information cards' },
+  { id: 'safety', labelKey: 'pages.index.dashboardWidgetSafety' },
+  { id: 'resources', labelKey: 'pages.index.dashboardWidgetResources' },
+  { id: 'native', labelKey: 'pages.index.dashboardWidgetNative' },
+  { id: 'services', labelKey: 'pages.index.dashboardWidgetServices' },
+  { id: 'network', labelKey: 'pages.index.dashboardWidgetNetwork' },
+  { id: 'info', labelKey: 'pages.index.dashboardWidgetInfo' },
 ] as const;
 
 const DEFAULT_DASHBOARD_PREFERENCE: DashboardPreference = {
@@ -351,6 +353,10 @@ export default function IndexPage() {
   }), [startPPPVPN, stopPPPVPN, restartPPPVPN, updatePPPVPN]);
 
   const xrayVersionLabel = status.xray.version && status.xray.version !== 'Unknown' ? `v${status.xray.version}` : '';
+  const accountingNeedsReview = !status.counterIncidents?.available
+    || status.counterIncidents.databaseCount > 0
+    || status.counterIncidents.fallbackPresent
+    || status.counterIncidents.pendingInProcess;
   const services: { key: string; name: string; state: string }[] = [
     { key: 'xray', name: 'Xray', state: status.xray.state },
     { key: 'openvpn', name: 'OpenVPN', state: status.openvpn.state },
@@ -427,8 +433,8 @@ export default function IndexPage() {
                       <Tooltip title={t('pages.index.backupTitle')}>
                         <Button icon={<CloudServerOutlined />} onClick={() => setBackupOpen(true)}>{isMobile ? null : t('pages.index.backupTitle')}</Button>
                       </Tooltip>
-                      <Tooltip title="Customize dashboard">
-                        <Button icon={<SettingOutlined />} onClick={() => setDashboardCustomizeOpen(true)}>{isMobile ? null : 'Customize'}</Button>
+                      <Tooltip title={t('pages.index.dashboardCustomize')}>
+                        <Button icon={<SettingOutlined />} onClick={() => setDashboardCustomizeOpen(true)}>{isMobile ? null : t('pages.index.dashboardCustomize')}</Button>
                       </Tooltip>
                     </div>
                   </header>
@@ -441,23 +447,7 @@ export default function IndexPage() {
                         onOpenReconciliation={() => navigate('/resellers/reconciliation')}
                       />
 
-                  <Alert
-                    className="reseller-traffic-warning"
-                    type="warning"
-                    showIcon
-                    message={t('pages.index.resellerTrafficWarningTitle')}
-                    description={t('pages.index.resellerTrafficWarningDescription')}
-                  />
-
-                  <Alert
-                    className="openvpn-credential-warning"
-                    type="warning"
-                    showIcon
-                    message={t('pages.index.openvpnCredentialWarningTitle')}
-                    description={t('pages.index.openvpnCredentialWarningDescription')}
-                  />
-
-                  {(!status.counterIncidents?.available || status.counterIncidents.databaseCount > 0 || status.counterIncidents.fallbackPresent || status.counterIncidents.pendingInProcess) && (
+                  {accountingNeedsReview && (
                     <Alert
                       className="reseller-traffic-warning"
                       type="error"
@@ -466,6 +456,16 @@ export default function IndexPage() {
                       description={status.counterIncidents?.available
                         ? t('pages.index.counterIncidentDescription', { count: status.counterIncidents.databaseCount })
                         : t('pages.index.counterIncidentUnavailable')}
+                    />
+                  )}
+
+                  {status.openvpn.inboundCount > 0 && (
+                    <Alert
+                      className="openvpn-credential-warning"
+                      type="warning"
+                      showIcon
+                      message={t('pages.index.openvpnCredentialWarningTitle')}
+                      description={t('pages.index.openvpnCredentialWarningDescription')}
                     />
                   )}
 
@@ -528,6 +528,13 @@ export default function IndexPage() {
                       value={SizeFormatter.sizeFormat(status.disk.current)}
                       caption={`/ ${SizeFormatter.sizeFormat(status.disk.total)}`}
                       size={isMobile ? 'compact' : 'default'}
+                    />
+                  </section>}
+
+                  {!widgetHidden('native') && <section className="dash-native phoenix-rise phoenix-rise-2" style={{ order: widgetOrder('native') }} aria-label={t('pages.index.nativeProtocolsTitle')}>
+                    <NativeProtocolsPanel
+                      status={status.nativeSidecar}
+                      onOpenInbounds={() => navigate('/inbounds')}
                     />
                   </section>}
 
@@ -669,43 +676,44 @@ export default function IndexPage() {
 
         <Modal
           open={dashboardCustomizeOpen}
-          title="Customize dashboard"
-          okText="Save layout"
+          title={t('pages.index.dashboardCustomize')}
+          okText={t('pages.index.dashboardSaveLayout')}
           confirmLoading={dashboardSaving}
           onOk={saveDashboardPreference}
           onCancel={() => setDashboardCustomizeOpen(false)}
         >
-          <p>Choose the widgets visible on this administrator account and how often live status is refreshed. Safety alerts can be hidden from the layout, but they are never deleted.</p>
+          <p>{t('pages.index.dashboardCustomizeDescription')}</p>
           <Checkbox.Group
             value={DASHBOARD_WIDGETS.map((widget) => widget.id).filter((widget) => !dashboardPreference.hiddenWidgets.includes(widget))}
             onChange={(visible) => setDashboardPreference((previous) => ({
               ...previous,
               hiddenWidgets: DASHBOARD_WIDGETS.map((widget) => widget.id).filter((widget) => !visible.includes(widget)),
             }))}
-            options={DASHBOARD_WIDGETS.map((widget) => ({ label: widget.label, value: widget.id }))}
+            options={DASHBOARD_WIDGETS.map((widget) => ({ label: t(widget.labelKey), value: widget.id }))}
           />
           <div style={{ marginTop: 20 }}>
-            <b>Widget order</b>
+            <b>{t('pages.index.dashboardWidgetOrder')}</b>
             {dashboardPreference.layout.map((widget, index) => {
               const detail = DASHBOARD_WIDGETS.find((candidate) => candidate.id === widget);
               if (!detail) return null;
+              const label = t(detail.labelKey);
               return <div key={widget} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                <span style={{ flex: 1 }}>{detail.label}</span>
-                <Button size="small" aria-label={`Move ${detail.label} up`} icon={<ArrowUpOutlined />} disabled={index === 0} onClick={() => moveDashboardWidget(widget, -1)} />
-                <Button size="small" aria-label={`Move ${detail.label} down`} icon={<ArrowDownOutlined />} disabled={index === dashboardPreference.layout.length - 1} onClick={() => moveDashboardWidget(widget, 1)} />
+                <span style={{ flex: 1 }}>{label}</span>
+                <Button size="small" aria-label={t('pages.index.dashboardMoveUp', { label })} icon={<ArrowUpOutlined />} disabled={index === 0} onClick={() => moveDashboardWidget(widget, -1)} />
+                <Button size="small" aria-label={t('pages.index.dashboardMoveDown', { label })} icon={<ArrowDownOutlined />} disabled={index === dashboardPreference.layout.length - 1} onClick={() => moveDashboardWidget(widget, 1)} />
               </div>;
             })}
-            <small>Service controls and network activity remain together in the responsive main row.</small>
+            <small>{t('pages.index.dashboardOrderHint')}</small>
           </div>
           <div style={{ marginTop: 20 }}>
-            <span>Refresh live status every </span>
+            <span>{t('pages.index.dashboardRefreshPrefix')}</span>
             <InputNumber
               min={2}
               max={60}
               value={dashboardPreference.refreshSeconds}
               onChange={(value) => setDashboardPreference((previous) => ({ ...previous, refreshSeconds: typeof value === 'number' ? value : 2 }))}
             />
-            <span> seconds</span>
+            <span>{t('pages.index.dashboardRefreshSuffix')}</span>
           </div>
         </Modal>
 

@@ -32,7 +32,10 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 		var tags []string
 		err := tx.Table("inbounds").
 			Select("inbounds.tag").
-			Where(depletedInboundsCond+" AND enable = ? AND node_id IS NULL AND protocol NOT IN (?, ?, ?, ?)", now, true, model.OpenVPN, model.L2TP, model.SSTP, model.PPTP).
+			Where(depletedInboundsCond+" AND enable = ? AND node_id IS NULL AND protocol NOT IN ?", now, true, []model.Protocol{
+				model.OpenVPN, model.L2TP, model.SSTP, model.PPTP,
+				model.AnyTLS, model.Naive, model.ShadowTLS,
+			}).
 			Scan(&tags).Error
 		if err != nil {
 			return false, 0, err
@@ -129,6 +132,12 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, []int,
 	localByInbound := make(map[int]map[string]struct{})
 	remoteByInbound := make(map[int][]target)
 	for _, t := range targets {
+		if isNativeProtocol(t.Protocol) {
+			// DesiredNativeInstances filters credentials against the shared
+			// traffic row. Do not rewrite the closed settings blob (or call
+			// Xray) merely because quota enforcement disabled this client.
+			continue
+		}
 		if t.NodeID == nil {
 			localTargets = append(localTargets, t)
 			if localByInbound[t.InboundID] == nil {
@@ -150,7 +159,7 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, []int,
 				// OpenVPN and L2TP are reconciled by their host-daemon jobs, not
 				// by the Xray API. The canonical client/stat rows and settings
 				// below are the source of truth for the next daemon reconcile.
-				if t.Protocol == model.OpenVPN || t.Protocol == model.L2TP || t.Protocol == model.SSTP || t.Protocol == model.PPTP {
+				if t.Protocol == model.OpenVPN || t.Protocol == model.L2TP || t.Protocol == model.SSTP || t.Protocol == model.PPTP || isNativeProtocol(t.Protocol) {
 					continue
 				}
 				err1 := s.xrayApi.RemoveUser(t.Tag, t.Email)
@@ -260,7 +269,11 @@ func (s *InboundService) markClientsDisabledInSettings(tx *gorm.DB, inboundID in
 			continue
 		}
 		entry["enable"] = false
-		entry["updated_at"] = now
+		// Native sidecar settings deliberately contain only credentials.
+		// Canonical lifecycle timestamps belong in clients, not sidecar JSON.
+		if !isNativeProtocol(ib.Protocol) {
+			entry["updated_at"] = now
+		}
 		clients[i] = entry
 		mutated = true
 	}
@@ -278,8 +291,16 @@ func (s *InboundService) markClientsDisabledInSettings(tx *gorm.DB, inboundID in
 		return nil, nil, marshalErr
 	}
 	ib.Settings = string(bs)
-	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).
-		Update("settings", ib.Settings).Error; err != nil {
+	if isNativeProtocol(ib.Protocol) {
+		if err := normalizeNativeInboundSettings(&ib); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).Updates(map[string]any{
+		"settings":        ib.Settings,
+		"stream_settings": ib.StreamSettings,
+		"sniffing":        ib.Sniffing,
+	}).Error; err != nil {
 		return nil, nil, err
 	}
 	return &snapshot, &ib, nil
@@ -289,6 +310,11 @@ func (s *InboundService) disableRemoteClients(tx *gorm.DB, inboundID int, emails
 	oldSnapshot, ib, err := s.markClientsDisabledInSettings(tx, inboundID, emails)
 	if err != nil {
 		return err
+	}
+	if isNativeProtocol(ib.Protocol) {
+		// Native protocols are local sidecar state and never have an Xray
+		// runtime representation, including legacy rows that still carry a node.
+		return nil
 	}
 
 	rt, err := s.runtimeFor(ib)

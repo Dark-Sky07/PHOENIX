@@ -101,6 +101,125 @@ export const sections: readonly Section[] = [
   },
 
   {
+    id: 'customer-portal',
+    title: 'Customer Portal foundation',
+    description: 'The public customer portal has a separate opaque cookie and account store; it never accepts panel or reseller sessions. Passwords are bcrypt hashes, sessions are server-side digest records, and logout needs the one-time CSRF value returned at login or registration.',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/api/portal/catalog',
+        summary: 'List active, fixed-price customer products. Product availability is curated by the panel; responses contain no administrator or template secrets.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/register',
+        summary: 'Create a separate customer account and start a portal session. Requires an email and a 12–128 character password. The response returns a CSRF token only to the newly authenticated browser.',
+        body: '{\n  "email": "customer@example.com",\n  "password": "a-long-unique-password"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/login',
+        summary: 'Authenticate a customer account and issue the portal-only HttpOnly cookie. Invalid credentials are deliberately indistinguishable.',
+        body: '{\n  "email": "customer@example.com",\n  "password": "a-long-unique-password"\n}',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/me',
+        summary: 'Return the logged-in customer identity and rotate a fresh portal CSRF token after a page reload. It does not expose password hashes, panel authority, or service secrets.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/orders',
+        summary: 'Create a fixed-price order for one active catalogue product. Requires the portal session, same-origin request and X-Phoenix-Customer-CSRF. The response contains only the payment handoff details and immutable customer order ID.',
+        body: '{\n  "productId": 1\n}',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/orders',
+        summary: 'List the authenticated customer’s own recent orders and fulfillment state. No other customer order can be queried through this endpoint.',
+      },
+      { method: 'GET', path: '/api/portal/receipts', summary: 'List the authenticated customer’s payment receipts. Receipts are payment evidence, not tax invoices, and never expose another customer’s data.' },
+      { method: 'GET', path: '/api/portal/support', summary: 'List only the authenticated customer’s support threads.' },
+      { method: 'POST', path: '/api/portal/support', summary: 'Open a customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.', body: '{\n  "subject": "Need help",\n  "message": "Please help with my service."\n}' },
+      { method: 'GET', path: '/api/portal/support/:id', summary: 'Read one support thread only when it belongs to the current customer.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/api/portal/support/:id/reply', summary: 'Reply to an open customer-owned support thread. Requires same-origin request and X-Phoenix-Customer-CSRF.', params: [{ name: 'id', in: 'path', type: 'integer' }], body: '{\n  "message": "Thank you."\n}' },
+      {
+        method: 'GET',
+        path: '/api/portal/services',
+        summary: 'List only the authenticated customer’s provisioned services and their non-secret lifecycle state. Connection credentials are deliberately absent.',
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/services/:id/links',
+        summary: 'Reveal connection links only for one active service owned by the authenticated customer. These links are credentials: do not share or store them in notifications.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Customer service ID.' }],
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/notifications/endpoints',
+        summary: 'List only the current customer’s notification destinations. Encrypted addresses and verification secrets are never returned.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints',
+        summary: 'Add a disabled Email, Telegram chat ID, or E.164 SMS destination and queue a short-lived verification proof. Requires the customer CSRF header and same-origin request.',
+        body: '{\n  "channel": "email",\n  "address": "customer@example.com"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints/:id/verify',
+        summary: 'Confirm control of a destination using its six-digit, 15-minute verification proof. Five invalid attempts expire the proof.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Notification destination ID.' }],
+        body: '{\n  "code": "123456"\n}',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/notifications/endpoints/:id/delete',
+        summary: 'Remove one customer-owned notification destination and its delivery history. Requires the customer CSRF header and same-origin request.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Notification destination ID.' }],
+      },
+      {
+        method: 'GET',
+        path: '/api/portal/notifications/deliveries',
+        summary: 'List delivery state for the current customer only. Notification bodies and destination addresses are intentionally not exposed.',
+      },
+      {
+        method: 'POST',
+        path: '/api/portal/logout',
+        summary: 'Revoke the active portal session. Requires X-Phoenix-Customer-CSRF and rejects a mismatched Origin header.',
+        params: [{ name: 'X-Phoenix-Customer-CSRF', in: 'header', type: 'string', desc: 'CSRF token returned during portal login or registration.' }],
+      },
+    ],
+  },
+
+
+  {
+    id: 'commercial-admin',
+    title: 'Commercial administration',
+    description: 'Administrator control plane for the curated customer catalogue, fulfillment review, fixed notifier adapters, and signed declarative addon catalog. Mutations require an interactive superadmin browser session; notifier credentials are encrypted and never returned.',
+    endpoints: [
+      { method: 'GET', path: '/panel/api/commercial/products', summary: 'List all customer shop products, including inactive products.' },
+      { method: 'POST', path: '/panel/api/commercial/products', summary: 'Create a fixed-price customer product from a reviewed template. Interactive superadmin required.', body: '{\n  "slug": "starter-30",\n  "name": "Starter",\n  "templateId": 1,\n  "currency": "USD",\n  "amountMinor": 1299,\n  "active": true\n}' },
+      { method: 'POST', path: '/panel/api/commercial/products/:id', summary: 'Update one curated product. Existing orders retain their immutable snapshot. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/orders', summary: 'List customer shop order operations without exposing snapshots or customer session data.' },
+      { method: 'GET', path: '/panel/api/commercial/fulfillment/issues', summary: 'List orders whose runtime/SQL provisioning outcome requires operator reconciliation.' },
+      { method: 'GET', path: '/panel/api/commercial/notifier/providers', summary: 'List fixed Email, Telegram, and SMS adapter state. Secrets are never returned.' },
+      { method: 'POST', path: '/panel/api/commercial/notifier/providers/:channel', summary: 'Configure one closed notifier adapter (email SMTP TLS/STARTTLS, Telegram Bot API, or Twilio SMS). Recent interactive superadmin authentication required.', params: [{ name: 'channel', in: 'path', type: 'string', desc: 'email, telegram, or sms.' }] },
+      { method: 'GET', path: '/panel/api/commercial/addons/publishers', summary: 'List curated addon publisher trust anchors.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/publishers', summary: 'Register a publisher Ed25519 public key. Private keys are never accepted. Interactive superadmin required.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/publishers/:id/enabled', summary: 'Explicitly approve or revoke a publisher before releases are accepted. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/addons/releases', summary: 'List signed declarative addon releases; executable artifacts and URLs are not part of the model.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/releases', summary: 'Publish a canonical signed declarative addon manifest from an approved publisher. Interactive superadmin required.' },
+      { method: 'GET', path: '/panel/api/commercial/addons/installations', summary: 'List explicit addon approval records.' },
+      { method: 'POST', path: '/panel/api/commercial/addons/releases/:id/installation', summary: 'Enable or disable a signed published addon record. This never executes addon code. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'GET', path: '/panel/api/commercial/support', summary: 'List customer support-thread metadata for operator triage.' },
+      { method: 'GET', path: '/panel/api/commercial/support/:id', summary: 'Read one customer support conversation before responding. Interactive superadmin required; customer message content is never sent through notifier deliveries.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/panel/api/commercial/support/:id/reply', summary: 'Reply to a customer support thread and queue a generic portal notification. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+      { method: 'POST', path: '/panel/api/commercial/support/:id/close', summary: 'Close a customer support thread. Interactive superadmin required.', params: [{ name: 'id', in: 'path', type: 'integer' }] },
+    ],
+  },
+
+  {
     id: 'bootstrap-security',
     title: 'Bootstrap and session security',
     description: 'Fresh panels have no shared credential. The local operator reads the short-lived setup token from the protected server file and enters it in the setup form. Setup tokens are never returned by an API or placed in a URL.',
@@ -614,7 +733,10 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/clients/export',
-        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Resellers receive only their assigned clients and inbounds; traffic counters and database IDs are excluded.',
+        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Repeat email to export only an exact selected set; unknown, blank, or reseller-out-of-scope selections are rejected instead of being silently omitted. Without email, exports every authorized client. Traffic counters and database IDs are excluded.',
+        params: [
+          { name: 'email', in: 'query', type: 'string', optional: true, desc: 'Repeat for each client email to export, for example ?email=alice&email=bob. Omit for the full authorized scope; selected values are normalized case-insensitively and must all exist in the caller scope.' },
+        ],
         response: '{\n  "format": "phoenix-client-transfer",\n  "version": 1,\n  "exportedAt": "2026-01-01T00:00:00Z",\n  "clients": []\n}',
       },
       {
@@ -1532,21 +1654,6 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
-        path: '/panel/api/resellers/transfer/:id',
-        summary: 'Export one reseller as a versioned portable transfer envelope. The export contains account configuration, portable inbound identities and explicitly assigned clients, but never the reseller password hash, deposits, or ledger rows. Admin only.',
-        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
-        response: '{\n  "format": "phoenix-reseller-transfer",\n  "version": 1,\n  "reseller": { "username": "reseller1" },\n  "inbounds": [],\n  "clients": []\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/resellers/transfer/import',
-        summary: 'Preflight and import a reseller transfer envelope. Destination inbounds must match portable identities; existing destination accounts remain authoritative, while a newly created reseller receives a generated destination password returned once. Admin only.',
-        body: '{\n  "format": "phoenix-reseller-transfer",\n  "version": 1,\n  "reseller": { "username": "reseller1" },\n  "inbounds": [],\n  "clients": []\n}',
-        response: '{\n  "success": true,\n  "obj": { "resellerId": 1, "createdReseller": true, "generatedPassword": "shown-once", "inboundCount": 1 }\n}',
-        errorResponse: '{\n  "success": false,\n  "msg": "reseller transfer import failed"\n}',
-      },
-      {
-        method: 'GET',
         path: '/panel/api/resellers/reconciliation',
         summary:
           'Admin-only operational snapshot: counter incidents, in-flight poll markers, fallback files, traffic journals, dangling reseller client mappings and Xray API reachability. Read-only; never clears evidence.',
@@ -1632,6 +1739,20 @@ export const sections: readonly Section[] = [
         path: '/panel/api/resellers/export',
         summary:
           'Download the full resellers list with live usage numbers as CSV (UTF-8 with BOM; one row per reseller).',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/resellers/transfer/:id',
+        summary:
+          'Export one reseller as a versioned portable JSON transfer. Current exports include sanitized, complete definitions for the reseller’s assigned inbounds plus explicitly assigned client configurations/attachments, so they can be restored on a new server. Reseller passwords, sessions, Telegram links, traffic counters, and payment or ledger history are intentionally excluded.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/resellers/transfer/import',
+        summary:
+          'Import a portable reseller JSON transfer. Current V3 files safely create missing inbound definitions under the importing administrator so they are visible in the destination panel, restore selected-reseller client/global/archive usage exactly, reuse only an identical destination inbound, and reject accounting or configuration conflicts instead of overwriting destination state. V1 and V2 files remain supported; V1 requires matching destination inbounds and older files cannot restore usage they did not contain. A new reseller gets a generated password returned once; existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or attachments outside the transferred inbound set.',
+        params: [{ name: 'transfer', in: 'body (json)', type: 'object', desc: 'A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id.' }],
       },
       {
         method: 'POST',

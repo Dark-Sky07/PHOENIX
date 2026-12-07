@@ -71,7 +71,7 @@ func TestDashboardPreferenceIsPerUserAndKeepsSafeDefaults(t *testing.T) {
 	initPhaseBTestDB(t)
 	svc := DashboardPreferenceService{}
 	first, err := svc.Get(42)
-	if err != nil || len(first.Layout) != len(defaultDashboardLayout) || first.RefreshSeconds != 2 {
+	if err != nil || len(first.Layout) != len(defaultDashboardLayout) || !containsDashboardWidget(first.Layout, "native") || first.RefreshSeconds != 2 {
 		t.Fatalf("default dashboard preference = (%+v, %v)", first, err)
 	}
 	saved, err := svc.Save(42, DashboardPreferenceInput{

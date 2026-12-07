@@ -311,8 +311,13 @@ func (a *ResellerController) importTransfer(c *gin.Context) {
 		jsonMsg(c, "", err)
 		return
 	}
-	report, err := a.resellerService.ImportTransfer(&service.InboundService{}, envelope)
-	if report != nil && report.ClientReport != nil && report.ClientReport.NeedRestart {
+	user := session.GetLoginUser(c)
+	if user == nil || user.Id <= 0 {
+		jsonMsg(c, "", errors.New("destination panel administrator is required"))
+		return
+	}
+	report, err := a.resellerService.ImportTransfer(&service.InboundService{}, user.Id, envelope)
+	if report != nil && (report.NeedRestart || (report.ClientReport != nil && report.ClientReport.NeedRestart)) {
 		a.xrayService.SetToNeedRestart()
 	}
 	if err != nil {
