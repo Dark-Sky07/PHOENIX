@@ -26,6 +26,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/web/service"
 	"github.com/Dark-Sky07/phoenix/internal/web/service/panel"
 	"github.com/Dark-Sky07/phoenix/internal/web/service/tgbot"
+	"github.com/Dark-Sky07/phoenix/internal/xray"
 
 	"github.com/joho/godotenv"
 	"github.com/op/go-logging"
@@ -91,6 +92,17 @@ func runWebServer() {
 	err := database.InitDB(config.GetDBPath())
 	if err != nil {
 		log.Fatalf("Error initializing database: %v", err)
+	}
+	// Fail before declaring the panel service ready when a previous/manual
+	// installation left an incompatible core in the managed bin directory.
+	// Without this check the HTTP panel stays active while Xray exits before
+	// binding its local API, which makes reinstall verification opaque.
+	if err := xray.ValidateBinary(); err != nil {
+		// The installed unit treats 23 as non-restartable. Repeatedly restarting
+		// a panel with a known-bad managed core only hides the diagnostic and
+		// recreates the same stale-runtime failure.
+		log.Printf("Managed Xray runtime is not usable: %v", err)
+		os.Exit(23)
 	}
 
 	var server *web.Server

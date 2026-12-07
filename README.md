@@ -169,8 +169,35 @@ phoenix status       # service status
 phoenix settings     # current settings, including the hidden web base path
 phoenix log          # panel log
 phoenix update       # update to the newest PHOENIX release (never downgrades to vanilla PHOENIX)
-phoenix uninstall    # full removal (the database in /etc/x-ui is kept; back it up first)
+phoenix uninstall    # full removal of local panel files, data, logs, units, and service overrides
 ```
+
+### Reinstall after an interrupted or manual removal
+
+Do not install over residual panel state accidentally. The installer detects old
+panel data, service units, drop-ins, and environment files before it downloads
+or replaces anything. If the old management command still works, remove the
+old installation first and then run the normal installer:
+
+```bash
+phoenix uninstall
+bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)
+```
+
+If the command is gone but you intentionally need to keep and recover the
+existing database, use the explicit recovery mode instead:
+
+```bash
+PHOENIX_RECOVER_ORPHANED_INSTALL=1 bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)
+```
+
+Recovery stops the old service, removes stale `x-ui.service` drop-ins and old
+`XUI_BIN_FOLDER`/`XUI_MAIN_FOLDER` redirects, then installs the release-managed
+unit and core while preserving database settings. It also verifies the
+loopback Xray API listener after startup. If that verification fails, the
+installer prints the service status and recent journal entries without printing
+the generated Xray configuration; fix the reported runtime error before using
+the panel.
 
 ### Manual install
 

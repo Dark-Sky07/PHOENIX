@@ -48,6 +48,54 @@ arch() {
 
 echo "Arch: $(arch)"
 
+# APT can be held by another administrator or unattended-upgrades. Wait for
+# the dpkg frontend lock instead of aborting the whole panel update on a
+# transient lock. Five minutes is long enough for a normal apt run and short
+# enough to surface a stuck holder without touching its lock files.
+apt_get_locked() {
+    apt-get -o DPkg::Lock::Timeout=300 "$@"
+}
+
+# Remove the obsolete repository left by older PHOENIX speed-test menu
+# versions before refreshing APT metadata. Ookla's packagecloud repository no
+# longer publishes a Release file for current Ubuntu versions (including
+# Noble), so a single stale entry makes every otherwise-valid APT install fail.
+# Only that exact legacy repository is commented out; unrelated administrator
+# sources remain untouched. The optional test root makes this recovery routine
+# directly testable without ever editing a host's /etc/apt.
+disable_legacy_ookla_speedtest_repo() {
+    local apt_sources_root="/etc/apt"
+    local source
+    local ookla_repo_pattern='^[[:space:]]*deb(-src)?([[:space:]]+\[[^]]+\])?[[:space:]]+https?://packagecloud\.io/ookla/speedtest-cli([/[:space:]]|$)'
+    local sources=()
+
+    if [[ "${PHOENIX_APT_SOURCE_TEST:-0}" == "1" && -n "${PHOENIX_APT_SOURCES_ROOT:-}" ]]; then
+        apt_sources_root="${PHOENIX_APT_SOURCES_ROOT}"
+    fi
+
+    [[ -f "${apt_sources_root}/sources.list" ]] && sources+=("${apt_sources_root}/sources.list")
+    if [[ -d "${apt_sources_root}/sources.list.d" ]]; then
+        shopt -s nullglob
+        sources+=("${apt_sources_root}/sources.list.d/"*.list)
+        shopt -u nullglob
+    fi
+
+    for source in "${sources[@]}"; do
+        if grep -Eq "${ookla_repo_pattern}" "${source}"; then
+            if ! sed -i -E "\;${ookla_repo_pattern}; s;^;# Disabled by PHOENIX: obsolete Ookla speedtest repository: ;" "${source}"; then
+                echo -e "${red}Failed to disable the obsolete Ookla speedtest repository in ${source}.${plain}" >&2
+                return 1
+            fi
+            echo -e "${yellow}Disabled obsolete Ookla speedtest repository in ${source}; continuing with supported OS repositories.${plain}"
+        fi
+    done
+}
+
+apt_refresh() {
+    disable_legacy_ookla_speedtest_repo || return 1
+    apt_get_locked update
+}
+
 # Simple helpers
 is_ipv4() {
     [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && return 0 || return 1
@@ -94,31 +142,144 @@ is_port_in_use() {
 install_base() {
     case "${release}" in
         ubuntu | debian | armbian)
-            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl unzip
+            apt_refresh && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip
+            dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps-ng kmod psmisc gawk python3 sudo
             ;;
         centos)
             if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum -y update && yum install -y cronie curl tar tzdata socat ca-certificates openssl unzip
+                yum -y update && yum install -y cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps kmod psmisc gawk python3 sudo
             else
-                dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip
+                dnf -y update && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl unzip iproute procps-ng kmod psmisc gawk python3 sudo
             fi
             ;;
         arch | manjaro | parch)
-            pacman -Syu && pacman -Syu --noconfirm cronie curl tar tzdata socat ca-certificates openssl unzip
+            pacman -Syu && pacman -Syu --noconfirm cronie curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk python sudo
             ;;
         opensuse-tumbleweed | opensuse-leap)
-            zypper refresh && zypper -q install -y cron curl tar timezone socat ca-certificates openssl unzip
+            zypper refresh && zypper -q install -y cron curl tar timezone socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk python3 sudo
             ;;
         alpine)
-            apk update && apk add dcron curl tar tzdata socat ca-certificates openssl unzip
+            apk update && apk add dcron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc gawk python3 sudo
             ;;
         *)
-            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl unzip
+            apt_refresh && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
             ;;
     esac
+}
+
+# Verify every command the installer and the panel rely on. install_base is
+# idempotent, so a second pass repairs hosts where a minimal image shipped
+# without one of these tools. PostgreSQL client tools are checked separately
+# because they are needed for in-panel backup/restore and incident tooling.
+verify_runtime_prerequisites() {
+    local required_commands=(curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk sudo)
+    # Python renders/parses the generated Xray configuration during startup
+    # verification; bash is required by the installed management launcher.
+    required_commands+=(bash python3)
+    local missing=() command_name
+    for command_name in "${required_commands[@]}"; do
+        command -v "$command_name" > /dev/null 2>&1 || missing+=("$command_name")
+    done
+
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        echo -e "${yellow}Installing missing runtime prerequisites: ${missing[*]}${plain}"
+        install_base || return 1
+        missing=()
+        for command_name in "${required_commands[@]}"; do
+            command -v "$command_name" > /dev/null 2>&1 || missing+=("$command_name")
+        done
+        if [[ ${#missing[@]} -gt 0 ]]; then
+            echo -e "${red}These required commands are still unavailable: ${missing[*]}${plain}"
+            return 1
+        fi
+    fi
+
+    if ! command -v psql > /dev/null 2>&1 || ! command -v pg_dump > /dev/null 2>&1 || ! command -v pg_restore > /dev/null 2>&1; then
+        ensure_pg_client || {
+            echo -e "${red}PostgreSQL client tools (psql/pg_dump/pg_restore) could not be installed.${plain}"
+            return 1
+        }
+    fi
+    echo -e "${green}Runtime prerequisites checked: commands and PostgreSQL client tools are available.${plain}"
+}
+
+# Read the API port only from a complete rendered Xray configuration. On a
+# fresh installation the panel writes this file asynchronously after systemd or
+# OpenRC has accepted the service, so an initial missing file is a pending
+# startup state rather than an immediate runtime failure.
+read_xray_api_port() {
+    local config_path="$1"
+    python3 - "$config_path" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        config = json.load(handle)
+    port = next(
+        inbound.get("port")
+        for inbound in config.get("inbounds", [])
+        if isinstance(inbound, dict) and inbound.get("tag") == "api"
+    )
+    if not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("invalid API port")
+except Exception:
+    raise SystemExit(1)
+print(port)
+PY
+}
+
+# Do not report a fresh install as healthy merely because systemd/OpenRC accepted
+# the process. Xray's loopback API is required for panel reconciliation and
+# traffic accounting. A new panel needs a brief startup window to render
+# config.json and launch the managed core, so wait for both instead of sampling
+# the file once immediately after service start.
+show_runtime_failure_diagnostics() {
+    local config_path="${xui_folder}/bin/config.json"
+    echo -e "${yellow}Runtime diagnostics (the panel configuration itself is not printed):${plain}"
+    if [[ "${release}" == "alpine" ]]; then
+        rc-service x-ui status 2>&1 || true
+    else
+        systemctl status x-ui.service --no-pager --full 2>&1 || true
+        journalctl -u x-ui.service -n 80 --no-pager 2>&1 || true
+    fi
+    if [[ ! -s "${config_path}" ]]; then
+        echo -e "${yellow}No generated Xray configuration exists at ${config_path}.${plain}"
+    elif ! read_xray_api_port "${config_path}" > /dev/null 2>&1; then
+        echo -e "${yellow}The generated Xray configuration at ${config_path} is incomplete or invalid JSON.${plain}"
+    fi
+}
+
+verify_started_panel_runtime() {
+    local config_path port attempt
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo -e "${red}Python 3 is required to validate the Xray API listener.${plain}"
+        return 1
+    fi
+    config_path="${xui_folder}/bin/config.json"
+    for attempt in {1..60}; do
+        if [[ "$release" == "alpine" ]]; then
+            rc-service x-ui status >/dev/null 2>&1 || {
+                echo -e "${red}x-ui service stopped while waiting for the Xray API listener.${plain}"
+                return 1
+            }
+        else
+            systemctl is-active --quiet x-ui || {
+                echo -e "${red}x-ui service stopped while waiting for the Xray API listener.${plain}"
+                return 1
+            }
+        fi
+        port="$(read_xray_api_port "$config_path" 2>/dev/null || true)"
+        if [[ "$port" =~ ^[0-9]+$ ]] && (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+            echo -e "${green}Verified Xray API listener on 127.0.0.1:${port}.${plain}"
+            return 0
+        fi
+        sleep 1
+    done
+    echo -e "${red}Xray API/config did not become ready within 60 seconds (${config_path}).${plain}"
+    return 1
 }
 
 gen_random_string() {
@@ -153,7 +314,7 @@ install_openvpn() {
         echo -e "${green}Installing OpenVPN for OpenVPN inbounds...${plain}"
         case "${release}" in
             ubuntu | debian | armbian | linuxmint)
-                if ! apt-get update || ! apt-get install -y -q openvpn; then
+                if ! apt_refresh || ! apt_get_locked install -y -q openvpn; then
                     echo -e "${red}Failed to install the 'openvpn' package with apt.${plain}"
                     return 1
                 fi
@@ -224,7 +385,7 @@ install_l2tp_ipsec() {
     echo -e "${green}Installing strongSwan/xl2tpd/PPP for L2TP/IPsec inbounds...${plain}"
     case "${release}" in
         ubuntu | debian | armbian | linuxmint)
-            apt-get update && apt-get install -y -q $packages || return 1
+            apt_refresh && apt_get_locked install -y -q $packages || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             dnf install -y -q $packages || return 1
@@ -325,7 +486,7 @@ install_pppvpn() {
     case "${release}" in
         ubuntu | debian | armbian | linuxmint)
             packages="pptpd ppp iptables iproute2 python3 python3-venv python3-dev build-essential"
-            apt-get update && apt-get install -y -q $packages || return 1
+            apt_refresh && apt_get_locked install -y -q $packages || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             packages="pptpd ppp iptables iproute python3 python3-pip python3-devel gcc"
@@ -445,7 +606,7 @@ install_postgres_local() {
 
     case "${release}" in
         ubuntu | debian | armbian)
-            apt-get update >&2 && apt-get install -y -q postgresql >&2 || return 1
+            apt_refresh >&2 && apt_get_locked install -y -q postgresql >&2 || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             dnf install -y -q postgresql-server postgresql-contrib >&2 || return 1
@@ -545,13 +706,13 @@ EOF
 }
 
 ensure_pg_client() {
-    if command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1; then
+    if command -v psql > /dev/null 2>&1 && command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1; then
         return 0
     fi
     echo -e "${yellow}Installing PostgreSQL client tools (pg_dump/pg_restore) for in-panel backup...${plain}" >&2
     case "${release}" in
         ubuntu | debian | armbian)
-            apt-get update >&2 && apt-get install -y -q postgresql-client >&2 || return 1
+            apt_refresh >&2 && apt_get_locked install -y -q postgresql-client >&2 || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             dnf install -y -q postgresql >&2 || return 1
@@ -576,7 +737,7 @@ ensure_pg_client() {
             return 1
             ;;
     esac
-    command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
+    command -v psql > /dev/null 2>&1 && command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
 }
 
 install_acme() {
@@ -1185,6 +1346,10 @@ prompt_and_setup_ssl() {
 
 config_after_install() {
     local existing_hasDefaultCredential=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasDefaultCredential: .+' | awk '{print $2}')
+    local existing_hasUser=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasUser: .+' | awk '{print $2}')
+    # A new panel has no account at this point. Provision its random first
+    # administrator here, before the service starts, so the normal login page
+    # is ready immediately and no browser-side setup step is required.
     local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}' | sed 's#^/##')
     local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
     # Properly detect empty cert by checking if cert: line exists and has content after it
@@ -1220,11 +1385,16 @@ config_after_install() {
         done
     fi
 
-    if [[ ${#existing_webBasePath} -lt 4 ]]; then
-        if [[ "$existing_hasDefaultCredential" == "true" ]]; then
-            local config_webBasePath=$(gen_random_string 18)
-            local config_username=$(gen_random_string 10)
-            local config_password=$(gen_random_string 10)
+    if [[ ${#existing_webBasePath} -lt 4 || "$existing_hasUser" != "true" ]]; then
+        if [[ "$existing_hasDefaultCredential" == "true" || "$existing_hasUser" != "true" ]]; then
+            local config_webBasePath
+            if [[ ${#existing_webBasePath} -lt 4 ]]; then
+                config_webBasePath=$(gen_random_string 18)
+            else
+                config_webBasePath="$existing_webBasePath"
+            fi
+            local config_username=$(gen_random_string 24)
+            local config_password=$(gen_random_string 24)
 
             local db_label="SQLite (/etc/x-ui/x-ui.db)"
             echo ""
@@ -1331,7 +1501,19 @@ EOF
                 echo -e "${yellow}Generated random port: ${config_port}${plain}"
             fi
 
-            ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"
+            # Provision the first administrator before x-ui.service is started.
+            # The generated secret is shown only in this installer session; the
+            # panel stores only its bcrypt hash. Verify the result because the
+            # legacy settings command reports some database errors on stdout.
+            if ! ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"; then
+                echo -e "${red}Failed to provision the initial panel administrator.${plain}"
+                return 1
+            fi
+            local provisioned_hasUser=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasUser: .+' | awk '{print $2}')
+            if [[ "$provisioned_hasUser" != "true" ]]; then
+                echo -e "${red}Initial administrator provisioning did not complete; x-ui.service was not started.${plain}"
+                return 1
+            fi
 
             echo ""
             echo -e "${green}═══════════════════════════════════════════${plain}"
@@ -1418,8 +1600,8 @@ EOF
         fi
     else
         if [[ "$existing_hasDefaultCredential" == "true" ]]; then
-            local config_username=$(gen_random_string 10)
-            local config_password=$(gen_random_string 10)
+            local config_username=$(gen_random_string 24)
+            local config_password=$(gen_random_string 24)
 
             echo -e "${yellow}Default credentials detected. Security update required...${plain}"
             ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}"
@@ -1449,7 +1631,10 @@ EOF
         fi
     fi
 
-    ${xui_folder}/x-ui migrate
+    if ! ${xui_folder}/x-ui migrate; then
+        echo -e "${red}Database migration failed; x-ui will not be started with a partially migrated database.${plain}"
+        return 1
+    fi
 }
 
 # Panel-side assets (x-ui.sh, systemd units, x-ui.rc) are fetched from the
@@ -1548,8 +1733,122 @@ install_staged_xray() {
     echo -e "${green}Installed latest Xray-core ${XRAY_VERSION}${plain}"
 }
 
+installer_env_file_path() {
+    case "${release}" in
+        ubuntu | debian | armbian) printf '%s\n' /etc/default/x-ui ;;
+        arch | manjaro | parch | alpine) printf '%s\n' /etc/conf.d/x-ui ;;
+        *) printf '%s\n' /etc/sysconfig/x-ui ;;
+    esac
+}
+
+# Read one simple EnvironmentFile assignment without sourcing it. An installer
+# must not execute shell content left by a partial/old installation merely to
+# discover where its data lives.
+installer_env_value() {
+    local key="$1" env_file value
+    env_file="$(installer_env_file_path)"
+    [[ -r "${env_file}" ]] || return 0
+    value="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*//p" "${env_file}" | head -n 1)"
+    value="${value%$'\r'}"
+    case "${value}" in
+        \"*\") value="${value#\"}"; value="${value%\"}" ;;
+        \'*\') value="${value#\'}"; value="${value%\'}" ;;
+    esac
+    printf '%s\n' "${value}"
+}
+
+# A missing binary/unit is not proof of a fresh host. Reinstalling over the
+# surviving database or a systemd drop-in makes the installer silently restore
+# old accounts/settings and can start the new binary with an obsolete path.
+# Refuse that ambiguous state unless the administrator explicitly requests a
+# recovery install.
+guard_orphaned_panel_state() {
+    local env_file data_dir old_folder artifact
+    PHOENIX_ORPHANED_STATE_RECOVERY=0
+    env_file="$(installer_env_file_path)"
+    data_dir="${XUI_DB_FOLDER:-$(installer_env_value XUI_DB_FOLDER)}"
+    data_dir="${data_dir:-/etc/x-ui}"
+    old_folder="${XUI_MAIN_FOLDER:-$(installer_env_value XUI_MAIN_FOLDER)}"
+    old_folder="${old_folder:-/usr/local/x-ui}"
+    local leftovers=()
+    for artifact in "${data_dir}" "${old_folder}" "${env_file}" /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.d; do
+        [[ -e "${artifact}" || -L "${artifact}" ]] && leftovers+=("${artifact}")
+    done
+    [[ ${#leftovers[@]} -gt 0 ]] || return 0
+    if [[ "${PHOENIX_RECOVER_ORPHANED_INSTALL:-0}" == "1" ]]; then
+        PHOENIX_ORPHANED_STATE_RECOVERY=1
+        echo -e "${yellow}Continuing with explicitly requested recovery install over: ${leftovers[*]}${plain}"
+        return 0
+    fi
+    echo -e "${red}Residual PHOENIX files were found, so this is not a clean installation:${plain}" >&2
+    printf '  %s\n' "${leftovers[@]}" >&2
+    echo -e "${yellow}Run 'phoenix uninstall' to remove the broken/old installation, then rerun the installer.${plain}" >&2
+    echo -e "${yellow}If you deliberately need to recover that exact data, rerun with PHOENIX_RECOVER_ORPHANED_INSTALL=1.${plain}" >&2
+    return 1
+}
+
+# A partial/manual uninstall can leave a systemd drop-in or an EnvironmentFile
+# that redirects the replacement service to a deleted Xray bin directory. The
+# panel process itself remains active in that state, but can never render the
+# expected ${xui_folder}/bin/config.json. A recovery install must use the new
+# release's unit and default bin path; database settings are deliberately kept.
+prepare_reinstall_runtime() {
+    local env_file unit_dir
+
+    if [[ "${release}" == "alpine" ]]; then
+        rc-service x-ui stop > /dev/null 2>&1 || true
+    else
+        systemctl stop x-ui.service > /dev/null 2>&1 || true
+        for unit_dir in /etc/systemd/system /run/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+            [[ -d "${unit_dir}" ]] || continue
+            if [[ -d "${unit_dir}/x-ui.service.d" ]]; then
+                rm -rf -- "${unit_dir}/x-ui.service.d"
+                echo -e "${yellow}Removed stale x-ui.service override from ${unit_dir}.${plain}"
+            fi
+        done
+        systemctl daemon-reload > /dev/null 2>&1 || true
+        systemctl reset-failed x-ui.service > /dev/null 2>&1 || true
+    fi
+
+    # Preserve XUI_DB_* so an explicitly chosen local/custom PostgreSQL store
+    # remains available, but an old relative/absolute binary path must never
+    # survive into a newly extracted panel tree.
+    for env_file in /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui; do
+        [[ -f "${env_file}" ]] || continue
+        if grep -Eq '^[[:space:]]*(export[[:space:]]+)?(XUI_BIN_FOLDER|XUI_MAIN_FOLDER)[[:space:]]*=' "${env_file}"; then
+            sed -i -E '/^[[:space:]]*(export[[:space:]]+)?(XUI_BIN_FOLDER|XUI_MAIN_FOLDER)[[:space:]]*=/d' "${env_file}"
+            echo -e "${yellow}Removed stale XUI binary-path override from ${env_file}.${plain}"
+        fi
+    done
+}
+
 install_x-ui() {
     cd ${xui_folder%/x-ui}/
+
+    # A launcher from an older release still routes `phoenix update` through
+    # this installer. Never let that compatibility path remove a live panel
+    # tree: hand it to the release-matched transactional updater before any
+    # stop, rm, or extraction occurs. Fresh installs retain the installer flow.
+    if [[ -f "${xui_folder}/x-ui" && "${PHOENIX_FORCE_INSTALL:-0}" != "1" ]]; then
+        local update_tmp update_rc
+        update_tmp="$(mktemp /tmp/phoenix-update.XXXXXX.sh)" || return 1
+        if ! phoenix_raw_fetch "$update_tmp" update.sh; then
+            rm -f "$update_tmp"
+            echo -e "${red}Failed to download the transactional updater; existing installation was not touched.${plain}"
+            return 1
+        fi
+        env PHOENIX_TAG="${phoenix_ref}" bash "$update_tmp"
+        update_rc=$?
+        rm -f "$update_tmp"
+        return "$update_rc"
+    fi
+
+    if ! guard_orphaned_panel_state; then
+        return 1
+    fi
+    if [[ "${PHOENIX_ORPHANED_STATE_RECOVERY:-0}" == "1" ]]; then
+        prepare_reinstall_runtime
+    fi
 
     # Download resources
     if [ $# == 0 ]; then
@@ -1652,7 +1951,10 @@ install_x-ui() {
     cp -f /usr/bin/x-ui /usr/bin/phoenix
     chmod +x /usr/bin/phoenix
     mkdir -p /var/log/x-ui
-    config_after_install
+    if ! config_after_install; then
+        echo -e "${red}Panel configuration or database migration failed; installation stopped before starting x-ui.${plain}"
+        exit 1
+    fi
 
     # Etckeeper compatibility
     if [ -d "/etc/.git" ]; then
@@ -1756,6 +2058,12 @@ install_x-ui() {
         fi
     fi
 
+    if ! verify_started_panel_runtime; then
+        show_runtime_failure_diagnostics
+        echo -e "${red}PHOENIX was installed but its runtime verification failed. Fix the diagnostic above before using the panel.${plain}"
+        exit 1
+    fi
+
     echo -e "${green}PHOENIX ${tag_version}${plain} installation finished, it is running now..."
     echo -e ""
     echo -e "┌───────────────────────────────────────────────────────┐
@@ -1780,6 +2088,10 @@ install_x-ui() {
 
 echo -e "${green}Running...${plain}"
 install_base
+if ! verify_runtime_prerequisites; then
+    echo -e "${red}Runtime prerequisite check failed; installation aborted.${plain}"
+    exit 1
+fi
 # OpenVPN inbounds are served by a host-side OpenVPN daemon. Install and
 # validate the dependency during both fresh installs and updates so a valid
 # .ovpn profile never points at a panel whose VPN listener is silently absent.
