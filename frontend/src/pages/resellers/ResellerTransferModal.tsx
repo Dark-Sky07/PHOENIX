@@ -14,6 +14,8 @@ interface ResellerTransferReport {
   existingReseller?: boolean;
   generatedPassword?: string;
   inboundCount?: number;
+  createdInboundCount?: number;
+  reusedInboundCount?: number;
   clientReport?: {
     created?: number;
     updated?: number;
@@ -109,7 +111,7 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
           type="info"
           showIcon
           message="Import a reseller exported from another PHOENIX server"
-          description="Matching destination inbounds are required. Existing destination reseller accounts and client records are kept authoritative; imported attachments and ownership are added safely."
+          description="Current PHOENIX exports create any missing matching inbounds before clients are restored. Matching destination inbounds are reused only when their configuration is identical; conflicts are never overwritten. Existing destination reseller accounts and client records remain authoritative."
         />
         <Alert
           type="warning"
@@ -156,7 +158,9 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
               />
             )}
             <Space wrap>
-              <Statistic title="Inbounds restored" value={report.inboundCount || 0} />
+              <Statistic title="Inbounds available" value={report.inboundCount || 0} />
+              <Statistic title="Inbounds created" value={report.createdInboundCount || 0} />
+              <Statistic title="Inbounds reused" value={report.reusedInboundCount || 0} />
               <Statistic title="Clients created" value={clientReport?.created || 0} />
               <Statistic title="Clients updated" value={clientReport?.updated || 0} />
               <Statistic title="Client failures" value={clientReport?.failed || 0} />

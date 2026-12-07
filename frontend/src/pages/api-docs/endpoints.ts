@@ -1741,14 +1741,14 @@ export const sections: readonly Section[] = [
         method: 'GET',
         path: '/panel/api/resellers/transfer/:id',
         summary:
-          'Export one reseller as a versioned portable JSON transfer. It contains the non-secret account configuration, assigned inbound identities, and explicitly assigned client configurations/attachments. Reseller passwords, sessions, Telegram links, traffic counters, and payment history are intentionally excluded.',
+          'Export one reseller as a versioned portable JSON transfer. Current exports include sanitized, complete definitions for the reseller’s assigned inbounds plus explicitly assigned client configurations/attachments, so they can be restored on a new server. Reseller passwords, sessions, Telegram links, traffic counters, and payment or ledger history are intentionally excluded.',
         params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
       },
       {
         method: 'POST',
         path: '/panel/api/resellers/transfer/import',
         summary:
-          'Import a portable reseller JSON transfer into matching destination inbounds. A new reseller gets a generated password returned once in the response; the file never contains a reseller password or hash. Existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or client attachments outside the transferred inbound set.',
+          'Import a portable reseller JSON transfer. Current V2 files safely create missing inbound definitions before clients are restored, reuse only an identical destination inbound, and reject a same portable identity with different configuration rather than overwriting it. V1 files remain supported but require matching destination inbounds. A new reseller gets a generated password returned once; existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or attachments outside the transferred inbound set.',
         params: [{ name: 'transfer', in: 'body (json)', type: 'object', desc: 'A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id.' }],
       },
       {
