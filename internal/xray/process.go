@@ -30,6 +30,25 @@ func GetBinaryName() string {
 	return fmt.Sprintf("xray-%s-%s", runtime.GOOS, arch)
 }
 
+// ValidateBinary verifies that the managed Xray executable can start and that
+// its architecture matches this panel process. exec.Command.Start alone only
+// proves that the kernel could spawn a child; a stale binary from a previous
+// installation can otherwise make the panel service look healthy until the
+// generated configuration's API listener never appears.
+func ValidateBinary() error {
+	binaryPath := GetBinaryPath()
+	cmd := exec.Command(binaryPath, "-version")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			return fmt.Errorf("validate managed Xray binary %q: %w", binaryPath, err)
+		}
+		return fmt.Errorf("validate managed Xray binary %q: %w: %s", binaryPath, err, message)
+	}
+	return nil
+}
+
 // GetBinaryPath returns the full path to the Xray binary executable.
 func GetBinaryPath() string {
 	return config.GetBinFolderPath() + "/" + GetBinaryName()
@@ -185,6 +204,8 @@ type process struct {
 	startTime  time.Time
 
 	intentionalStop atomic.Bool
+	// Installed before Start; called from the wait goroutine before Done closes.
+	onUnexpectedExit func()
 }
 
 // OnlineAPISupport describes whether the running Xray core implements the
@@ -231,6 +252,17 @@ func newTestProcess(config *Config, configPath string) *process {
 	p.configPath = configPath
 	return p
 }
+
+// SetOnUnexpectedExit installs a lightweight, nonblocking callback. It must be
+// called before Start, and must not wait on the process or its owner locks.
+func (p *Process) SetOnUnexpectedExit(callback func()) { p.onUnexpectedExit = callback }
+
+// Done closes when the started process has been reaped. It is nil before
+// Start; callers must capture it after a successful start.
+func (p *Process) Done() <-chan struct{} { return p.done }
+
+// WasStoppedIntentionally distinguishes panel-requested Stop from an exit.
+func (p *Process) WasStoppedIntentionally() bool { return p.intentionalStop.Load() }
 
 // IsRunning returns true if the Xray process is currently running.
 func (p *process) IsRunning() bool {
@@ -456,6 +488,13 @@ func (p *Process) GetUptime() uint64 {
 	return uint64(time.Since(p.startTime).Seconds())
 }
 
+// StartedAt returns the time this managed process instance was created. It is
+// used only to distinguish evidence from an older core epoch; callers must not
+// treat it as proof that every network listener became ready at that instant.
+func (p *Process) StartedAt() time.Time {
+	return p.startTime
+}
+
 // refreshAPIPort updates the API port from the inbound configs.
 func (p *process) refreshAPIPort() {
 	for _, inbound := range p.config.InboundConfigs {
@@ -486,6 +525,9 @@ func (p *process) refreshVersion() {
 func (p *process) Start() (err error) {
 	if p.IsRunning() {
 		return errors.New("xray is already running")
+	}
+	if err := ValidateBinary(); err != nil {
+		return err
 	}
 
 	defer func() {
@@ -551,6 +593,9 @@ func (p *process) waitForCommand(cmd *exec.Cmd) {
 	defer close(p.done)
 
 	err := cmd.Wait()
+	if !p.intentionalStop.Load() && p.onUnexpectedExit != nil {
+		p.onUnexpectedExit()
+	}
 	if err == nil || p.intentionalStop.Load() {
 		return
 	}

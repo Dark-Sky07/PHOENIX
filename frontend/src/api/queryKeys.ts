@@ -7,6 +7,7 @@ export const keys = {
     list: () => ['resellers', 'list'] as const,
     assignments: () => ['resellers', 'assignments'] as const,
     report: (id: number) => ['resellers', 'report', id] as const,
+    sales: (id: number, period: string) => ['resellers', 'sales', id, period] as const,
     selfReport: () => ['resellers', 'selfReport'] as const,
     notifications: () => ['resellers', 'notifications'] as const,
   },
@@ -17,6 +18,10 @@ export const keys = {
   nodes: {
     root: () => ['nodes'] as const,
     list: () => ['nodes', 'list'] as const,
+  },
+  fleet: {
+    root: () => ['fleet'] as const,
+    enrollments: () => ['fleet', 'enrollments'] as const,
   },
   settings: {
     root: () => ['settings'] as const,

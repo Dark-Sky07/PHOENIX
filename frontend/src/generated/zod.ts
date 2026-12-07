@@ -331,6 +331,7 @@ export const ApiTokenViewSchema = z.object({
   name: z.string(),
   prefix: z.string(),
   scope: z.string(),
+  scopes: z.array(z.string()).optional(),
   token: z.string().optional(),
 });
 export type ApiTokenView = z.infer<typeof ApiTokenViewSchema>;
@@ -569,6 +570,7 @@ export const NodeSchema = z.object({
   transitive: z.boolean().optional(),
   updatedAt: z.number().int(),
   uptimeSecs: z.number().int(),
+  verifiedGlobalPush: z.boolean(),
   xrayError: z.string(),
   xrayState: z.string(),
   xrayVersion: z.string(),

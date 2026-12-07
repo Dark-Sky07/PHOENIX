@@ -86,6 +86,7 @@ function StatePill({ state, errorMsg, onOpenLogs }: { state: string; errorMsg?: 
 }
 
 function ServiceRow({ icon, name, state, errorMsg, meta, actions, onOpenLogs }: ServiceRowProps) {
+  const { t } = useTranslation();
   const kind = stateKind(state);
   return (
     <div className={`service-row is-${kind}`}>
@@ -101,6 +102,11 @@ function ServiceRow({ icon, name, state, errorMsg, meta, actions, onOpenLogs }: 
               <span key={i} className="service-row-meta-item">{item}</span>
             ))}
           </div>
+          {kind !== 'error' && errorMsg?.trim() && (
+            <div className="service-row-warning" role="alert">
+              {t('pages.index.daemonWarning', 'Warning')}: {errorMsg}
+            </div>
+          )}
         </div>
       </div>
       <div className="service-row-actions">
@@ -135,6 +141,7 @@ interface ServicePanelProps {
   onOpenLogs: () => void;
   openvpn: DaemonHandlers;
   l2tp: DaemonHandlers;
+  pppvpn: DaemonHandlers;
 }
 
 export interface DaemonHandlers {
@@ -157,7 +164,7 @@ function daemonActions(t: Translate, info: DaemonInfo, handlers: DaemonHandlers)
   ];
 }
 
-/** Xray / OpenVPN / L2TP at a glance, with the same controls the old cards had. */
+/** Xray / OpenVPN / L2TP / SSTP-PPTP at a glance, with the same controls the old cards had. */
 export default function ServicePanel({
   status,
   accessLogEnable,
@@ -169,6 +176,7 @@ export default function ServicePanel({
   onOpenLogs,
   openvpn,
   l2tp,
+  pppvpn,
 }: ServicePanelProps) {
   const { t } = useTranslation();
   const tr: Translate = (key, fallback) => t(key, fallback);
@@ -236,6 +244,15 @@ export default function ServicePanel({
         errorMsg={status.l2tp.errorMsg}
         meta={daemonMeta(status.l2tp)}
         actions={daemonActions(tr, status.l2tp, l2tp)}
+        onOpenLogs={onOpenLogs}
+      />
+      <ServiceRow
+        icon={<ApiOutlined />}
+        name="SSTP / PPTP"
+        state={status.pppvpn.state}
+        errorMsg={status.pppvpn.errorMsg}
+        meta={daemonMeta(status.pppvpn)}
+        actions={daemonActions(tr, status.pppvpn, pppvpn)}
         onOpenLogs={onOpenLogs}
       />
     </Card>
