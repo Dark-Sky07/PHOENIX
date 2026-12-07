@@ -77,7 +77,7 @@ systemctl daemon-reload && systemctl enable x-ui && systemctl start x-ui
 ## ۶) بروزرسانی و تمیزکاری
 
 - آپدیت: `phoenix update`
-- حذف: `phoenix uninstall` (دیتابیس در `/etc/x-ui` می‌ماند؛ قبل از حذف بکاپ بگیرید)
+- حذف: `phoenix uninstall` (فایل‌های محلی پنل، دیتابیس SQLite، لاگ‌ها، unit و overrideهای باقی‌مانده را حذف می‌کند؛ قبل از حذف اگر به اطلاعات نیاز دارید بکاپ بگیرید)
 - بکاپ: در پنل از بخش تنظیمات → «بکاپ» یا کپی گرفتن از `/etc/x-ui/x-ui.db`
 
 ## ۷) نکته‌ی امنیتی
