@@ -16,6 +16,7 @@ interface ResellerTransferReport {
   inboundCount?: number;
   createdInboundCount?: number;
   reusedInboundCount?: number;
+  repairedInboundCount?: number;
   usageRestored?: boolean;
   usageClientCount?: number;
   usageArchiveCount?: number;
@@ -172,6 +173,7 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
               <Statistic title="Inbounds available" value={report.inboundCount || 0} />
               <Statistic title="Inbounds created" value={report.createdInboundCount || 0} />
               <Statistic title="Inbounds reused" value={report.reusedInboundCount || 0} />
+              <Statistic title="Invisible inbounds repaired" value={report.repairedInboundCount || 0} />
               <Statistic title="Clients created" value={clientReport?.created || 0} />
               <Statistic title="Clients updated" value={clientReport?.updated || 0} />
               <Statistic title="Client failures" value={clientReport?.failed || 0} />
