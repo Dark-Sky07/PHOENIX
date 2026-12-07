@@ -70,4 +70,24 @@ func TestResellerTransferV2CreatedInboundIsVisibleToImportingAdministrator(t *te
 	if inbound.UserId != 1 {
 		t.Fatalf("repaired V2 inbound owner = %d, want importing user 1", inbound.UserId)
 	}
+
+	// A matching listener that another destination administrator owns must
+	// remain theirs. The V2 repair path is strictly for the legacy zero-owner
+	// orphan and must never turn re-import into listener takeover.
+	if err := database.GetDB().Model(&model.Inbound{}).Where("id = ?", inbound.Id).Update("user_id", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	nonzeroOwner, err := (&ResellerService{}).ImportTransfer(&InboundService{}, 1, *envelope)
+	if err != nil {
+		t.Fatalf("nonzero-owner V2 re-import: %+v: %v", nonzeroOwner, err)
+	}
+	if nonzeroOwner.RepairedInboundCount != 0 {
+		t.Fatalf("nonzero destination owner was unexpectedly repaired: %+v", nonzeroOwner)
+	}
+	if err := database.GetDB().Where("id = ?", inbound.Id).First(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if inbound.UserId != 2 {
+		t.Fatalf("nonzero destination owner was overwritten with %d, want 2", inbound.UserId)
+	}
 }
