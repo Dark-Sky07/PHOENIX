@@ -98,6 +98,9 @@ else
 fi
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
 log_folder="${XUI_LOG_FOLDER:=/var/log/x-ui}"
+# The database directory is independent from the binary tree. Track it during
+# uninstall so a custom XUI_DB_FOLDER cannot silently survive a full removal.
+db_folder="${XUI_DB_FOLDER:-/etc/x-ui}"
 mkdir -p "${log_folder}"
 iplimit_log_path="${log_folder}/3xipl.log"
 iplimit_banned_log_path="${log_folder}/3xipl-banned.log"
@@ -300,18 +303,62 @@ load_uninstall_environment() {
     if [[ -n "${XUI_SERVICE:-}" ]]; then
         xui_service="${XUI_SERVICE%/}"
     fi
-    if [[ -n "${XUI_LOG_FOLDER:-}" ]]; then
-        log_folder="${XUI_LOG_FOLDER%/}"
-    fi
+	if [[ -n "${XUI_LOG_FOLDER:-}" ]]; then
+		log_folder="${XUI_LOG_FOLDER%/}"
+	fi
+	if [[ -n "${XUI_DB_FOLDER:-}" ]]; then
+		db_folder="${XUI_DB_FOLDER%/}"
+	fi
 }
 
+# Full removal is allowed only for an absolute, non-root panel-owned path. The
+# environment file is administrator-controlled, but rejecting relative paths,
+# parent traversals and broad system roots avoids turning a typo in a custom
+# XUI_* path into a destructive host-wide rm -rf.
 safe_panel_artifact_path() {
-    case "$1" in
-        ""|/|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/sys|/tmp|/usr|/usr/bin|/usr/local|/usr/sbin|/var|/var/log)
-            return 1
-            ;;
-    esac
-    return 0
+	case "$1" in
+		""|[^/]*|/|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/sys|/tmp|/usr|/usr/bin|/usr/local|/usr/sbin|/var|/var/log|*/../*|*/..|*/./*|*/.)
+			return 1
+			;;
+	esac
+	return 0
+}
+
+# Print persistent files that make a later installer invocation restore an old
+# panel instead of creating a fresh one. Logs are intentionally omitted here:
+# the management script creates its log directory when it starts, so it is not
+# meaningful evidence of a previous installation.
+panel_residual_artifacts() {
+	local artifact dir
+	for artifact in /etc/x-ui "${db_folder}" "${xui_folder}" /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui; do
+		if [[ -e "${artifact}" || -L "${artifact}" ]]; then
+			printf '%s\n' "${artifact}"
+		fi
+	done
+	for dir in "${xui_service}" /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system /run/systemd/system; do
+		[[ -n "${dir}" && -d "${dir}" ]] || continue
+		for artifact in "${dir}/x-ui.service" "${dir}/x-ui.service.d"; do
+			if [[ -e "${artifact}" || -L "${artifact}" ]]; then
+				printf '%s\n' "${artifact}"
+			fi
+		done
+	done
+}
+
+panel_artifacts_removed() {
+	local remaining log_artifact
+	remaining="$(panel_residual_artifacts)"
+	for log_artifact in /var/log/x-ui "${log_folder}"; do
+		if [[ -e "${log_artifact}" || -L "${log_artifact}" ]]; then
+			remaining="${remaining}${remaining:+$'\n'}${log_artifact}"
+		fi
+	done
+	if [[ -n "${remaining}" ]]; then
+		LOGE "Uninstall is incomplete; these PHOENIX artifacts remain:"
+		printf '%s\n' "${remaining}" >&2
+		return 1
+	fi
+	return 0
 }
 
 panel_installation_pids() {
@@ -374,71 +421,88 @@ stop_systemd_panel_service() {
 }
 
 remove_systemd_panel_units() {
-    local dir unit
-    # The installer normally uses xui_service, but older/custom installations
-    # may have placed the same x-ui unit in another standard systemd directory.
-    # `disable` above removes enablement symlinks; deleting these unit files and
-    # reloading systemd removes stale unit definitions too.
-    for dir in "${xui_service}" /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
-        [[ -n "${dir}" && -d "${dir}" ]] || continue
-        unit="${dir}/x-ui.service"
-        rm -f -- "${unit}"
-    done
-    systemctl daemon-reload > /dev/null 2>&1 || true
-    systemctl reset-failed x-ui.service > /dev/null 2>&1 || true
+	local dir unit
+	# The installer normally uses xui_service, but older/custom installations
+	# may have placed the same x-ui unit in another standard systemd directory.
+	# `disable` above removes enablement symlinks; deleting these unit files and
+	# drop-ins removes stale Environment=/ExecStart= overrides too. Such a
+	# drop-in can otherwise make a newly installed default unit retain an old
+	# database or binary path.
+	for dir in "${xui_service}" /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system /run/systemd/system; do
+		[[ -n "${dir}" && -d "${dir}" ]] || continue
+		unit="${dir}/x-ui.service"
+		rm -f -- "${unit}"
+		rm -rf -- "${dir}/x-ui.service.d"
+	done
+	# In case the unit file disappeared before uninstall was invoked, remove the
+	# well-known enablement links too; systemctl disable normally handles these.
+	rm -f -- /etc/systemd/system/multi-user.target.wants/x-ui.service \
+		/etc/systemd/system/default.target.wants/x-ui.service \
+		/etc/systemd/system/graphical.target.wants/x-ui.service
+	systemctl daemon-reload > /dev/null 2>&1 || true
+	systemctl reset-failed x-ui.service > /dev/null 2>&1 || true
 }
 
 uninstall() {
-    confirm "Are you sure you want to uninstall the panel? xray will also be uninstalled." "n"
-    if [[ $? != 0 ]]; then
-        if [[ $# == 0 ]]; then
-            show_menu
-        fi
-        return 0
-    fi
+	confirm "Are you sure you want to permanently remove the panel and its local data? This also cleans a broken or partial installation." "n"
+	if [[ $? != 0 ]]; then
+		if [[ $# == 0 ]]; then
+			show_menu
+		fi
+		return 0
+	fi
 
-    if [[ "${running_in_docker}" == "true" ]]; then
-        LOGE "Uninstall cannot remove a panel from inside its running container. Stop and remove the container from the Docker host instead."
-        return 1
-    fi
+	if [[ "${running_in_docker}" == "true" ]]; then
+		LOGE "Uninstall cannot remove a panel from inside its running container. Stop and remove the container from the Docker host instead."
+		return 1
+	fi
 
-    load_uninstall_environment
-    if ! safe_panel_artifact_path "${xui_folder}" || ! safe_panel_artifact_path "${log_folder}"; then
-        LOGE "Refusing to uninstall unsafe panel or log paths."
-        return 1
-    fi
+	load_uninstall_environment
+	if ! safe_panel_artifact_path "${xui_folder}" || ! safe_panel_artifact_path "${log_folder}" || ! safe_panel_artifact_path "${db_folder}"; then
+		LOGE "Refusing to uninstall unsafe panel, database, or log paths."
+		return 1
+	fi
 
-    if [[ ${release} == "alpine" ]]; then
-        rc-update del x-ui default > /dev/null 2>&1 || true
-        rc-service x-ui stop > /dev/null 2>&1 || true
-    else
-        if ! stop_systemd_panel_service; then
-            return 1
-        fi
-    fi
-    if ! stop_panel_installation_processes; then
-        LOGE "A panel process from ${xui_folder} is still running; installation files were kept."
-        return 1
-    fi
+	if [[ ${release} == "alpine" ]]; then
+		rc-update del x-ui default > /dev/null 2>&1 || true
+		rc-service x-ui stop > /dev/null 2>&1 || true
+	else
+		if ! stop_systemd_panel_service; then
+			return 1
+		fi
+	fi
+	if ! stop_panel_installation_processes; then
+		LOGE "A panel process from ${xui_folder} is still running; installation files were kept."
+		return 1
+	fi
 
-    if [[ ${release} == "alpine" ]]; then
-        rm -f -- /etc/init.d/x-ui /run/x-ui.pid
-        rc-service x-ui zap > /dev/null 2>&1 || true
-    else
-        remove_systemd_panel_units
-    fi
+	if [[ ${release} == "alpine" ]]; then
+		rm -f -- /etc/init.d/x-ui /run/x-ui.pid
+		rc-service x-ui zap > /dev/null 2>&1 || true
+	else
+		remove_systemd_panel_units
+	fi
 
-    rm -rf -- /etc/x-ui "${xui_folder}" "${log_folder}"
-    # Remove every distribution-specific environment-file location. These are
-    # PHOENIX/x-ui-owned names and may remain after a distro family migration.
-    rm -f -- /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui
+	# /etc/x-ui is the default state root. db_folder is removed separately so a
+	# deliberately configured XUI_DB_FOLDER is also erased on a full uninstall.
+	rm -rf -- /etc/x-ui "${db_folder}" "${xui_folder}" /var/log/x-ui "${log_folder}"
+	# Remove every distribution-specific environment-file location. These are
+	# PHOENIX/x-ui-owned names and may remain after a distro family migration.
+	rm -f -- /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui
+	if ! panel_artifacts_removed; then
+		LOGE "The launchers were kept so you can inspect the paths above and retry cleanup."
+		return 1
+	fi
+	if [[ "${XUI_DB_TYPE:-}" == "postgres" || "${XUI_DB_TYPE:-}" == "postgresql" || "${XUI_DB_TYPE:-}" == "pg" ]]; then
+		LOGW "The configured PostgreSQL server was not deleted. Remove its database separately only if you intend to destroy that external data."
+	fi
 
-    echo ""
-    echo -e "${green}PHOENIX was removed successfully. The x-ui service, its managed child processes, unit files, data, logs, and launchers were removed.${plain}"
-    echo "If you need to install this panel again, you can use the following command:"
-    echo -e "${green}bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)${plain}"
-    echo ""
-    delete_script
+	echo ""
+	echo -e "${green}PHOENIX was removed successfully. The x-ui service, its managed child processes, unit files, data, logs, and launchers were removed.${plain}"
+	echo "If you need to install this panel again, you can use the following command:"
+	echo -e "${green}bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)${plain}"
+	echo ""
+	delete_script
 }
 
 reset_user() {
@@ -1047,17 +1111,31 @@ check_enabled() {
 }
 
 check_uninstall() {
-    check_status
-    if [[ $? != 2 ]]; then
-        echo ""
-        LOGE "Panel installed, Please do not reinstall"
-        if [[ $# == 0 ]]; then
-            before_show_menu
-        fi
-        return 1
-    else
-        return 0
-    fi
+	# A missing unit does not prove a clean uninstall: a failed/manual removal
+	# may leave the database or service drop-ins behind, and a fresh installer
+	# would otherwise silently restore the old panel state.
+	load_uninstall_environment
+	check_status
+	if [[ $? != 2 ]]; then
+		echo ""
+		LOGE "Panel installed, Please do not reinstall"
+		if [[ $# == 0 ]]; then
+			before_show_menu
+		fi
+		return 1
+	fi
+	local residual
+	residual="$(panel_residual_artifacts)"
+	if [[ -n "${residual}" ]]; then
+		echo ""
+		LOGE "Residual PHOENIX data or service files were found. Run 'phoenix uninstall' to remove them before a clean install:"
+		printf '%s\n' "${residual}" >&2
+		if [[ $# == 0 ]]; then
+			before_show_menu
+		fi
+		return 1
+	fi
+	return 0
 }
 
 check_install() {
@@ -3357,7 +3435,9 @@ show_menu() {
             check_install && legacy_version
             ;;
         5)
-            check_install && uninstall
+            # Uninstall also cleans a partially removed panel whose systemd
+            # unit is already gone but whose database would survive reinstall.
+            uninstall
             ;;
         6)
             check_install && reset_user
@@ -3473,7 +3553,9 @@ if [[ $# > 0 ]]; then
             check_uninstall 0 && install 0
             ;;
         "uninstall")
-            check_install 0 && uninstall 0
+            # Do not gate cleanup on the unit: this command is the recovery
+            # path for stale data after a failed or manual service removal.
+            uninstall 0
             ;;
         "update-all-geofiles")
             check_install 0 && update_all_geofiles 0 && restart 0

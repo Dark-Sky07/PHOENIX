@@ -55,6 +55,8 @@ jobs:
         run: bash scripts/update-transaction-test.sh
       - name: Verify automatic first-admin provisioning
         run: bash scripts/installer-bootstrap-test.sh
+      - name: Verify full uninstall and stale-state cleanup guards
+        run: bash scripts/uninstall-contract-test.sh
       - name: Verify Docker release build contract
         run: python3 scripts/docker-release-contract-test.py
       - name: Verify backup-first counter-incident reconciliation guards

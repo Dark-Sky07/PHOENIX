@@ -233,6 +233,22 @@ PY
 # traffic accounting. A new panel needs a brief startup window to render
 # config.json and launch the managed core, so wait for both instead of sampling
 # the file once immediately after service start.
+show_runtime_failure_diagnostics() {
+    local config_path="${xui_folder}/bin/config.json"
+    echo -e "${yellow}Runtime diagnostics (the panel configuration itself is not printed):${plain}"
+    if [[ "${release}" == "alpine" ]]; then
+        rc-service x-ui status 2>&1 || true
+    else
+        systemctl status x-ui.service --no-pager --full 2>&1 || true
+        journalctl -u x-ui.service -n 80 --no-pager 2>&1 || true
+    fi
+    if [[ ! -s "${config_path}" ]]; then
+        echo -e "${yellow}No generated Xray configuration exists at ${config_path}.${plain}"
+    elif ! read_xray_api_port "${config_path}" > /dev/null 2>&1; then
+        echo -e "${yellow}The generated Xray configuration at ${config_path} is incomplete or invalid JSON.${plain}"
+    fi
+}
+
 verify_started_panel_runtime() {
     local config_path port attempt
     if ! command -v python3 >/dev/null 2>&1; then
@@ -1714,6 +1730,58 @@ install_staged_xray() {
     echo -e "${green}Installed latest Xray-core ${XRAY_VERSION}${plain}"
 }
 
+installer_env_file_path() {
+    case "${release}" in
+        ubuntu | debian | armbian) printf '%s\n' /etc/default/x-ui ;;
+        arch | manjaro | parch | alpine) printf '%s\n' /etc/conf.d/x-ui ;;
+        *) printf '%s\n' /etc/sysconfig/x-ui ;;
+    esac
+}
+
+# Read one simple EnvironmentFile assignment without sourcing it. An installer
+# must not execute shell content left by a partial/old installation merely to
+# discover where its data lives.
+installer_env_value() {
+    local key="$1" env_file value
+    env_file="$(installer_env_file_path)"
+    [[ -r "${env_file}" ]] || return 0
+    value="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*//p" "${env_file}" | head -n 1)"
+    value="${value%$'\r'}"
+    case "${value}" in
+        \"*\") value="${value#\"}"; value="${value%\"}" ;;
+        \'*\') value="${value#\'}"; value="${value%\'}" ;;
+    esac
+    printf '%s\n' "${value}"
+}
+
+# A missing binary/unit is not proof of a fresh host. Reinstalling over the
+# surviving database or a systemd drop-in makes the installer silently restore
+# old accounts/settings and can start the new binary with an obsolete path.
+# Refuse that ambiguous state unless the administrator explicitly requests a
+# recovery install.
+guard_orphaned_panel_state() {
+    local env_file data_dir old_folder artifact
+    env_file="$(installer_env_file_path)"
+    data_dir="${XUI_DB_FOLDER:-$(installer_env_value XUI_DB_FOLDER)}"
+    data_dir="${data_dir:-/etc/x-ui}"
+    old_folder="${XUI_MAIN_FOLDER:-$(installer_env_value XUI_MAIN_FOLDER)}"
+    old_folder="${old_folder:-/usr/local/x-ui}"
+    local leftovers=()
+    for artifact in "${data_dir}" "${old_folder}" "${env_file}" /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.d; do
+        [[ -e "${artifact}" || -L "${artifact}" ]] && leftovers+=("${artifact}")
+    done
+    [[ ${#leftovers[@]} -gt 0 ]] || return 0
+    if [[ "${PHOENIX_RECOVER_ORPHANED_INSTALL:-0}" == "1" ]]; then
+        echo -e "${yellow}Continuing with explicitly requested recovery install over: ${leftovers[*]}${plain}"
+        return 0
+    fi
+    echo -e "${red}Residual PHOENIX files were found, so this is not a clean installation:${plain}" >&2
+    printf '  %s\n' "${leftovers[@]}" >&2
+    echo -e "${yellow}Run 'phoenix uninstall' to remove the broken/old installation, then rerun the installer.${plain}" >&2
+    echo -e "${yellow}If you deliberately need to recover that exact data, rerun with PHOENIX_RECOVER_ORPHANED_INSTALL=1.${plain}" >&2
+    return 1
+}
+
 install_x-ui() {
     cd ${xui_folder%/x-ui}/
 
@@ -1733,6 +1801,10 @@ install_x-ui() {
         update_rc=$?
         rm -f "$update_tmp"
         return "$update_rc"
+    fi
+
+    if ! guard_orphaned_panel_state; then
+        return 1
     fi
 
     # Download resources
@@ -1944,7 +2016,8 @@ install_x-ui() {
     fi
 
     if ! verify_started_panel_runtime; then
-        echo -e "${red}PHOENIX was installed but its runtime verification failed. Inspect the x-ui service logs before using the panel.${plain}"
+        show_runtime_failure_diagnostics
+        echo -e "${red}PHOENIX was installed but its runtime verification failed. Fix the diagnostic above before using the panel.${plain}"
         exit 1
     fi
 

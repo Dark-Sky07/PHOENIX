@@ -43,3 +43,30 @@ for raw in sys.argv[1:]:
         raise SystemExit(f"{name}: installer starts the service after an unchecked configuration failure")
 print("installer automatic first-admin provisioning checks passed")
 PY
+
+python3 - "${root_dir}/install-phoenix.sh" "${root_dir}/install.sh" <<'PY'
+from pathlib import Path
+import sys
+
+for raw in sys.argv[1:]:
+    text = Path(raw).read_text()
+    name = Path(raw).name
+    for needle in (
+        "installer_env_value() {",
+        "guard_orphaned_panel_state() {",
+        "PHOENIX_RECOVER_ORPHANED_INSTALL=1",
+        "if ! guard_orphaned_panel_state; then",
+        "show_runtime_failure_diagnostics() {",
+        "journalctl -u x-ui.service -n 80 --no-pager",
+        "show_runtime_failure_diagnostics",
+    ):
+        if needle not in text:
+            raise SystemExit(f"{name}: missing stale-install recovery guard: {needle}")
+    guard = text.index("if ! guard_orphaned_panel_state; then")
+    download = text.index("# Download resources", guard)
+    if guard >= download:
+        raise SystemExit(f"{name}: residual-state guard runs after download/install work")
+    if text.index("show_runtime_failure_diagnostics") >= text.index("if ! verify_started_panel_runtime; then"):
+        raise SystemExit(f"{name}: runtime diagnostics are not available before runtime verification")
+print("installer stale-state and runtime diagnostic checks passed")
+PY

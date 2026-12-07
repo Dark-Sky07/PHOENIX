@@ -174,7 +174,7 @@ phoenix status       # service status
 phoenix settings     # current settings, including the hidden web base path
 phoenix log          # panel log
 phoenix update       # update to the newest PHOENIX release (never downgrades to vanilla PHOENIX)
-phoenix uninstall    # full removal (the database in /etc/x-ui is kept; back it up first)
+phoenix uninstall    # full removal of local panel files, SQLite data, logs, units, and stale service overrides
 ```
 
 ### Manual install
