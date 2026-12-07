@@ -16,6 +16,9 @@ interface ResellerTransferReport {
   inboundCount?: number;
   createdInboundCount?: number;
   reusedInboundCount?: number;
+  usageRestored?: boolean;
+  usageClientCount?: number;
+  usageArchiveCount?: number;
   clientReport?: {
     created?: number;
     updated?: number;
@@ -111,7 +114,7 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
           type="info"
           showIcon
           message="Import a reseller exported from another PHOENIX server"
-          description="Current PHOENIX exports create any missing matching inbounds before clients are restored. Matching destination inbounds are reused only when their configuration is identical; conflicts are never overwritten. Existing destination reseller accounts and client records remain authoritative."
+          description="Current PHOENIX exports create missing inbounds under the administrator importing the file, so they appear in the destination Inbounds page. V3 exports also restore the selected reseller's measured usage. Matching destination inbounds and accounting conflicts are never overwritten."
         />
         <Alert
           type="warning"
@@ -137,7 +140,7 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
         >
           <p className="ant-upload-drag-icon"><InboxOutlined /></p>
           <p className="ant-upload-text">Click or drag a PHOENIX reseller JSON export here</p>
-          <p className="ant-upload-hint">The export contains this reseller's account configuration, assigned inbounds, and explicitly assigned clients.</p>
+          <p className="ant-upload-hint">The export contains this reseller's account configuration, assigned inbounds, explicitly assigned clients, and—when exported by V3 or later—their exact usage history.</p>
         </Dragger>
         {parseError && <Alert type="error" showIcon message={parseError} />}
         {report && (
@@ -155,6 +158,14 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
                 showIcon
                 message="Save this generated password now"
                 description={<Input value={report.generatedPassword} readOnly aria-label="Generated reseller password" />}
+              />
+            )}
+            {report.usageRestored && (
+              <Alert
+                type="success"
+                showIcon
+                message="Usage restored exactly"
+                description={`${report.usageClientCount || 0} client counters and ${report.usageArchiveCount || 0} archived usage records were restored without overwriting destination accounting.`}
               />
             )}
             <Space wrap>

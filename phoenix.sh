@@ -281,8 +281,115 @@ xui_env_file_path() {
     esac
 }
 
+# load_uninstall_environment honors an installed panel's environment file
+# before deciding which tree/unit to remove. The launcher can be invoked later
+# without XUI_MAIN_FOLDER/XUI_SERVICE in its environment, so relying solely on
+# the shell defaults can otherwise leave a custom installation running.
+load_uninstall_environment() {
+    local env_file
+    env_file="$(xui_env_file_path)"
+    if [[ -r "${env_file}" ]]; then
+        set -a
+        # shellcheck disable=SC1090
+        source "${env_file}"
+        set +a
+    fi
+    if [[ -n "${XUI_MAIN_FOLDER:-}" ]]; then
+        xui_folder="${XUI_MAIN_FOLDER%/}"
+    fi
+    if [[ -n "${XUI_SERVICE:-}" ]]; then
+        xui_service="${XUI_SERVICE%/}"
+    fi
+    if [[ -n "${XUI_LOG_FOLDER:-}" ]]; then
+        log_folder="${XUI_LOG_FOLDER%/}"
+    fi
+}
+
+safe_panel_artifact_path() {
+    case "$1" in
+        ""|/|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/sys|/tmp|/usr|/usr/bin|/usr/local|/usr/sbin|/var|/var/log)
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+panel_installation_pids() {
+    local proc exe
+    [[ -d /proc ]] || return 0
+    for proc in /proc/[0-9]*; do
+        [[ -e "${proc}/exe" ]] || continue
+        exe="$(readlink "${proc}/exe" 2> /dev/null || true)"
+        case "${exe}" in
+            "${xui_folder}"/x-ui|"${xui_folder}"/bin/xray-*|"${xui_folder}"/bin/mtg-*|"${xui_folder}"/bin/sing-box*)
+                printf '%s\n' "${proc##*/}"
+                ;;
+        esac
+    done
+}
+
+stop_panel_installation_processes() {
+    local pids pid attempt
+    pids="$(panel_installation_pids)"
+    [[ -n "${pids}" ]] || return 0
+    # These executable paths are inside THIS panel tree, so this cannot kill
+    # an independently installed Xray/MTProto instance elsewhere on the host.
+    for pid in ${pids}; do kill -TERM "${pid}" 2> /dev/null || true; done
+    for attempt in 1 2 3 4 5; do
+        sleep 1
+        [[ -z "$(panel_installation_pids)" ]] && return 0
+    done
+    for pid in $(panel_installation_pids); do kill -KILL "${pid}" 2> /dev/null || true; done
+    sleep 1
+    [[ -z "$(panel_installation_pids)" ]]
+}
+
+stop_systemd_panel_service() {
+    local state attempt
+    # --now first removes enablement and requests a clean shutdown. A unit
+    # with Restart=on-failure must be disabled before a failed child can spin
+    # a fresh panel back up during uninstall.
+    systemctl disable --now x-ui.service > /dev/null 2>&1 || true
+    systemctl stop x-ui.service > /dev/null 2>&1 || true
+    for attempt in 1 2 3 4 5; do
+        state="$(systemctl show --property=ActiveState --value x-ui.service 2> /dev/null || true)"
+        case "${state}" in
+            active|activating|deactivating) sleep 1 ;;
+            *) break ;;
+        esac
+    done
+    # Kill only the x-ui service cgroup, including its Xray child. This is
+    # safer than a host-wide pkill and covers detached children systemd still
+    # tracks for the panel service.
+    systemctl kill --kill-who=all --signal=SIGKILL x-ui.service > /dev/null 2>&1 || true
+    for attempt in 1 2 3; do
+        state="$(systemctl show --property=ActiveState --value x-ui.service 2> /dev/null || true)"
+        case "${state}" in
+            active|activating|deactivating) sleep 1 ;;
+            *) return 0 ;;
+        esac
+    done
+    LOGE "x-ui.service is still active; installation files were kept to avoid deleting a running panel."
+    return 1
+}
+
+remove_systemd_panel_units() {
+    local dir unit
+    # The installer normally uses xui_service, but older/custom installations
+    # may have placed the same x-ui unit in another standard systemd directory.
+    # `disable` above removes enablement symlinks; deleting these unit files and
+    # reloading systemd removes stale unit definitions too.
+    for dir in "${xui_service}" /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+        [[ -n "${dir}" && -d "${dir}" ]] || continue
+        unit="${dir}/x-ui.service"
+        rm -f -- "${unit}"
+    done
+    systemctl daemon-reload > /dev/null 2>&1 || true
+    systemctl reset-failed x-ui.service > /dev/null 2>&1 || true
+}
+
 uninstall() {
-    confirm "Are you sure you want to uninstall the panel? xray will also uninstalled!" "n"
+    confirm "Are you sure you want to uninstall the panel? xray will also be uninstalled." "n"
     if [[ $? != 0 ]]; then
         if [[ $# == 0 ]]; then
             show_menu
@@ -290,29 +397,47 @@ uninstall() {
         return 0
     fi
 
-    if [[ $release == "alpine" ]]; then
-        rc-service x-ui stop
-        rc-update del x-ui
-        rm /etc/init.d/x-ui -f
-    else
-        systemctl stop x-ui
-        systemctl disable x-ui
-        rm ${xui_service}/x-ui.service -f
-        systemctl daemon-reload
-        systemctl reset-failed
+    if [[ "${running_in_docker}" == "true" ]]; then
+        LOGE "Uninstall cannot remove a panel from inside its running container. Stop and remove the container from the Docker host instead."
+        return 1
     fi
 
-    rm /etc/x-ui/ -rf
-    rm ${xui_folder}/ -rf
-    rm -f "$(xui_env_file_path)"
+    load_uninstall_environment
+    if ! safe_panel_artifact_path "${xui_folder}" || ! safe_panel_artifact_path "${log_folder}"; then
+        LOGE "Refusing to uninstall unsafe panel or log paths."
+        return 1
+    fi
+
+    if [[ ${release} == "alpine" ]]; then
+        rc-update del x-ui default > /dev/null 2>&1 || true
+        rc-service x-ui stop > /dev/null 2>&1 || true
+    else
+        if ! stop_systemd_panel_service; then
+            return 1
+        fi
+    fi
+    if ! stop_panel_installation_processes; then
+        LOGE "A panel process from ${xui_folder} is still running; installation files were kept."
+        return 1
+    fi
+
+    if [[ ${release} == "alpine" ]]; then
+        rm -f -- /etc/init.d/x-ui /run/x-ui.pid
+        rc-service x-ui zap > /dev/null 2>&1 || true
+    else
+        remove_systemd_panel_units
+    fi
+
+    rm -rf -- /etc/x-ui "${xui_folder}" "${log_folder}"
+    # Remove every distribution-specific environment-file location. These are
+    # PHOENIX/x-ui-owned names and may remain after a distro family migration.
+    rm -f -- /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui
 
     echo ""
-    echo -e "Uninstalled Successfully.\n"
-    echo "If you need to install this panel again, you can use below command:"
+    echo -e "${green}PHOENIX was removed successfully. The x-ui service, its managed child processes, unit files, data, logs, and launchers were removed.${plain}"
+    echo "If you need to install this panel again, you can use the following command:"
     echo -e "${green}bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)${plain}"
     echo ""
-    # Trap the SIGTERM signal
-    trap delete_script SIGTERM
     delete_script
 }
 

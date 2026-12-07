@@ -1,0 +1,48 @@
+package service
+
+import (
+	"testing"
+
+	"github.com/Dark-Sky07/phoenix/internal/database"
+	"github.com/Dark-Sky07/phoenix/internal/database/model"
+)
+
+// V2 is the released format that first created missing inbound definitions.
+// Its definitions did not carry a destination user ID, which previously left
+// a successfully created listener at user_id=0 and therefore invisible in the
+// importing administrator's Inbounds page.
+func TestResellerTransferV2CreatedInboundIsVisibleToImportingAdministrator(t *testing.T) {
+	initResellerTransferDB(t, "source")
+	envelope, _ := seedResellerTransferSource(t)
+	envelope.Version = 2
+	envelope.Usage = nil // V2 files legitimately have no usage snapshot.
+	if err := database.CloseDB(); err != nil {
+		t.Fatal(err)
+	}
+	initResellerTransferDB(t, "destination")
+
+	report, err := (&ResellerService{}).ImportTransfer(&InboundService{}, 1, *envelope)
+	if err != nil {
+		t.Fatalf("ImportTransfer: %+v: %v", report, err)
+	}
+	if report.CreatedInboundCount != 1 || report.UsageRestored {
+		t.Fatalf("unexpected V2 import report: %+v", report)
+	}
+	var inbound model.Inbound
+	if err := database.GetDB().Where("tag = ?", "portable-transfer-inbound").First(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if inbound.UserId != 1 {
+		t.Fatalf("V2 restored inbound owner = %d, want importing user 1", inbound.UserId)
+	}
+	inbounds, err := (&InboundService{}).GetInbounds(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range inbounds {
+		if listed.Id == inbound.Id {
+			return
+		}
+	}
+	t.Fatal("V2 restored inbound is absent from importing administrator's Inbounds page")
+}
