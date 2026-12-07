@@ -166,6 +166,22 @@ func initModels() error {
 		&model.AuditLog{},
 		&model.ResellerVoucher{},
 		&model.ResellerNotification{},
+		// Phase D commercial models. These are additive and remain inactive until
+		// an administrator publishes a product, enables a notifier endpoint or
+		// approves a curated addon.
+		&model.CustomerAccount{},
+		&model.CustomerSession{},
+		&model.ShopProduct{},
+		&model.ShopOrder{},
+		&model.CustomerService{},
+		&model.NotificationEndpoint{},
+		&model.NotificationProvider{},
+		&model.NotificationDelivery{},
+		&model.AddonPublisher{},
+		&model.AddonRelease{},
+		&model.AddonInstallation{},
+		&model.CustomerSupportTicket{},
+		&model.CustomerSupportMessage{},
 	}
 	for _, mdl := range models {
 		var migrateErr error
@@ -197,6 +213,9 @@ func initModels() error {
 		return err
 	}
 	if err := dropLegacyResellerInboundUniqueIndex(); err != nil {
+		return err
+	}
+	if err := ensureResellerTrafficArchiveTransferKey(); err != nil {
 		return err
 	}
 	if err := pruneOrphanedClientInbounds(); err != nil {
@@ -236,6 +255,35 @@ func dropLegacyResellerInboundUniqueIndex() error {
 	if db.Migrator().HasIndex(&model.ResellerInbound{}, "ux_reseller_inbounds_inbound") {
 		if err := db.Migrator().DropIndex(&model.ResellerInbound{}, "ux_reseller_inbounds_inbound"); err != nil {
 			log.Printf("Error dropping legacy reseller inbound unique index: %v", err)
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureResellerTrafficArchiveTransferKey is an explicit additive migration
+// for V3 reseller-transfer archive replay. Do not rely solely on the model's
+// AutoMigrate tag here: long-lived installations may already have the archive
+// table and have previously skipped the new column or its generated index.
+//
+// The migration is idempotent and runs while InitDB holds the PostgreSQL schema
+// lock. SQLite's immediate transaction configuration similarly serializes the
+// normal panel bootstrap path.
+func ensureResellerTrafficArchiveTransferKey() error {
+	archive := &model.ResellerTrafficArchive{}
+	if db == nil || !db.Migrator().HasTable(archive) {
+		return nil
+	}
+	if !db.Migrator().HasColumn(archive, "transfer_key") {
+		if err := db.Migrator().AddColumn(archive, "TransferKey"); err != nil && !db.Migrator().HasColumn(archive, "transfer_key") {
+			log.Printf("Error adding reseller traffic archive transfer_key column: %v", err)
+			return err
+		}
+	}
+	const transferKeyIndex = "idx_reseller_traffic_archives_transfer_key"
+	if !db.Migrator().HasIndex(archive, transferKeyIndex) {
+		if err := db.Migrator().CreateIndex(archive, "TransferKey"); err != nil && !db.Migrator().HasIndex(archive, transferKeyIndex) {
+			log.Printf("Error adding reseller traffic archive transfer_key index: %v", err)
 			return err
 		}
 	}

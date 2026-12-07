@@ -44,6 +44,9 @@ const TRACKED_PROTOCOLS: readonly string[] = [
   Protocols.HYSTERIA,
   Protocols.MASQUE,
   Protocols.TUIC,
+  Protocols.ANYTLS,
+  Protocols.NAIVE,
+  Protocols.SHADOWTLS,
 ];
 
 async function fetchSlimInbounds(): Promise<unknown[]> {
