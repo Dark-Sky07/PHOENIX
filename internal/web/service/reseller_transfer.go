@@ -17,7 +17,7 @@ import (
 
 const (
 	resellerTransferFormat      = "phoenix-reseller-transfer"
-	resellerTransferVersion     = 2
+	resellerTransferVersion     = 3
 	maxResellerTransferInbounds = 1000
 )
 
@@ -45,10 +45,11 @@ type ResellerTransferAccount struct {
 }
 
 // ResellerTransferEnvelope is a versioned server-to-server backup for one
-// reseller. Inbound primary keys are represented by portable identities. V2
-// additionally carries sanitized, complete inbound definitions so a fresh
-// destination can restore the reseller without manually recreating listeners.
-// V1 files remain importable and retain their matching-inbound requirement.
+// reseller. Inbound primary keys are represented by portable identities. V2+
+// files carry sanitized, complete inbound definitions so a fresh destination
+// can restore the reseller without manually recreating listeners. V3 adds the
+// selected reseller's exact client/global/archive usage snapshot. V1 files
+// remain importable and retain their matching-inbound requirement.
 type ResellerTransferEnvelope struct {
 	Format             string                              `json:"format"`
 	Version            int                                 `json:"version"`
@@ -58,6 +59,10 @@ type ResellerTransferEnvelope struct {
 	InboundDefinitions []ResellerTransferInboundDefinition `json:"inboundDefinitions,omitempty"`
 	Fallbacks          []ResellerTransferFallback          `json:"fallbacks,omitempty"`
 	Clients            []ClientTransferEntry               `json:"clients"`
+	// Usage is present in V3+ files. It contains only the selected reseller's
+	// explicitly owned client counters, upstream overlays, and archived usage.
+	// V1/V2 remain readable but cannot recreate usage that they never exported.
+	Usage *ResellerTransferUsage `json:"usage,omitempty"`
 }
 
 // ResellerTransferReport makes an import outcome explicit. When the username
@@ -73,6 +78,9 @@ type ResellerTransferReport struct {
 	InboundCount        int                   `json:"inboundCount"`
 	CreatedInboundCount int                   `json:"createdInboundCount,omitempty"`
 	ReusedInboundCount  int                   `json:"reusedInboundCount,omitempty"`
+	UsageRestored       bool                  `json:"usageRestored,omitempty"`
+	UsageClientCount    int                   `json:"usageClientCount,omitempty"`
+	UsageArchiveCount   int                   `json:"usageArchiveCount,omitempty"`
 	NeedRestart         bool                  `json:"needRestart,omitempty"`
 	ClientReport        *ClientTransferReport `json:"clientReport,omitempty"`
 }
@@ -96,9 +104,10 @@ func resellerTransferAccountFromModel(reseller *model.Reseller) ResellerTransfer
 }
 
 // ExportTransfer exports exactly one reseller's explicit account, inbound, and
-// client ownership. V2 exports the listener definitions with every client list
+// client ownership. V2+ exports listener definitions with every client list
 // filtered out (native sidecar listeners retain only this reseller's client
-// credentials because that protocol cannot be staged without one). Therefore a
+// credentials because that protocol cannot be staged without one). V3 adds
+// only the selected reseller's email-scoped accounting records. Therefore a
 // shared inbound never leaks another reseller's credentials or counters.
 func (s *ResellerService) ExportTransfer(resellerID int) (*ResellerTransferEnvelope, error) {
 	reseller, err := s.Get(resellerID)
@@ -145,6 +154,10 @@ func (s *ResellerService) ExportTransfer(resellerID int) (*ResellerTransferEnvel
 	if err != nil {
 		return nil, err
 	}
+	usage, err := exportResellerTransferUsage(resellerID, emails)
+	if err != nil {
+		return nil, err
+	}
 	return &ResellerTransferEnvelope{
 		Format:             resellerTransferFormat,
 		Version:            resellerTransferVersion,
@@ -154,6 +167,7 @@ func (s *ResellerService) ExportTransfer(resellerID int) (*ResellerTransferEnvel
 		InboundDefinitions: definitions,
 		Fallbacks:          fallbacks,
 		Clients:            clients.Clients,
+		Usage:              usage,
 	}, nil
 }
 func setForTransferInboundIDs(ids []int) map[int]struct{} {
@@ -387,14 +401,17 @@ func (s *ResellerService) createTransferredReseller(account ResellerTransferAcco
 // Destination client records are likewise authoritative; only missing scoped
 // attachments are added. Before mutation every client attachment is verified
 // to point at an inbound explicitly carried by this same transfer.
-func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope ResellerTransferEnvelope) (*ResellerTransferReport, error) {
+func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, destinationOwnerID int, envelope ResellerTransferEnvelope) (*ResellerTransferReport, error) {
 	if inboundSvc == nil {
 		return nil, errors.New("inbound service is required")
+	}
+	if destinationOwnerID <= 0 {
+		return nil, errors.New("destination inbound owner is required")
 	}
 	if envelope.Format != resellerTransferFormat {
 		return nil, errors.New("unsupported reseller transfer format")
 	}
-	if envelope.Version != 1 && envelope.Version != resellerTransferVersion {
+	if envelope.Version < 1 || envelope.Version > resellerTransferVersion {
 		return nil, errors.New("unsupported reseller transfer version")
 	}
 	if len(envelope.Clients) > maxTransferClients {
@@ -402,6 +419,11 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 	}
 	if err := validateResellerTransferAccount(envelope.Reseller); err != nil {
 		return nil, err
+	}
+	if envelope.Version >= 3 {
+		if err := validateResellerTransferUsage(envelope); err != nil {
+			return nil, err
+		}
 	}
 
 	var reseller model.Reseller
@@ -430,7 +452,7 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 	var assignedInboundIDs []int
 	var inboundResult *resellerTransferInboundImportResult
 	var err error
-	if envelope.Version == resellerTransferVersion {
+	if envelope.Version >= 2 {
 		// V2 definitions are validated and restored before any client or
 		// reseller mutation. Matching destination inbounds are compared
 		// structurally and reused; a same identity with different settings is a
@@ -438,7 +460,7 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 		if err := validateResellerTransferInboundDefinitions(envelope); err != nil {
 			return nil, err
 		}
-		inboundResult, err = restoreResellerTransferInboundDefinitions(inboundSvc, envelope)
+		inboundResult, err = restoreResellerTransferInboundDefinitions(inboundSvc, destinationOwnerID, envelope)
 		if err != nil {
 			return nil, err
 		}
@@ -564,6 +586,18 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, envelope Re
 		if err := s.AssignClients(reseller.Id, emails); err != nil {
 			return report, err
 		}
+	}
+	if envelope.Version >= 3 {
+		// Do this only after the reseller/client mapping exists. The accounting
+		// writer then has the same ownership boundary as normal quota and
+		// renewal flows, while its transaction prevents a half-restored usage
+		// snapshot from being reported as successful.
+		if err := restoreResellerTransferUsage(reseller.Id, envelope); err != nil {
+			return report, err
+		}
+		report.UsageRestored = true
+		report.UsageClientCount = len(envelope.Usage.ClientTraffic)
+		report.UsageArchiveCount = len(envelope.Usage.Archives)
 	}
 	return report, nil
 }

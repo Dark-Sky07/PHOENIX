@@ -1748,7 +1748,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/resellers/transfer/import',
         summary:
-          'Import a portable reseller JSON transfer. Current V2 files safely create missing inbound definitions before clients are restored, reuse only an identical destination inbound, and reject a same portable identity with different configuration rather than overwriting it. V1 files remain supported but require matching destination inbounds. A new reseller gets a generated password returned once; existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or attachments outside the transferred inbound set.',
+          'Import a portable reseller JSON transfer. Current V3 files safely create missing inbound definitions under the importing administrator so they are visible in the destination panel, restore selected-reseller client/global/archive usage exactly, reuse only an identical destination inbound, and reject accounting or configuration conflicts instead of overwriting destination state. V1 and V2 files remain supported; V1 requires matching destination inbounds and older files cannot restore usage they did not contain. A new reseller gets a generated password returned once; existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or attachments outside the transferred inbound set.',
         params: [{ name: 'transfer', in: 'body (json)', type: 'object', desc: 'A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id.' }],
       },
       {

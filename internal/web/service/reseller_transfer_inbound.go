@@ -617,7 +617,10 @@ func rollbackCreatedResellerTransferInbounds(inboundSvc *InboundService, result 
 // listeners are never modified. All deterministic matching and configuration
 // checks have completed before the first create; a later creation failure
 // compensates every listener created by this transfer.
-func restoreResellerTransferInboundDefinitions(inboundSvc *InboundService, envelope ResellerTransferEnvelope) (*resellerTransferInboundImportResult, error) {
+func restoreResellerTransferInboundDefinitions(inboundSvc *InboundService, ownerID int, envelope ResellerTransferEnvelope) (*resellerTransferInboundImportResult, error) {
+	if ownerID <= 0 {
+		return nil, errors.New("destination inbound owner is required")
+	}
 	resolved, err := preflightResellerTransferInboundDefinitions(envelope)
 	if err != nil {
 		return nil, err
@@ -630,6 +633,11 @@ func restoreResellerTransferInboundDefinitions(inboundSvc *InboundService, envel
 			continue
 		}
 		inbound := inboundConfigToModel(definition.Inbound)
+		// User IDs are local authorization identities, never portable data. A
+		// missing owner makes an imported listener invisible to every panel UI
+		// query (which filters by user_id), so bind it explicitly to the admin
+		// performing this import.
+		inbound.UserId = ownerID
 		created, restart, createErr := inboundSvc.AddInboundPreservingExistingClients(inbound)
 		if createErr != nil {
 			if rollbackErr := rollbackCreatedResellerTransferInbounds(inboundSvc, result); rollbackErr != nil {
