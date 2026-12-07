@@ -14,6 +14,7 @@ import (
 func TestResellerTransferV2CreatedInboundIsVisibleToImportingAdministrator(t *testing.T) {
 	initResellerTransferDB(t, "source")
 	envelope, _ := seedResellerTransferSource(t)
+	v3Envelope := *envelope
 	envelope.Version = 2
 	envelope.Usage = nil // V2 files legitimately have no usage snapshot.
 	if err := database.CloseDB(); err != nil {
@@ -25,7 +26,7 @@ func TestResellerTransferV2CreatedInboundIsVisibleToImportingAdministrator(t *te
 	if err != nil {
 		t.Fatalf("ImportTransfer: %+v: %v", report, err)
 	}
-	if report.CreatedInboundCount != 1 || report.UsageRestored {
+	if report.CreatedInboundCount != 1 || report.RepairedInboundCount != 0 || report.UsageRestored {
 		t.Fatalf("unexpected V2 import report: %+v", report)
 	}
 	var inbound model.Inbound
@@ -39,10 +40,34 @@ func TestResellerTransferV2CreatedInboundIsVisibleToImportingAdministrator(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	found := false
 	for _, listed := range inbounds {
 		if listed.Id == inbound.Id {
-			return
+			found = true
+			break
 		}
 	}
-	t.Fatal("V2 restored inbound is absent from importing administrator's Inbounds page")
+	if !found {
+		t.Fatal("V2 restored inbound is absent from importing administrator's Inbounds page")
+	}
+
+	// Simulate a transfer already imported by the released V2 bug, then
+	// re-import a fresh V3 export. The exact matching listener is orphaned at
+	// user_id=0, so it must be repaired rather than merely reused invisibly.
+	if err := database.GetDB().Model(&model.Inbound{}).Where("id = ?", inbound.Id).Update("user_id", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	repair, err := (&ResellerService{}).ImportTransfer(&InboundService{}, 1, v3Envelope)
+	if err != nil {
+		t.Fatalf("V3 repair import: %+v: %v", repair, err)
+	}
+	if repair.RepairedInboundCount != 1 || !repair.UsageRestored {
+		t.Fatalf("legacy V2 inbound was not repaired: %+v", repair)
+	}
+	if err := database.GetDB().Where("id = ?", inbound.Id).First(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if inbound.UserId != 1 {
+		t.Fatalf("repaired V2 inbound owner = %d, want importing user 1", inbound.UserId)
+	}
 }

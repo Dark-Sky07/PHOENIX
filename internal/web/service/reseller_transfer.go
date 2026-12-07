@@ -70,19 +70,20 @@ type ResellerTransferEnvelope struct {
 // authoritative; the report marks that case rather than silently overwriting
 // an unrelated local account.
 type ResellerTransferReport struct {
-	ResellerID          int                   `json:"resellerId"`
-	Username            string                `json:"username"`
-	CreatedReseller     bool                  `json:"createdReseller"`
-	ExistingReseller    bool                  `json:"existingReseller"`
-	GeneratedPassword   string                `json:"generatedPassword,omitempty"`
-	InboundCount        int                   `json:"inboundCount"`
-	CreatedInboundCount int                   `json:"createdInboundCount,omitempty"`
-	ReusedInboundCount  int                   `json:"reusedInboundCount,omitempty"`
-	UsageRestored       bool                  `json:"usageRestored,omitempty"`
-	UsageClientCount    int                   `json:"usageClientCount,omitempty"`
-	UsageArchiveCount   int                   `json:"usageArchiveCount,omitempty"`
-	NeedRestart         bool                  `json:"needRestart,omitempty"`
-	ClientReport        *ClientTransferReport `json:"clientReport,omitempty"`
+	ResellerID           int                   `json:"resellerId"`
+	Username             string                `json:"username"`
+	CreatedReseller      bool                  `json:"createdReseller"`
+	ExistingReseller     bool                  `json:"existingReseller"`
+	GeneratedPassword    string                `json:"generatedPassword,omitempty"`
+	InboundCount         int                   `json:"inboundCount"`
+	CreatedInboundCount  int                   `json:"createdInboundCount,omitempty"`
+	ReusedInboundCount   int                   `json:"reusedInboundCount,omitempty"`
+	RepairedInboundCount int                   `json:"repairedInboundCount,omitempty"`
+	UsageRestored        bool                  `json:"usageRestored,omitempty"`
+	UsageClientCount     int                   `json:"usageClientCount,omitempty"`
+	UsageArchiveCount    int                   `json:"usageArchiveCount,omitempty"`
+	NeedRestart          bool                  `json:"needRestart,omitempty"`
+	ClientReport         *ClientTransferReport `json:"clientReport,omitempty"`
 }
 
 func resellerTransferAccountFromModel(reseller *model.Reseller) ResellerTransferAccount {
@@ -513,6 +514,7 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, destination
 			report.InboundCount = len(inboundIDs)
 			report.CreatedInboundCount = inboundResult.created
 			report.ReusedInboundCount = inboundResult.reused
+			report.RepairedInboundCount = inboundResult.repairedOwner
 			report.NeedRestart = inboundResult.restart
 		}
 		return report, cleanupCreatedInbounds(errors.New("reseller transfer validation failed"))
@@ -546,6 +548,7 @@ func (s *ResellerService) ImportTransfer(inboundSvc *InboundService, destination
 	if inboundResult != nil {
 		report.CreatedInboundCount = inboundResult.created
 		report.ReusedInboundCount = inboundResult.reused
+		report.RepairedInboundCount = inboundResult.repairedOwner
 		report.NeedRestart = inboundResult.restart
 	}
 	if len(assignedInboundIDs) > 0 {

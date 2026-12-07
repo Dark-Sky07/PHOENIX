@@ -63,6 +63,7 @@ type resellerTransferInboundImportResult struct {
 	ids                []int
 	created            int
 	reused             int
+	repairedOwner      int
 	restart            bool
 	createdID          []int
 	createdFallbackIDs []int
@@ -628,8 +629,21 @@ func restoreResellerTransferInboundDefinitions(inboundSvc *InboundService, owner
 	result := &resellerTransferInboundImportResult{}
 	for _, definition := range envelope.InboundDefinitions {
 		key := transferDefinitionKey(definition.Ref)
-		if _, exists := resolved[key]; exists {
+		if existingID, exists := resolved[key]; exists {
 			result.reused++
+			// V2 accidentally created listeners with UserId zero. A zero owner
+			// cannot see any inbound in the panel UI, so an exact identity/config
+			// re-import is the narrowly scoped repair path. Do not take over a
+			// listener already owned by another destination user.
+			updated := database.GetDB().Model(&model.Inbound{}).
+				Where("id = ? AND user_id = ?", existingID, 0).
+				Update("user_id", ownerID)
+			if updated.Error != nil {
+				return nil, updated.Error
+			}
+			if updated.RowsAffected > 0 {
+				result.repairedOwner++
+			}
 			continue
 		}
 		inbound := inboundConfigToModel(definition.Inbound)
