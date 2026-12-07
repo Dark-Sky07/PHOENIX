@@ -733,7 +733,10 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/clients/export',
-        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Resellers receive only their assigned clients and inbounds; traffic counters and database IDs are excluded.',
+        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Repeat email to export only an exact selected set; unknown, blank, or reseller-out-of-scope selections are rejected instead of being silently omitted. Without email, exports every authorized client. Traffic counters and database IDs are excluded.',
+        params: [
+          { name: 'email', in: 'query', type: 'string', optional: true, desc: 'Repeat for each client email to export, for example ?email=alice&email=bob. Omit for the full authorized scope; selected values are normalized case-insensitively and must all exist in the caller scope.' },
+        ],
         response: '{\n  "format": "phoenix-client-transfer",\n  "version": 1,\n  "exportedAt": "2026-01-01T00:00:00Z",\n  "clients": []\n}',
       },
       {

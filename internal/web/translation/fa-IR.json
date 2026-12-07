@@ -812,6 +812,7 @@
     "clients": {
       "import": "درون‌ریزی",
       "export": "برون‌بری",
+      "exportSelected": "برون‌بری انتخاب‌شده‌ها",
       "tabBasics": "پایه",
       "tabCredentials": "اطلاعات اتصال",
       "add": "افزودن کلاینت",
