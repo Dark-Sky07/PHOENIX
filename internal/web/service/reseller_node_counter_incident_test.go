@@ -130,7 +130,7 @@ func TestResellerIncidentPreventsUnassignmentAndDeletion(t *testing.T) {
 }
 
 func TestNodeIncidentBlocksClientRemovalBeforeMutation(t *testing.T) {
-	for _, operation := range []string{"single", "email", "scoped", "bulk", "scoped bulk", "detach", "depleted"} {
+	for _, operation := range []string{"single", "email", "scoped", "bulk", "scoped bulk", "depleted"} {
 		t.Run(operation, func(t *testing.T) {
 			reseller, client := seedResellerRenewal(t)
 			db := database.GetDB()
@@ -165,10 +165,6 @@ func TestNodeIncidentBlocksClientRemovalBeforeMutation(t *testing.T) {
 				res, _, err := clients.BulkDeleteForInbounds(inbound, []string{client.Email}, false, []int{link.InboundId})
 				if err != nil || res.Deleted != 0 || len(res.Skipped) != 1 {
 					t.Fatalf("scoped bulk = %+v err=%v", res, err)
-				}
-			case "detach":
-				if _, err := clients.Detach(inbound, client.Id, []int{link.InboundId}); err == nil {
-					t.Fatal("detach allowed")
 				}
 			case "depleted":
 				if err := db.Model(&xray.ClientTraffic{}).Where("email = ?", client.Email).Update("reset", 0).Error; err != nil {
@@ -266,5 +262,45 @@ func TestNodeIncidentBlocksInboundDeletionBeforeRuntime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNodeIncidentAllowsNonDestructiveClientDetach(t *testing.T) {
+	reseller, client := seedResellerRenewal(t)
+	db := database.GetDB()
+	var link model.ClientInbound
+	if err := db.Where("client_id = ?", client.Id).First(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+	incident := model.ResellerNodeCounterIncident{NodeId: 77, Email: client.Email, PreviousUp: 120, ObservedUp: 1}
+	if err := db.Create(&incident).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := (&ClientService{}).Detach(&InboundService{}, client.Id, []int{link.InboundId}); err != nil {
+		t.Fatalf("detach with outstanding accounting incident: %v", err)
+	}
+	for _, query := range []struct {
+		table any
+		where string
+		args  []any
+		want  int64
+	}{
+		{&model.ClientRecord{}, "id = ?", []any{client.Id}, 1},
+		{&model.ClientInbound{}, "client_id = ? AND inbound_id = ?", []any{client.Id, link.InboundId}, 0},
+		{&model.ResellerClient{}, "reseller_id = ? AND email = ?", []any{reseller.Id, client.Email}, 1},
+		{&xray.ClientTraffic{}, "email = ?", []any{client.Email}, 1},
+	} {
+		var n int64
+		if err := db.Model(query.table).Where(query.where, query.args...).Count(&n).Error; err != nil || n != query.want {
+			t.Fatalf("after detach %s count=%d want=%d err=%v", query.where, n, query.want, err)
+		}
+	}
+	var traffic xray.ClientTraffic
+	if err := db.Where("email = ?", client.Email).First(&traffic).Error; err != nil {
+		t.Fatal(err)
+	}
+	if traffic.Up == 0 && traffic.Down == 0 {
+		t.Fatal("detach reset aggregate usage")
 	}
 }

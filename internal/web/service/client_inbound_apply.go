@@ -141,6 +141,21 @@ func (s *ClientService) delInboundClients(inboundSvc *InboundService, inboundId 
 	}
 
 	if len(removed) == 0 {
+		// The canonical link can outlive a missing/lagging settings.clients
+		// entry. This client is already absent from the daemon payload, so an
+		// explicit detach must still remove only that stale association while
+		// retaining the client record and all traffic evidence.
+		ids := make([]int, 0, len(recs))
+		for _, rec := range recs {
+			if rec != nil && rec.Id > 0 {
+				ids = append(ids, rec.Id)
+			}
+		}
+		if len(ids) > 0 {
+			if err := database.GetDB().Where("inbound_id = ? AND client_id IN ?", inboundId, ids).Delete(&model.ClientInbound{}).Error; err != nil {
+				return false, err
+			}
+		}
 		return false, nil
 	}
 
@@ -148,8 +163,14 @@ func (s *ClientService) delInboundClients(inboundSvc *InboundService, inboundId 
 	for _, r := range removed {
 		removedEmailsForGuard = append(removedEmailsForGuard, r.email)
 	}
-	if err := rejectUnprovenDaemonRemoval(database.GetDB(), removedEmailsForGuard, []int{inboundId}); err != nil {
-		return false, err
+	// A detach retains ClientTraffic and the canonical client record, so it is
+	// safe to remove the association even when a local daemon's final session
+	// accounting cannot be proven. Calls that discard traffic or the identity
+	// keep the stricter removal fence.
+	if !keepTraffic {
+		if err := rejectUnprovenDaemonRemoval(database.GetDB(), removedEmailsForGuard, []int{inboundId}); err != nil {
+			return false, err
+		}
 	}
 
 	db := database.GetDB()
@@ -1102,8 +1123,13 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 	if !found {
 		return false, fmt.Errorf("%w for email: %s", ErrClientNotInInbound, email)
 	}
-	if err := rejectUnprovenDaemonRemoval(database.GetDB(), []string{email}, []int{inboundId}); err != nil {
-		return false, err
+	// keepTraffic is the detach contract. It removes only this inbound edge and
+	// keeps the cumulative usage record intact, unlike a destructive client
+	// deletion which must retain the daemon-accounting fence.
+	if !keepTraffic {
+		if err := rejectUnprovenDaemonRemoval(database.GetDB(), []string{email}, []int{inboundId}); err != nil {
+			return false, err
+		}
 	}
 	db := database.GetDB()
 	newClients = compactOrphans(db, newClients)
