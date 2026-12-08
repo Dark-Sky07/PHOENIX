@@ -693,16 +693,16 @@ export default function ResellersPage() {
             />
 
             {listQuery.isError && (
-              <Alert type="error" showIcon message={t('somethingWentWrong')} style={{ marginBottom: 12 }} />
+              <Alert type="error" showIcon title={t('somethingWentWrong')} style={{ marginBottom: 12 }} />
             )}
             {reconciliationWarnings.length > 0 && (
               <Alert
                 type="warning"
                 showIcon
                 style={{ marginBottom: 12 }}
-                message={t('resellers.reconciliationBanner', 'Traffic accounting needs administrator review')}
+                title={t('resellers.reconciliationBanner', 'Traffic accounting needs administrator review')}
                 description={
-                  <Space direction="vertical" size={2}>
+                  <Space orientation="vertical" size={2}>
                     {reconciliationWarnings.map((warning) => (
                       <span key={warning}>{warning}</span>
                     ))}
@@ -787,7 +787,7 @@ export default function ResellersPage() {
                 <Row gutter={8}>
                   <Col xs={24} sm={12}>
                     <Form.Item name="trafficLimitGb" label={t('resellers.trafficLimit')} extra={t('resellers.zeroUnlimited')}>
-                      <InputNumber min={0} step={10} style={{ width: '100%' }} addonAfter="GB" />
+                      <InputNumber min={0} step={10} style={{ width: '100%' }} suffix="GB" />
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={12}>
@@ -937,7 +937,7 @@ export default function ResellersPage() {
             <Drawer
               open={reportFor !== null}
               onClose={() => setReportFor(null)}
-              width={isMobile ? '100%' : 860}
+              size={isMobile ? '100%' : 860}
               title={`${t('resellers.report')} — ${reportFor?.reseller.name || ''}`}
               extra={(
                 <Button size="small" icon={<DownloadOutlined />} loading={exportingReport} onClick={exportReportCsv}>
@@ -976,22 +976,22 @@ export default function ResellersPage() {
                       <Statistic
                         title={t('resellers.balance')}
                         value={formatMoney(reportQuery.data.stat.balance || 0, reportQuery.data.stat.currency)}
-                        valueStyle={(reportQuery.data.stat.balance || 0) < 0 ? { color: '#cf1322' } : undefined}
+                        styles={{ content: (reportQuery.data.stat.balance || 0) < 0 ? { color: '#cf1322' } : undefined }}
                       />
                     </Col>
                   </Row>
                   {(reportQuery.data.stat.processingRenewals ?? 0) > 0 && (
-                    <Alert type="warning" showIcon message={t('resellers.processingRenewalTitle', 'Client renewal is processing or needs reconciliation')}
+                    <Alert type="warning" showIcon title={t('resellers.processingRenewalTitle', 'Client renewal is processing or needs reconciliation')}
                       description={<Space orientation="vertical"><span>{t('resellers.processingRenewalAdmin', 'A renewal may still be running. If interrupted, verify payment and client state before taking action; do not retry blindly.')}</span>{(reportQuery.data.renewalIssues ?? []).map((issue) => <span key={issue.orderId}>{issue.orderId} · {issue.targetRef} · {new Date(issue.createdAt).toLocaleString()}</span>)}</Space>} />
                   )}
                   {reportQuery.data.stat.hasUnlimitedClient && reportQuery.data.stat.reseller.trafficLimit > 0 && (
-                    <Alert type="warning" showIcon message={t('resellers.unlimitedClientWarning', 'A client has unlimited traffic under a limited reseller. New allocations and renewals are blocked until an administrator resolves this.')} />
+                    <Alert type="warning" showIcon title={t('resellers.unlimitedClientWarning', 'A client has unlimited traffic under a limited reseller. New allocations and renewals are blocked until an administrator resolves this.')} />
                   )}
                   {(reportQuery.data.stat.pendingCreations ?? 0) > 0 && (
                     <Alert
                       type="warning"
                       showIcon
-                      message={t('resellers.pendingCreationTitle', 'Client operations need reconciliation')}
+                      title={t('resellers.pendingCreationTitle', 'Client operations need reconciliation')}
                       description={(
                         <Space orientation="vertical">
                           <span>{t('resellers.pendingCreationAdmin', 'Client operations are blocked until an administrator investigates. Do not blindly retry or remove the records.')}</span>

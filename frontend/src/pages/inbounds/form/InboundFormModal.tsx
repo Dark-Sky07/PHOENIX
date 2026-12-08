@@ -804,7 +804,7 @@ export default function InboundFormModal({
             className="mt-12"
             type="info"
             showIcon
-            message={t('pages.inbounds.fallbacks.needsTls')}
+            title={t('pages.inbounds.fallbacks.needsTls')}
           />
         )}
     </>
@@ -1018,7 +1018,7 @@ export default function InboundFormModal({
     <Alert
       type="info"
       showIcon
-      message="Managed native settings"
+      title="Managed native settings"
       description="AnyTLS, Naive, and ShadowTLS expose only their managed certificate, transport, and client credential fields. Use the Protocol tab to edit them."
     />
   ) : (

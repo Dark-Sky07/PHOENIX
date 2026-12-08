@@ -839,7 +839,7 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
           children: (
             <div className="api-token-section">
               <p className="api-token-hint">HTTPS-only event destinations. Requests are HMAC-SHA256 signed, queued durably, retried with backoff, and internal/private destinations are rejected.</p>
-              <Space direction="vertical" style={{ width: '100%' }}>
+              <Space orientation="vertical" style={{ width: '100%' }}>
                 <Input value={webhookName} maxLength={64} placeholder="Webhook name" onChange={(event) => setWebhookName(event.target.value)} />
                 <Input value={webhookURL} placeholder="https://events.example.com/phoenix" onChange={(event) => setWebhookURL(event.target.value)} />
                 <Select mode="multiple" value={webhookEvents} onChange={setWebhookEvents} options={['security.login.success', 'security.login.failure', 'audit.mutation'].map((value) => ({ value, label: value }))} />
@@ -864,7 +864,7 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
           children: (
             <div className="api-token-section">
               <p className="api-token-hint">Issue wildcard certificates without opening port 80. Manual TXT works with every DNS provider; Cloudflare API tokens enable automatic issue and renewal. Confirm sensitive actions first.</p>
-              <Space direction="vertical" style={{ width: '100%' }}>
+              <Space orientation="vertical" style={{ width: '100%' }}>
                 <Input value={dnsName} placeholder="Profile name" onChange={(event) => setDnsName(event.target.value)} />
                 <Input value={dnsDomains} placeholder="example.com, *.example.com" onChange={(event) => setDnsDomains(event.target.value)} />
                 <Select value={dnsProvider} onChange={setDnsProvider} options={[{ value: 'manual', label: 'Manual DNS TXT (any provider)' }, { value: 'cloudflare', label: 'Cloudflare API token' }]} />
@@ -892,7 +892,7 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
           children: (
             <div className="api-token-section">
               <p className="api-token-hint">Generic OpenID Connect Discovery with Authorization Code + PKCE. Works with standards-compliant providers such as Keycloak, Authentik, Google Workspace, Azure AD, and GitLab. Existing admin accounts remain available as a recovery path.</p>
-              <Space direction="vertical" style={{ width: '100%' }}>
+              <Space orientation="vertical" style={{ width: '100%' }}>
                 <SettingListItem paddings="small" title="Enable OIDC"><Switch checked={oidcConfig.enabled} onChange={(enabled) => setOidcConfig((prev) => ({ ...prev, enabled }))} /></SettingListItem>
                 <Input value={oidcConfig.issuer} placeholder="https://id.example.com/realms/phoenix" onChange={(event) => setOidcConfig((prev) => ({ ...prev, issuer: event.target.value }))} />
                 <Input value={oidcConfig.clientId} placeholder="OIDC client ID" onChange={(event) => setOidcConfig((prev) => ({ ...prev, clientId: event.target.value }))} />

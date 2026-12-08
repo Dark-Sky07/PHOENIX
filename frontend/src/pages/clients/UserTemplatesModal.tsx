@@ -279,7 +279,7 @@ export default function UserTemplatesModal({
                     <Form.Item label={t('pages.clients.activateBefore')}>
                       <InputNumber
                         min={0}
-                        addonAfter="d"
+                        suffix="d"
                         value={editing.activateBeforeDays}
                         style={{ width: '100%' }}
                         onChange={(v) => setEditing({ ...editing, activateBeforeDays: Number(v) || 0 })}

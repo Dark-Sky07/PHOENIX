@@ -88,7 +88,7 @@ export default function ResellerSignupPage() {
           />
         ) : null}
         {info && !complete ? (
-          <Space direction="vertical" size="large" style={{ width: '100%' }}>
+          <Space orientation="vertical" size="large" style={{ width: '100%' }}>
             <div style={{ textAlign: 'center' }}>
               {info.brandLogo ? <img src={info.brandLogo} alt={info.brandName || info.resellerName} style={{ maxWidth: 160, maxHeight: 64, objectFit: 'contain' }} /> : <ShopOutlined style={{ fontSize: 30, color: info.brandColor || '#1677ff' }} />}
               <Typography.Title level={3} style={{ margin: '10px 0 4px', color: info.brandColor || undefined }}>{info.brandName || info.resellerName}</Typography.Title>
@@ -115,7 +115,7 @@ export default function ResellerSignupPage() {
                   onPressEnter={() => void submit()}
                 />
               </Form.Item>
-              {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} /> : null}
+              {error ? <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} /> : null}
               <Button block type="primary" htmlType="submit" icon={<UserAddOutlined />} loading={submitting} disabled={!email.trim()}>
                 {t('pages.checkout.resellerSignup.submit', 'Create account')}
               </Button>

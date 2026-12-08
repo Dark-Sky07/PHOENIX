@@ -9,7 +9,7 @@ export default function SstpFields() {
   const { data: outboundTags } = useOutboundTags();
   return (
     <>
-      <Alert type="info" showIcon message={t('pages.inbounds.form.sstpDaemonHint')} className="mb-12" />
+      <Alert type="info" showIcon title={t('pages.inbounds.form.sstpDaemonHint')} className="mb-12" />
       <Form.Item name={['settings', 'certificatePEM']} label={t('pages.inbounds.form.sstpCertificate')} rules={[{ required: true }]}>
         <Input.TextArea rows={6} autoSize={{ minRows: 5, maxRows: 12 }} spellCheck={false} />
       </Form.Item>

@@ -530,12 +530,12 @@ export default function CommercialPage() {
     {
       title: 'Product',
       key: 'product',
-      render: (_, product) => <Space direction="vertical" size={0}><Typography.Text strong>{product.name}</Typography.Text><Typography.Text type="secondary" className="phoenix-mono-sm">{product.slug}</Typography.Text></Space>,
+      render: (_, product) => <Space orientation="vertical" size={0}><Typography.Text strong>{product.name}</Typography.Text><Typography.Text type="secondary" className="phoenix-mono-sm">{product.slug}</Typography.Text></Space>,
     },
     {
       title: 'Reviewed template',
       key: 'template',
-      render: (_, product) => <Space direction="vertical" size={0}><Typography.Text>{templateNames.get(product.templateId) || `Template #${product.templateId}`}</Typography.Text><Typography.Text type="secondary">#{product.templateId}</Typography.Text></Space>,
+      render: (_, product) => <Space orientation="vertical" size={0}><Typography.Text>{templateNames.get(product.templateId) || `Template #${product.templateId}`}</Typography.Text><Typography.Text type="secondary">#{product.templateId}</Typography.Text></Space>,
     },
     { title: 'Price', key: 'price', render: (_, product) => <Typography.Text strong>{priceFromMinor(product.amountMinor, product.currency)}</Typography.Text> },
     { title: 'Order', dataIndex: 'sortOrder', width: 82 },
@@ -571,7 +571,7 @@ export default function CommercialPage() {
   ], []);
 
   const publisherColumns = useMemo<TableColumnsType<AddonPublisher>>(() => [
-    { title: 'Publisher', key: 'publisher', render: (_, publisher) => <Space direction="vertical" size={0}><Typography.Text strong>{publisher.name}</Typography.Text><Typography.Text type="secondary" className="phoenix-mono-sm">{publisher.keyId}</Typography.Text></Space> },
+    { title: 'Publisher', key: 'publisher', render: (_, publisher) => <Space orientation="vertical" size={0}><Typography.Text strong>{publisher.name}</Typography.Text><Typography.Text type="secondary" className="phoenix-mono-sm">{publisher.keyId}</Typography.Text></Space> },
     { title: 'Ed25519 public key', dataIndex: 'publicKey', render: (value: string) => <Typography.Text ellipsis={{ tooltip: value }} style={{ maxWidth: 220, display: 'block' }} className="phoenix-mono-sm">{value}</Typography.Text> },
     { title: 'Trust state', key: 'enabled', render: (_, publisher) => <Tag color={publisher.enabled ? 'green' : 'orange'}>{publisher.enabled ? 'approved' : 'awaiting approval'}</Tag> },
     {
@@ -593,7 +593,7 @@ export default function CommercialPage() {
   ], [actionPending, runAction]);
 
   const releaseColumns = useMemo<TableColumnsType<AddonRelease>>(() => [
-    { title: 'Addon', key: 'addon', render: (_, release) => <Space direction="vertical" size={0}><Typography.Text strong>{release.addonKey}</Typography.Text><Typography.Text type="secondary">version {release.version}</Typography.Text></Space> },
+    { title: 'Addon', key: 'addon', render: (_, release) => <Space orientation="vertical" size={0}><Typography.Text strong>{release.addonKey}</Typography.Text><Typography.Text type="secondary">version {release.version}</Typography.Text></Space> },
     { title: 'Publisher', key: 'publisher', render: (_, release) => publishersById.get(release.publisherId)?.name || `Publisher #${release.publisherId}` },
     { title: 'Digest', dataIndex: 'digest', render: (value: string) => <Typography.Text ellipsis={{ tooltip: value }} className="phoenix-mono-sm" style={{ maxWidth: 170, display: 'block' }}>{value}</Typography.Text> },
     { title: 'Published', key: 'created', render: (_, release) => formatTime(release.createdAt) },
@@ -650,8 +650,8 @@ export default function CommercialPage() {
     {
       key: 'fulfillment',
       label: <Space size={6}><ThunderboltOutlined />Fulfillment review{issuesQuery.data?.length ? <Tag color="error">{issuesQuery.data.length}</Tag> : null}</Space>,
-      children: <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <Alert type={issuesQuery.data?.length ? 'warning' : 'success'} showIcon icon={issuesQuery.data?.length ? <ClockCircleOutlined /> : <CheckCircleOutlined />} message={issuesQuery.data?.length ? 'Operator reconciliation required' : 'No fulfillment work requires reconciliation'} description={issuesQuery.data?.length ? 'The durable fulfillment worker could not prove a provisioning outcome. Review the affected account and service state before any corrective action outside this panel.' : 'Paid orders are being handled by the bounded fulfillment flow.'} />
+      children: <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+        <Alert type={issuesQuery.data?.length ? 'warning' : 'success'} showIcon icon={issuesQuery.data?.length ? <ClockCircleOutlined /> : <CheckCircleOutlined />} title={issuesQuery.data?.length ? 'Operator reconciliation required' : 'No fulfillment work requires reconciliation'} description={issuesQuery.data?.length ? 'The durable fulfillment worker could not prove a provisioning outcome. Review the affected account and service state before any corrective action outside this panel.' : 'Paid orders are being handled by the bounded fulfillment flow.'} />
         <Card className="phoenix-table-card">
           {issuesQuery.isError ? <Result status="error" title="Fulfillment review unavailable" subTitle={(issuesQuery.error as Error).message} extra={<Button onClick={() => issuesQuery.refetch()}>Retry</Button>} /> : <Table<Order> rowKey="id" dataSource={issuesQuery.data || []} columns={issueColumns} loading={issuesQuery.isFetching} pagination={false} scroll={{ x: 970 }} locale={{ emptyText: 'No reconciliation records.' }} />}
         </Card>
@@ -660,8 +660,8 @@ export default function CommercialPage() {
     {
       key: 'notifier',
       label: <Space size={6}><BellOutlined />Notifier</Space>,
-      children: <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <Alert type="info" showIcon icon={<LockOutlined />} message="Closed delivery adapters" description="Only SMTP TLS/STARTTLS, the official Telegram Bot API, and Twilio SMS are available. Credentials are encrypted at rest and are write-only in this panel." />
+      children: <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+        <Alert type="info" showIcon icon={<LockOutlined />} title="Closed delivery adapters" description="Only SMTP TLS/STARTTLS, the official Telegram Bot API, and Twilio SMS are available. Credentials are encrypted at rest and are write-only in this panel." />
         {providersQuery.isError ? <Result status="error" title="Notifier state unavailable" subTitle={(providersQuery.error as Error).message} extra={<Button onClick={() => providersQuery.refetch()}>Retry</Button>} /> : <Row gutter={[16, 16]}>{(providersQuery.data || []).map((provider) => <Col xs={24} lg={8} key={provider.channel}><Card size="small" title={<Space>{providerCopy[provider.channel].icon}<span>{providerCopy[provider.channel].title}</span></Space>} extra={<ProviderState provider={provider} />} style={{ height: '100%' }} actions={[<Button key="configure" icon={<EditOutlined />} onClick={() => openProviderDialog(provider)}>Configure</Button>]}>
           <Typography.Paragraph type="secondary" style={{ minHeight: 46 }}>{providerCopy[provider.channel].description}</Typography.Paragraph>
           {provider.channel === 'email' && <Descriptions size="small" column={1}><Descriptions.Item label="Sender">{provider.emailFrom || '—'}</Descriptions.Item><Descriptions.Item label="Host">{provider.smtpHost ? `${provider.smtpHost}${provider.smtpPort ? `:${provider.smtpPort}` : ''}` : '—'}</Descriptions.Item><Descriptions.Item label="Username">{provider.smtpUsername || '—'}</Descriptions.Item></Descriptions>}
@@ -673,8 +673,8 @@ export default function CommercialPage() {
     {
       key: 'addons',
       label: <Space size={6}><SafetyCertificateOutlined />Addons</Space>,
-      children: <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <Alert type="warning" showIcon icon={<SafetyCertificateOutlined />} message="Curated, signed, declarative only" description="The addon model accepts a publisher’s Ed25519 public key, a signed capability manifest and an explicit approval record. It has no artifact upload, URL, executable command, environment or arbitrary code path." />
+      children: <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+        <Alert type="warning" showIcon icon={<SafetyCertificateOutlined />} title="Curated, signed, declarative only" description="The addon model accepts a publisher’s Ed25519 public key, a signed capability manifest and an explicit approval record. It has no artifact upload, URL, executable command, environment or arbitrary code path." />
         <Card title="Publisher trust anchors" className="phoenix-table-card" extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => { publisherForm.resetFields(); setPublisherDialogOpen(true); }}>Add publisher</Button>}>
           {publishersQuery.isError ? <Result status="error" title="Publishers unavailable" subTitle={(publishersQuery.error as Error).message} extra={<Button onClick={() => publishersQuery.refetch()}>Retry</Button>} /> : <Table<AddonPublisher> rowKey="id" dataSource={publishersQuery.data || []} columns={publisherColumns} loading={publishersQuery.isFetching} pagination={false} scroll={{ x: 760 }} locale={{ emptyText: 'No addon publishers are trusted yet.' }} />}
         </Card>
@@ -686,8 +686,8 @@ export default function CommercialPage() {
     {
       key: 'support',
       label: <Space size={6}><CustomerServiceOutlined />Customer support{supportQuery.data?.filter((ticket) => ticket.status !== 'closed').length ? <Tag color="processing">{supportQuery.data.filter((ticket) => ticket.status !== 'closed').length}</Tag> : null}</Space>,
-      children: <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <Alert type="info" showIcon icon={<MessageOutlined />} message="Customer-owned support threads" description="Replying queues a generic Portal notification; support content and service credentials are never copied to an outbound delivery." />
+      children: <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+        <Alert type="info" showIcon icon={<MessageOutlined />} title="Customer-owned support threads" description="Replying queues a generic Portal notification; support content and service credentials are never copied to an outbound delivery." />
         <Card className="phoenix-table-card">
           {supportQuery.isError ? <Result status="error" title="Support threads unavailable" subTitle={(supportQuery.error as Error).message} extra={<Button onClick={() => supportQuery.refetch()}>Retry</Button>} /> : <Table<SupportTicket> rowKey="id" dataSource={supportQuery.data || []} columns={ticketColumns} loading={supportQuery.isFetching} pagination={{ pageSize: 25, showSizeChanger: false }} scroll={{ x: 760 }} locale={{ emptyText: 'No customer support threads.' }} />}
         </Card>
@@ -719,7 +719,7 @@ export default function CommercialPage() {
               badge={<Tag color="blue">Superadmin operations</Tag>}
               actions={<Button icon={<ReloadOutlined />} loading={refreshInProgress} onClick={() => void refreshAll()}>Refresh</Button>}
             />
-            <Alert className="phoenix-rise phoenix-rise-2" type="warning" showIcon icon={<SafetyCertificateOutlined />} message="High-impact commercial changes are guarded" description="Catalogue, support and addon mutations require an interactive superadmin session. Provider changes additionally require recent reauthentication; credentials remain write-only." style={{ marginBottom: 16 }} />
+            <Alert className="phoenix-rise phoenix-rise-2" type="warning" showIcon icon={<SafetyCertificateOutlined />} title="High-impact commercial changes are guarded" description="Catalogue, support and addon mutations require an interactive superadmin session. Provider changes additionally require recent reauthentication; credentials remain write-only." style={{ marginBottom: 16 }} />
             <StatStrip items={stats} size={isMobile ? 'compact' : 'default'} className="commercial-stats" />
             <div className="phoenix-rise phoenix-rise-3" style={{ marginTop: 16 }}><Tabs items={tabs} /></div>
           </Layout.Content>
@@ -736,7 +736,7 @@ export default function CommercialPage() {
         width={680}
         destroyOnHidden
       >
-        <Alert type="info" showIcon message="Order snapshots are immutable" description="Editing this product updates only future purchases. A product must reference a reviewed template with at least one inbound." style={{ marginBottom: 16 }} />
+        <Alert type="info" showIcon title="Order snapshots are immutable" description="Editing this product updates only future purchases. A product must reference a reviewed template with at least one inbound." style={{ marginBottom: 16 }} />
         <Form<ProductForm> form={productForm} layout="vertical" onFinish={(values) => { void saveProduct(values); }} requiredMark="optional">
           <Row gutter={16}>
             <Col xs={24} sm={12}><Form.Item name="name" label="Customer-facing name" rules={[{ required: true, max: 128 }]}><Input autoFocus /></Form.Item></Col>
@@ -765,7 +765,7 @@ export default function CommercialPage() {
         width={640}
         destroyOnHidden
       >
-        <Alert type="warning" showIcon icon={<LockOutlined />} message="Write-only credentials" description="Existing passwords, tokens and credentials cannot be read back. Re-enter the required credentials before saving, including when changing only the enabled state." style={{ marginBottom: 16 }} />
+        <Alert type="warning" showIcon icon={<LockOutlined />} title="Write-only credentials" description="Existing passwords, tokens and credentials cannot be read back. Re-enter the required credentials before saving, including when changing only the enabled state." style={{ marginBottom: 16 }} />
         <Form<ProviderForm> form={providerForm} layout="vertical" onFinish={(values) => { void saveProvider(values); }} requiredMark="optional">
           <Form.Item name="enabled" label="Delivery state" valuePropName="checked"><Switch checkedChildren="Enabled" unCheckedChildren="Disabled" /></Form.Item>
           {editingProvider?.channel === 'email' && <>
@@ -799,7 +799,7 @@ export default function CommercialPage() {
         onOk={() => { void publisherForm.submit(); }}
         destroyOnHidden
       >
-        <Alert type="info" showIcon icon={<KeyOutlined />} message="Public key only" description="Paste a base64 Ed25519 public key. The panel never accepts or stores a private signing key." style={{ marginBottom: 16 }} />
+        <Alert type="info" showIcon icon={<KeyOutlined />} title="Public key only" description="Paste a base64 Ed25519 public key. The panel never accepts or stores a private signing key." style={{ marginBottom: 16 }} />
         <Form<PublisherForm> form={publisherForm} layout="vertical" onFinish={(values) => { void savePublisher(values); }}>
           <Form.Item name="name" label="Publisher name" rules={[{ required: true, max: 128 }]}><Input autoFocus /></Form.Item>
           <Form.Item name="keyId" label="Stable key ID" extra="Lowercase letters, numbers and hyphens." rules={[{ required: true, pattern: /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/, message: 'Use lowercase letters, numbers and hyphens.' }]}><Input /></Form.Item>
@@ -817,7 +817,7 @@ export default function CommercialPage() {
         width={720}
         destroyOnHidden
       >
-        <Alert type="warning" showIcon icon={<CodeOutlined />} message="No marketplace code is executed" description="Manifest capabilities are restricted to customer-portal-widget, notification-template and shop-catalog-decoration. Do not paste scripts, URLs, artifacts or private keys; they are not part of this model." style={{ marginBottom: 16 }} />
+        <Alert type="warning" showIcon icon={<CodeOutlined />} title="No marketplace code is executed" description="Manifest capabilities are restricted to customer-portal-widget, notification-template and shop-catalog-decoration. Do not paste scripts, URLs, artifacts or private keys; they are not part of this model." style={{ marginBottom: 16 }} />
         <Form<ReleaseForm> form={releaseForm} layout="vertical" onFinish={(values) => { void saveRelease(values); }} initialValues={{ manifest: '{\n  "key": "",\n  "version": "",\n  "title": "",\n  "capabilities": []\n}' }}>
           <Form.Item name="publisherId" label="Approved publisher" rules={[{ required: true }]}><Select placeholder="Choose approved publisher" options={(publishersQuery.data || []).filter((publisher) => publisher.enabled).map((publisher) => ({ value: publisher.id, label: `${publisher.name} · ${publisher.keyId}` }))} /></Form.Item>
           <Form.Item name="manifest" label="Signed JSON manifest" extra="The signer must sign the canonical manifest accepted by the publisher’s release process." rules={[{ required: true, max: 16384 }]}><Input.TextArea rows={8} className="phoenix-mono-sm" /></Form.Item>
@@ -833,10 +833,10 @@ export default function CommercialPage() {
         width={760}
         destroyOnHidden
       >
-        {supportDetailQuery.isLoading ? <div style={{ textAlign: 'center', padding: 32 }}><Spin /></div> : supportDetailQuery.isError ? <Result status="error" title="Thread unavailable" subTitle={(supportDetailQuery.error as Error).message} extra={<Button onClick={() => supportDetailQuery.refetch()}>Retry</Button>} /> : supportThread ? <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        {supportDetailQuery.isLoading ? <div style={{ textAlign: 'center', padding: 32 }}><Spin /></div> : supportDetailQuery.isError ? <Result status="error" title="Thread unavailable" subTitle={(supportDetailQuery.error as Error).message} extra={<Button onClick={() => supportDetailQuery.refetch()}>Retry</Button>} /> : supportThread ? <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           <Descriptions size="small" column={isMobile ? 1 : 2} bordered><Descriptions.Item label="Subject">{supportThread.ticket.subject}</Descriptions.Item><Descriptions.Item label="Customer account">#{supportThread.ticket.customerAccountId}</Descriptions.Item><Descriptions.Item label="Status"><Tag color={statusColor(supportThread.ticket.status)}>{humanize(supportThread.ticket.status)}</Tag></Descriptions.Item><Descriptions.Item label="Updated">{formatTime(supportThread.ticket.updatedAt)}</Descriptions.Item></Descriptions>
           <Card size="small" title="Conversation" bodyStyle={{ maxHeight: 310, overflowY: 'auto' }}>
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>{supportThread.messages.length ? supportThread.messages.map((entry) => <Card key={entry.id} size="small" type="inner" title={<Space><Tag color={entry.senderRole === 'admin' ? 'blue' : 'gold'}>{entry.senderRole === 'admin' ? 'Panel operator' : 'Customer'}</Tag><Typography.Text type="secondary">{formatTime(entry.createdAt)}</Typography.Text></Space>}><Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{entry.message}</Typography.Paragraph></Card>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No messages in this thread." />}</Space>
+            <Space orientation="vertical" size={12} style={{ width: '100%' }}>{supportThread.messages.length ? supportThread.messages.map((entry) => <Card key={entry.id} size="small" type="inner" title={<Space><Tag color={entry.senderRole === 'admin' ? 'blue' : 'gold'}>{entry.senderRole === 'admin' ? 'Panel operator' : 'Customer'}</Tag><Typography.Text type="secondary">{formatTime(entry.createdAt)}</Typography.Text></Space>}><Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{entry.message}</Typography.Paragraph></Card>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No messages in this thread." />}</Space>
           </Card>
           {supportThread.ticket.status !== 'closed' && <Form<SupportReplyForm> form={supportReplyForm} layout="vertical" onFinish={(values) => { if (!selectedTicket) return; void runAction(() => postData(`/panel/api/commercial/support/${selectedTicket.id}/reply`, { message: values.message.trim() }), 'Reply saved and a generic Portal notification was queued.', [commercialKeys.support, ['commercial', 'support', selectedTicket.id]]).then((saved) => { if (saved) { supportReplyForm.resetFields(); void supportDetailQuery.refetch(); } }); }}>
             <Form.Item name="message" label="Reply to customer" extra="The full reply stays in the secure Portal thread; notifications contain only a generic alert." rules={[{ required: true, whitespace: true, max: 4096 }]}><Input.TextArea rows={4} maxLength={4096} showCount /></Form.Item>

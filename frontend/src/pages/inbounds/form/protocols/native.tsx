@@ -151,7 +151,7 @@ export default function NativeFields({ protocol }: { protocol: 'anytls' | 'naive
           <Alert
             type="info"
             showIcon
-            message="ShadowTLS profiles are delivered through the sing-box subscription"
+            title="ShadowTLS profiles are delivered through the sing-box subscription"
             description="A standalone ShadowTLS URI does not include the required encrypted Shadowsocks payload, so PHOENIX intentionally does not publish one."
             className="mb-12"
           />

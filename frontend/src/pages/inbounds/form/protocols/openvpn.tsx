@@ -17,7 +17,7 @@ export default function OpenvpnFields() {
       <Alert
         type="info"
         showIcon
-        message={t('pages.inbounds.form.openvpnDaemonHint')}
+        title={t('pages.inbounds.form.openvpnDaemonHint')}
         className="mb-12"
       />
       <Form.Item

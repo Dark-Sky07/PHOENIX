@@ -670,7 +670,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
               title={t('pages.settings.panelAutoRestartSchedule')}
               description={t('pages.settings.panelAutoRestartScheduleDesc')}
             >
-              <Space direction="vertical" size="small" style={{ width: '100%' }}>
+              <Space orientation="vertical" size="small" style={{ width: '100%' }}>
                 <Select
                   value={panelRestartIsPreset && !panelRestartCustomSelected ? panelRestartSchedule : 'custom'}
                   style={{ width: '100%' }}
@@ -835,7 +835,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
                   type="info"
                   showIcon
                   style={{ margin: '8px 0 12px' }}
-                  message={t(
+                  title={t(
                     'pages.settings.cloudBackupGdriveGuide',
                     'Google Drive Setup: (Method 1 - Recommended) Create a Google Cloud Service Account, enable Google Drive API, share your target Google Drive folder with the service account email, and paste the full JSON key below. (Method 2) Paste your OAuth2 Refresh Token below and enter your OAuth2 Client ID & Client Secret.',
                   )}

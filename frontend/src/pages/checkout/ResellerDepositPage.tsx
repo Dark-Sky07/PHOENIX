@@ -101,7 +101,7 @@ export default function ResellerDepositPage() {
           <Result status="success" icon={<CheckCircleOutlined />} title={t('pages.checkout.resellerDeposit.completed', 'Deposit received')} subTitle={t('pages.checkout.resellerDeposit.completedDesc', 'The reseller wallet has been credited. You can close this page.')} />
         ) : null}
         {info && !completed ? (
-          <Space direction="vertical" size="large" style={{ width: '100%' }}>
+          <Space orientation="vertical" size="large" style={{ width: '100%' }}>
             <div style={{ textAlign: 'center' }}>
               {info.brandLogo ? <img src={info.brandLogo} alt={info.brandName || info.resellerName} style={{ maxWidth: 160, maxHeight: 64, objectFit: 'contain' }} /> : <WalletOutlined style={{ fontSize: 30, color: info.brandColor || '#1677ff' }} />}
               <Typography.Title level={3} style={{ margin: '10px 0 4px', color: info.brandColor || undefined }}>{info.brandName || info.resellerName}</Typography.Title>
@@ -109,7 +109,7 @@ export default function ResellerDepositPage() {
             </div>
             {order ? (
               <Card size="small" type="inner" title={t('pages.checkout.resellerDeposit.order', 'Payment order')}>
-                <Space direction="vertical" style={{ width: '100%' }}>
+                <Space orientation="vertical" style={{ width: '100%' }}>
                   <Typography.Text>{t('pages.checkout.resellerDeposit.orderId', 'Order')}: <Typography.Text code copyable>{order.orderId}</Typography.Text></Typography.Text>
                   <Typography.Text strong>{formatMoney(order.amount, order.currency)}</Typography.Text>
                   <Typography.Text>{t('pages.checkout.resellerDeposit.status', 'Status')}: {statusQuery.data || t('pages.checkout.resellerDeposit.pending', 'pending')}</Typography.Text>

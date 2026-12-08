@@ -2,9 +2,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
-const outDir = path.resolve(__dirname, '../internal/web/dist');
+const outDir = path.resolve(import.meta.dirname, '../internal/web/dist');
 const BACKEND_TARGET = process.env.VITE_BACKEND_TARGET || 'http://localhost:2053';
 
 function resolveDBPath() {
@@ -12,12 +11,12 @@ function resolveDBPath() {
   if (envFolder) {
     const abs = path.isAbsolute(envFolder)
       ? envFolder
-      : path.resolve(__dirname, '..', envFolder);
+      : path.resolve(import.meta.dirname, '..', envFolder);
     return path.join(abs, 'x-ui.db');
   }
-  const repoSubDB = path.resolve(__dirname, '..', 'x-ui', 'x-ui.db');
+  const repoSubDB = path.resolve(import.meta.dirname, '..', 'x-ui', 'x-ui.db');
   if (fs.existsSync(repoSubDB)) return repoSubDB;
-  const repoDB = path.resolve(__dirname, '..', 'x-ui.db');
+  const repoDB = path.resolve(import.meta.dirname, '..', 'x-ui.db');
   if (fs.existsSync(repoDB)) return repoDB;
   return '/etc/x-ui/x-ui.db';
 }
@@ -25,8 +24,10 @@ function resolveDBPath() {
 const PANEL_API_PREFIXES = ['panel/api/', 'panel/csrf-token'];
 
 let cachedBasePath = '/';
+let DatabaseSync;
 
 function readBasePathFromDB() {
+  if (!DatabaseSync) return '/';
   const dbPath = resolveDBPath();
   let db;
   try {
@@ -55,7 +56,7 @@ function refreshBasePath() {
 function readPanelVersion() {
   for (const rel of [['..', 'config', 'version'], ['..', 'internal', 'config', 'version']]) {
     try {
-      return fs.readFileSync(path.resolve(__dirname, ...rel), 'utf8').trim();
+      return fs.readFileSync(path.resolve(import.meta.dirname, ...rel), 'utf8').trim();
     } catch (_e) {
       // try the next location
     }
@@ -91,7 +92,7 @@ const ES_TOOLKIT_SHIM_PREFIX = '\0es-toolkit-compat:';
 
 function findEsToolkitCompatMjs(name) {
   for (const sub of ES_TOOLKIT_COMPAT_DIRS) {
-    const candidate = path.resolve(__dirname, 'node_modules/es-toolkit/dist/compat', sub, `${name}.mjs`);
+    const candidate = path.resolve(import.meta.dirname, 'node_modules/es-toolkit/dist/compat', sub, `${name}.mjs`);
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
@@ -221,14 +222,20 @@ function previewMockPlugin() {
   };
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(async ({ mode, command }) => {
+  // SQLite is only needed by the local dev-server proxy to discover the panel
+  // base path. Loading Node's experimental sqlite module during production
+  // builds serves no purpose and emits a warning, so defer it to `vite serve`.
+  if (command === 'serve') {
+    ({ DatabaseSync } = await import('node:sqlite'));
+  }
   const isPreview = mode === 'preview';
   return {
     plugins: [esToolkitCompatEsmResolver(), react(), isPreview ? previewMockPlugin() : injectBasePathPlugin()],
     base: isPreview ? PREVIEW_BASE : '/',
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, 'src'),
+        '@': path.resolve(import.meta.dirname, 'src'),
       },
     },
     optimizeDeps: {
@@ -254,16 +261,16 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      outDir: isPreview ? path.resolve(__dirname, 'preview-dist') : outDir,
+      outDir: isPreview ? path.resolve(import.meta.dirname, 'preview-dist') : outDir,
       emptyOutDir: true,
       sourcemap: !isPreview,
       target: 'es2020',
       chunkSizeWarningLimit: 1500,
       rollupOptions: {
         input: {
-          index: path.resolve(__dirname, 'index.html'),
-          login: path.resolve(__dirname, 'login.html'),
-          subpage: path.resolve(__dirname, 'subpage.html'),
+          index: path.resolve(import.meta.dirname, 'index.html'),
+          login: path.resolve(import.meta.dirname, 'login.html'),
+          subpage: path.resolve(import.meta.dirname, 'subpage.html'),
         },
         output: {
           manualChunks(id) {

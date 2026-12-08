@@ -90,13 +90,13 @@ export default function WindscribeModal({
           Add outbound
         </Button>,
       ]}
-      destroyOnClose
+      destroyOnHidden
     >
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <Alert
           type="info"
           showIcon
-          message="The private key is parsed locally and is never included in logs or import reports."
+          title="The private key is parsed locally and is never included in logs or import reports."
         />
         <Dragger
           accept=".conf,.txt"
@@ -113,7 +113,7 @@ export default function WindscribeModal({
           <p className="ant-upload-text">Click or drag a Windscribe WireGuard profile here</p>
           <p className="ant-upload-hint">Supports IPv4/IPv6 addresses, DNS, multiple peers, endpoints and keepalive.</p>
         </Dragger>
-        {error && <Alert type="error" showIcon message={error} />}
+        {error && <Alert type="error" showIcon title={error} />}
         {parsed && (
           <>
             <Input
