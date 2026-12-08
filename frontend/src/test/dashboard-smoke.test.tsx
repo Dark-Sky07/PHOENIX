@@ -411,6 +411,22 @@ describe('smoke: redesigned pages', () => {
     expect(realErrors, JSON.stringify(realErrors.map((a) => String(a[0]).slice(0, 300)))).toEqual([]);
   });
 
+  it('uses compact group cards on a mobile viewport', async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      const { default: GroupsPage } = await import('@/pages/groups/GroupsPage');
+      const { container } = wrap(<GroupsPage />);
+      await waitFor(() => expect(container.querySelectorAll('.group-card')).toHaveLength(2));
+      expect(container.querySelector('.ant-table-wrapper')).toBeNull();
+      expect(screen.getAllByLabelText('Actions')).toHaveLength(2);
+      const realErrors = errors.filter(isRealError);
+      expect(realErrors, JSON.stringify(realErrors.map((a) => String(a[0]).slice(0, 300)))).toEqual([]);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
   it('renders the nodes page without runtime errors', async () => {
     const { default: NodesPage } = await import('@/pages/nodes/NodesPage');
     const { container } = wrap(<NodesPage />);

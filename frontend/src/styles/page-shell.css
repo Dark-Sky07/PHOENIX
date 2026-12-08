@@ -1,6 +1,22 @@
 /* Page shells. The ambient background is painted once on <body> (see
    theme.css), so every page wrapper stays transparent and simply lays out the
    sidebar + content column. */
+
+/* Flex children otherwise keep their intrinsic width. This is most visible on
+   narrow screens when a long email, a table, or a code sample is present. Keep
+   overflow local to its own control instead of allowing it to widen the page. */
+html,
+body,
+#app {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ant-layout,
+.content-shell,
+.content-area {
+  min-width: 0;
+}
 .index-page,
 .clients-page,
 .inbounds-page,
@@ -9,6 +25,7 @@
 .nodes-page,
 .groups-page,
 .fleet-page,
+.resellers-page,
 .api-docs-page {
   --bg-page: transparent;
   --bg-card: var(--phoenix-surface);
@@ -42,6 +59,7 @@
 .nodes-page .content-shell,
 .fleet-page .content-shell,
 .groups-page .content-shell,
+.resellers-page .content-shell,
 .api-docs-page .content-shell {
   background: transparent;
 }
@@ -53,7 +71,8 @@
 .settings-page .content-area,
 .nodes-page .content-area,
 .fleet-page .content-area,
-.groups-page .content-area {
+.groups-page .content-area,
+.resellers-page .content-area {
   width: 100%;
   max-width: 1520px;
   margin: 0 auto;
@@ -68,12 +87,19 @@
   .settings-page .content-area,
   .nodes-page .content-area,
   .fleet-page .content-area,
-  .groups-page .content-area {
+  .groups-page .content-area,
+  .resellers-page .content-area {
     padding: 20px 16px 32px;
   }
 }
 
 @media (max-width: 768px) {
+  body {
+    /* Tables and code editors scroll inside their own surface. Never let one
+       long value create a document-wide horizontal pan on a phone. */
+    overflow-x: hidden;
+  }
+
   .index-page .content-area,
   .clients-page .content-area,
   .inbounds-page .content-area,
@@ -81,9 +107,63 @@
   .settings-page .content-area,
   .nodes-page .content-area,
   .fleet-page .content-area,
-  .groups-page .content-area {
-    padding: 12px 10px 28px;
-    padding-top: 64px;
+  .groups-page .content-area,
+  .resellers-page .content-area {
+    padding: calc(64px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  .content-area > * {
+    min-width: 0;
+  }
+
+  /* Several secondary/admin views necessarily retain data tables. Give each
+     table a contained, touch-scrollable viewport instead of squeezing every
+     column until the page itself overflows. Primary client/inbound/node pages
+     still render their dedicated mobile cards. */
+  .ant-table-wrapper .ant-table-container {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ant-table-wrapper .ant-table-container > .ant-table-content {
+    min-width: max-content;
+  }
+
+  .ant-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .ant-pagination .ant-pagination-options {
+    margin-inline-start: 0;
+  }
+
+  .ant-form-inline {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .ant-form-inline .ant-form-item,
+  .ant-form-inline > .ant-btn {
+    width: 100%;
+    margin-inline-end: 0;
+  }
+
+  .ant-form-inline .ant-form-item .ant-select,
+  .ant-form-inline .ant-form-item .ant-input,
+  .ant-form-inline .ant-form-item .ant-input-affix-wrapper {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .ant-btn:not(.ant-btn-sm),
+  .ant-select-single:not(.ant-select-sm) .ant-select-selector,
+  .ant-picker:not(.ant-picker-small) {
+    min-height: 38px;
   }
 }
 
