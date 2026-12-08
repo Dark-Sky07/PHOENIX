@@ -8,11 +8,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"math"
 	"os"
-	"path"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,11 +99,11 @@ func isConcurrentSchemaChangeErr(err error) bool {
 	return false
 }
 
-func initModels() error {
-	if err := dropLegacyResellerInboundUniqueIndex(); err != nil {
-		return err
-	}
-	models := []any{
+// persistentModels is the complete, dependency-aware inventory of durable
+// tables. Schema initialization and SQLite/PostgreSQL migration share it so a
+// new feature table cannot be silently omitted from a database transfer.
+func persistentModels() []any {
+	return []any{
 		&model.User{},
 		&model.Inbound{},
 		&model.OutboundTraffics{},
@@ -122,7 +124,6 @@ func initModels() error {
 		&model.FleetAgentTunnelStatus{},
 		&model.ManagedTunnel{},
 		&model.ApiToken{},
-		&model.InitialSetup{},
 		&model.LoginProtection{},
 		&model.UserSession{},
 		&model.RecoveryCode{},
@@ -183,6 +184,13 @@ func initModels() error {
 		&model.CustomerSupportTicket{},
 		&model.CustomerSupportMessage{},
 	}
+}
+
+func initModels() error {
+	if err := dropLegacyResellerInboundUniqueIndex(); err != nil {
+		return err
+	}
+	models := persistentModels()
 	for _, mdl := range models {
 		var migrateErr error
 		for attempt := 0; ; attempt++ {
@@ -360,10 +368,11 @@ func isIgnorableDuplicateColumnErr(err error, mdl any) bool {
 	return false
 }
 
-// initUser intentionally leaves a fresh panel without an account. The web
-// bootstrap service creates the first superadmin through a short-lived,
-// one-time setup link. Existing installations already have users and are not
-// modified by this behavior.
+// initUser intentionally leaves a fresh panel without an account. The
+// official installer creates generated credentials through the local CLI before
+// the service is exposed; this package must never reintroduce shared defaults
+// or an unauthenticated browser setup route. Existing installations already
+// have users and are not modified by this behavior.
 func initUser() error { return nil }
 
 // runSeeders migrates user passwords to bcrypt and records seeder execution to prevent re-running.
@@ -875,6 +884,57 @@ func isTableEmpty(tableName string) (bool, error) {
 	return count == 0, err
 }
 
+// unsafeSQLiteParent reports a shared/system directory that can never be
+// treated as a dedicated database parent. In particular, do not chmod /tmp,
+// /etc, or /var/lib just because an operator accidentally points the database
+// file directly at one of them.
+func unsafeSQLiteParent(dir string) bool {
+	clean := filepath.Clean(dir)
+	if clean == filepath.Clean(os.TempDir()) {
+		return true
+	}
+	if volume := filepath.VolumeName(clean); clean == volume+string(filepath.Separator) {
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		switch clean {
+		case "/etc", "/var", "/var/lib", "/usr", "/usr/local", "/opt", "/home", "/root", "/run":
+			return true
+		}
+	}
+	return false
+}
+
+// ensureSQLiteDatabaseDir creates the SQLite parent with owner-only access and
+// narrows an older dedicated directory that was created by releases using
+// 0755. The directory gate also protects SQLite's WAL/SHM sidecars, which are
+// created by SQLite independently of the main database file. Shared paths are
+// rejected rather than chmodded: they are not a safe location for a database.
+func ensureSQLiteDatabaseDir(dbPath string) error {
+	dir := filepath.Dir(dbPath)
+	if dir == "." {
+		// A relative developer/test database has no dedicated directory to
+		// secure. Never chmod the caller's current working directory.
+		return nil
+	}
+	if unsafeSQLiteParent(dir) {
+		return fmt.Errorf("SQLite database parent %q must be a dedicated directory", dir)
+	}
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("SQLite database parent %q is not a directory", dir)
+		}
+		if info.Mode()&os.ModeSticky != 0 || info.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("SQLite database parent %q is shared or writable by group/others", dir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	} else if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0700)
+}
+
 // InitDB sets up the database connection, migrates models, and runs seeders.
 // When XUI_DB_TYPE=postgres, dbPath is ignored and XUI_DB_DSN is used instead.
 func InitDB(dbPath string) error {
@@ -906,8 +966,7 @@ func InitDB(dbPath string) error {
 			return err
 		}
 	default:
-		dir := path.Dir(dbPath)
-		if err = os.MkdirAll(dir, 0755); err != nil {
+		if err = ensureSQLiteDatabaseDir(dbPath); err != nil {
 			return err
 		}
 		dsn := dbPath + "?_journal_mode=WAL&_busy_timeout=10000&_synchronous=NORMAL&_txlock=immediate"

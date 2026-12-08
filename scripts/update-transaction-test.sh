@@ -35,6 +35,18 @@ require('pg_restore --clean --if-exists')
 require('for suffix in "" "-wal" "-shm" "-journal"; do')
 require("update_db_snapshot_ready=0")
 
+# Release archives and the freshly staged Xray-core must pass companion
+# SHA-256 verification before tar/unzip sees their contents.
+require("verify_sha256_file() {")
+require("extract_xray_sha256() {")
+require('digest_url="${archive_url}.dgst"')
+require('if ! verify_sha256_file "$expected_hash" "$xray_update_archive"; then')
+require('checksum_name="${archive_name}.sha256"')
+require('release_archive_sha256 "$checksum_file" "$archive_name"')
+require('if ! verify_sha256_file "$expected_hash" "$panel_update_archive"; then')
+require("valid_phoenix_release_tag() {")
+require("--proto '=https' --proto-redir '=https' --tlsv1.2")
+
 # The old service is stopped before the snapshot, its live tree is only moved
 # after CWD/process quiescence, and the candidate is started only after its
 # migration. A maintenance barrier spans the entire exposed replacement window.
@@ -98,6 +110,12 @@ for raw in sys.argv[1:]:
     require = lambda needle: (_ for _ in ()).throw(SystemExit(f"{name}: missing runtime prerequisite guard: {needle}")) if needle not in text else None
     require("verify_runtime_prerequisites() {")
     require("if ! install_base; then")
+    require("verify_panel_release_archive() {")
+    require("release_archive_sha256() {")
+    require("extract_xray_sha256() {")
+    require('digest_url="${archive_url}.dgst"')
+    require('if ! verify_sha256_file "$expected_hash" "$xray_install_archive"; then')
+    require('if ! verify_panel_release_archive "$archive_path" "$tag_version"; then')
     require("if ! verify_runtime_prerequisites; then")
     require("local required_commands=(bash curl tar unzip openssl socat crontab ip ss sysctl modprobe sha256sum mktemp find grep sed awk python3 sudo)")
     require("python3 sudo")
@@ -166,8 +184,10 @@ for raw in sys.argv[1:]:
     text = Path(raw).read_text()
     name = Path(raw).name
     for needle in (
+        "phoenix_valid_release_tag() {",
         "phoenix_run_updater() {",
         'raw.githubusercontent.com/${repo}/${tag}/update.sh',
+        "--proto '=https' --proto-redir '=https' --tlsv1.2",
         "env PHOENIX_TAG=\"${tag}\" bash \"${tmp}\"",
         "if phoenix_run_updater; then",
     ):

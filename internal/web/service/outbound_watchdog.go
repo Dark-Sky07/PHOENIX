@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
+	"github.com/Dark-Sky07/phoenix/internal/util/netproxy"
 	"github.com/Dark-Sky07/phoenix/internal/web/service/outbound"
 )
 
@@ -227,6 +230,23 @@ func (s *OutboundWatchdogService) CheckAndFailover(force bool) (*OutboundWatchdo
 	return s.Status(), nil
 }
 
+// newTelegramNotificationHTTPClient is deliberately direct: watchdog messages
+// include the bot token in the request path, so ambient HTTP_PROXY settings
+// must not receive them. Telegram is a fixed official endpoint, not an
+// administrator-supplied delivery URL; redirects are never useful here.
+func newTelegramNotificationHTTPClient() *http.Client {
+	client, err := netproxy.NewHTTPClient("", 8*time.Second)
+	if err != nil {
+		// The empty-proxy branch cannot currently fail, but retain a safe direct
+		// fallback if that implementation ever gains validation.
+		client = NewSafePublicHTTPClient(8 * time.Second)
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return client
+}
+
 func (s *OutboundWatchdogService) notifyFailover(fromTag, toTag string, r outbound.TestOutboundResult) {
 	geo := ""
 	if r.CountryCode != "" || r.EgressIP != "" {
@@ -246,19 +266,38 @@ func (s *OutboundWatchdogService) notifyFailover(fromTag, toTag string, r outbou
 	tgToken, _ := s.settingService.GetTgBotToken()
 	tgChats, _ := s.settingService.GetTgBotChatId()
 	if tgEnabled && strings.TrimSpace(tgToken) != "" && strings.TrimSpace(tgChats) != "" {
-		client := &http.Client{Timeout: 8 * time.Second}
+		client := newTelegramNotificationHTTPClient()
+		endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", strings.TrimSpace(tgToken))
 		for _, rawChat := range strings.Split(tgChats, ",") {
 			chatID := strings.TrimSpace(rawChat)
 			if chatID == "" {
 				continue
 			}
-			body, _ := json.Marshal(map[string]any{
+			if _, err := strconv.ParseInt(chatID, 10, 64); err != nil {
+				logger.Warningf("outbound watchdog: ignoring invalid Telegram chat ID: %v", err)
+				continue
+			}
+			body, err := json.Marshal(map[string]any{
 				"chat_id": chatID,
 				"text":    msg,
 			})
-			u := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", strings.TrimSpace(tgToken))
-			if resp, err := client.Post(u, "application/json", bytes.NewReader(body)); err == nil {
-				resp.Body.Close()
+			if err != nil {
+				continue
+			}
+			req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+			if err != nil {
+				continue
+			}
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				logger.Warningf("outbound watchdog: Telegram failover notification failed: %v", err)
+				continue
+			}
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
+			_ = resp.Body.Close()
+			if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+				logger.Warningf("outbound watchdog: Telegram failover notification returned HTTP %d", resp.StatusCode)
 			}
 		}
 	}

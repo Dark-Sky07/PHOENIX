@@ -143,24 +143,28 @@ if [[ $EUID -eq 0 && -f "$0" && ! -f /usr/bin/phoenix ]]; then
     cp -f "$0" /usr/bin/phoenix 2> /dev/null && chmod +x /usr/bin/phoenix 2> /dev/null || true
 fi
 
+phoenix_valid_release_tag() {
+    [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]]
+}
+
 phoenix_latest_tag() {
     local repo="${PHOENIX_REPO}" tag
-    tag="${PHOENIX_TAG:-$(curl -4fsSL "https://api.github.com/repos/${repo}/releases/latest" 2> /dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')}"
-    [[ -n "${tag}" ]] || return 1
+    tag="${PHOENIX_TAG:-$(curl -4fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "https://api.github.com/repos/${repo}/releases/latest" 2> /dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')}"
+    phoenix_valid_release_tag "${tag}" || return 1
     printf '%s\n' "${tag}"
 }
 
 phoenix_run_installer() {
     local repo="${PHOENIX_REPO}" tag tmp rc
     tag="${1:-$(phoenix_latest_tag)}"
-    if [[ -z "${tag}" ]]; then
-        LOGE "Could not determine the latest PHOENIX release tag."
+    if ! phoenix_valid_release_tag "${tag}"; then
+        LOGE "Could not determine a valid PHOENIX release tag."
         return 1
     fi
     tmp="$(mktemp /tmp/phoenix-install.XXXXXX.sh)" || return 1
-    if ! curl -4fLRsS -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install-phoenix.sh"; then
+    if ! curl -4fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install-phoenix.sh"; then
         # Older tags shipped the installer as install.sh.
-        if ! curl -4fLRsS -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install.sh"; then
+        if ! curl -4fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install.sh"; then
             rm -f "${tmp}"
             LOGE "Could not download the PHOENIX ${tag} installer."
             return 1
@@ -178,12 +182,12 @@ phoenix_run_installer() {
 phoenix_run_updater() {
     local repo="${PHOENIX_REPO}" tag tmp rc
     tag="${1:-$(phoenix_latest_tag)}"
-    if [[ -z "${tag}" ]]; then
-        LOGE "Could not determine the latest PHOENIX release tag."
+    if ! phoenix_valid_release_tag "${tag}"; then
+        LOGE "Could not determine a valid PHOENIX release tag."
         return 1
     fi
     tmp="$(mktemp /tmp/phoenix-update.XXXXXX.sh)" || return 1
-    if ! curl -4fLRsS -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/update.sh"; then
+    if ! curl -4fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/update.sh"; then
         rm -f "${tmp}"
         LOGE "Could not download the transactional PHOENIX ${tag} updater."
         return 1
@@ -198,10 +202,11 @@ phoenix_run_updater() {
 # ship it as phoenix.sh; older tags only have x-ui.sh.
 update_release_script() {
     local repo="$1" tag="$2"
-    if curl -fLRsS -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/phoenix.sh"; then
+    phoenix_valid_release_tag "$tag" || return 1
+    if curl -fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/phoenix.sh"; then
         return 0
     fi
-    curl -fLRsS -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/x-ui.sh"
+    curl -fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/x-ui.sh"
 }
 
 install() {
@@ -1420,33 +1425,63 @@ delete_ports() {
     fi
 }
 
+download_verified_geofile() {
+    local source_url="$1" destination="$2" expected_sha256="$3" temporary
+    temporary="$(mktemp "$(dirname "$destination")/.$(basename "$destination").XXXXXX")" || return 1
+    if ! curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$temporary" "$source_url" || \
+       ! printf '%s  %s\n' "$expected_sha256" "$temporary" | sha256sum -c --status -; then
+        rm -f "$temporary"
+        return 1
+    fi
+    chmod 0644 "$temporary" && mv -f "$temporary" "$destination"
+}
+
+# Rule data is parsed by Xray, so it is pinned to immutable release assets and
+# verified before it replaces the active file. Refreshing a pin is a reviewed
+# panel update, never a mutable `latest` download from the management menu.
 update_all_geofiles() {
-    update_geofiles "main"
-    update_geofiles "IR"
-    update_geofiles "RU"
+    local staging_dir result=0
+    staging_dir="$(mktemp -d "${xui_folder}/bin/.geofiles.XXXXXX")" || return 1
+
+    # Stage and verify every file before replacing any live rule data. A failed
+    # "All" update therefore preserves a consistent previous rule-data set.
+    download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geoip.dat" "${staging_dir}/geoip.dat" "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0" && \
+    download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat" "${staging_dir}/geosite.dat" "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784" && \
+    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geoip.dat" "${staging_dir}/geoip_IR.dat" "3576c9fcc8a87648db3a5696a720eb2ac0bb1ed7dd30d21f1b9e0859d29505eb" && \
+    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geosite.dat" "${staging_dir}/geosite_IR.dat" "f0d739d7c4f533aadb1348696523ab3ad04de802654a59ac4839bcf145db5b00" && \
+    download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat" "${staging_dir}/geoip_RU.dat" "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e" && \
+    download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geosite.dat" "${staging_dir}/geosite_RU.dat" "f3990c612876f94f79b58a0d08d73643a150909950f923046285fc68429f9ffc" || result=1
+
+    if [ "$result" -eq 0 ]; then
+        for file in geoip.dat geosite.dat geoip_IR.dat geosite_IR.dat geoip_RU.dat geosite_RU.dat; do
+            if ! mv -f "${staging_dir}/${file}" "${xui_folder}/bin/${file}"; then
+                result=1
+                break
+            fi
+        done
+    fi
+    rm -rf "$staging_dir"
+    return "$result"
 }
 
 update_geofiles() {
     case "${1}" in
         "main")
-            dat_files=(geoip geosite)
-            dat_source="Loyalsoldier/v2ray-rules-dat"
+            download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geoip.dat" "${xui_folder}/bin/geoip.dat" "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0" && \
+            download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat" "${xui_folder}/bin/geosite.dat" "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784"
             ;;
         "IR")
-            dat_files=(geoip_IR geosite_IR)
-            dat_source="chocolate4u/Iran-v2ray-rules"
+            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geoip.dat" "${xui_folder}/bin/geoip_IR.dat" "3576c9fcc8a87648db3a5696a720eb2ac0bb1ed7dd30d21f1b9e0859d29505eb" && \
+            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geosite.dat" "${xui_folder}/bin/geosite_IR.dat" "f0d739d7c4f533aadb1348696523ab3ad04de802654a59ac4839bcf145db5b00"
             ;;
         "RU")
-            dat_files=(geoip_RU geosite_RU)
-            dat_source="runetfreedom/russia-v2ray-rules-dat"
+            download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat" "${xui_folder}/bin/geoip_RU.dat" "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e" && \
+            download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geosite.dat" "${xui_folder}/bin/geosite_RU.dat" "f3990c612876f94f79b58a0d08d73643a150909950f923046285fc68429f9ffc"
+            ;;
+        *)
+            return 1
             ;;
     esac
-    for dat in "${dat_files[@]}"; do
-        # Remove suffix for remote filename (e.g., geoip_IR -> geoip)
-        remote_file="${dat%%_*}"
-        curl -fLRo ${xui_folder}/bin/${dat}.dat -z ${xui_folder}/bin/${dat}.dat \
-            https://github.com/${dat_source}/releases/latest/download/${remote_file}.dat
-    done
 }
 
 update_geo() {
@@ -1462,24 +1497,36 @@ update_geo() {
             show_menu
             ;;
         1)
-            update_geofiles "main"
-            echo -e "${green}Loyalsoldier datasets have been updated successfully!${plain}"
-            restart
+            if update_geofiles "main"; then
+                echo -e "${green}Loyalsoldier datasets have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}Loyalsoldier dataset verification failed; existing files were kept.${plain}" >&2
+            fi
             ;;
         2)
-            update_geofiles "IR"
-            echo -e "${green}chocolate4u datasets have been updated successfully!${plain}"
-            restart
+            if update_geofiles "IR"; then
+                echo -e "${green}chocolate4u datasets have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}chocolate4u dataset verification failed; existing files were kept.${plain}" >&2
+            fi
             ;;
         3)
-            update_geofiles "RU"
-            echo -e "${green}runetfreedom datasets have been updated successfully!${plain}"
-            restart
+            if update_geofiles "RU"; then
+                echo -e "${green}runetfreedom datasets have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}runetfreedom dataset verification failed; existing files were kept.${plain}" >&2
+            fi
             ;;
         4)
-            update_all_geofiles
-            echo -e "${green}All geo files have been updated successfully!${plain}"
-            restart
+            if update_all_geofiles; then
+                echo -e "${green}All geo files have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}One or more dataset verifications failed; Xray was not restarted.${plain}" >&2
+            fi
             ;;
         *)
             echo -e "${red}Invalid option. Please select a valid number.${plain}\n"
@@ -1488,6 +1535,44 @@ update_geo() {
     esac
 
     before_show_menu
+}
+
+# acme.sh runs with root privileges when issuing and renewing certificates.
+# Fetch a pinned, checksummed source archive rather than executing a mutable
+# network response. Automatic self-upgrades are disabled so renewals continue
+# to run the reviewed version until PHOENIX pins a new checksum.
+PHOENIX_ACME_VERSION="3.1.7"
+PHOENIX_ACME_SHA256="1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+
+install_pinned_acme() {
+    local work_dir archive source_dir
+    work_dir="$(mktemp -d "${TMPDIR:-/tmp}/phoenix-acme.XXXXXX")" || return 1
+    archive="${work_dir}/acme.sh.tar.gz"
+    source_dir="${work_dir}/source"
+
+    if ! curl -4fL --retry 3 --connect-timeout 15 --proto '=https' --tlsv1.2 \
+        -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}"; then
+        echo -e "${red}Failed to download the pinned acme.sh archive.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! printf '%s  %s\n' "${PHOENIX_ACME_SHA256}" "${archive}" | sha256sum -c - >/dev/null 2>&1; then
+        echo -e "${red}The acme.sh archive checksum did not match.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! mkdir -p "${source_dir}" || ! tar -xzf "${archive}" -C "${source_dir}" --strip-components=1 || [[ ! -s "${source_dir}/acme.sh" ]]; then
+        echo -e "${red}Failed to prepare the verified acme.sh source.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! "${source_dir}/acme.sh" --install --auto-upgrade 0; then
+        echo -e "${red}Installation of acme.sh failed.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    rm -rf "${work_dir}"
+    return 0
 }
 
 install_acme() {
@@ -1500,7 +1585,7 @@ install_acme() {
     LOGI "Installing acme.sh..."
     cd ~ || return 1 # Ensure you can change to the home directory
 
-    curl -s https://get.acme.sh | sh
+    install_pinned_acme
     if [ $? -ne 0 ]; then
         LOGE "Installation of acme.sh failed."
         return 1

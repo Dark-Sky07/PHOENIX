@@ -28,6 +28,10 @@ import (
 
 var filenameRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-.]+$`)
 
+// Leave room for multipart headers and boundaries while keeping the uploaded
+// database payload itself bounded by service.MaxDatabaseImportBytes.
+const databaseImportMultipartOverhead int64 = 1 << 20
+
 // ServerController handles server management and status-related operations.
 type ServerController struct {
 	BaseController
@@ -470,9 +474,14 @@ func (a *ServerController) importDB(c *gin.Context) {
 	if !requireInteractiveSuperAdmin(c) {
 		return
 	}
-	file, _, err := c.Request.FormFile("db")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxDatabaseImportBytes+databaseImportMultipartOverhead)
+	file, header, err := c.Request.FormFile("db")
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.index.readDatabaseError"), err)
+		return
+	}
+	if header.Size > service.MaxDatabaseImportBytes {
+		jsonMsg(c, I18nWeb(c, "pages.index.readDatabaseError"), fmt.Errorf("database import exceeds %d MiB limit", service.MaxDatabaseImportBytes>>20))
 		return
 	}
 	defer file.Close()

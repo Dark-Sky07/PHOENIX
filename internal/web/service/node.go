@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -46,13 +47,29 @@ type HeartbeatPatch struct {
 
 type NodeService struct{}
 
+const (
+	nodeHTTPTimeout      = 15 * time.Second
+	nodeMaxResponseBytes = 1 << 20
+	nodeMaxHeaderBytes   = 64 << 10
+)
+
+func newNodeHTTPTransport(tlsConfig *tls.Config) *http.Transport {
+	return &http.Transport{
+		Proxy:                  nil,
+		MaxIdleConns:           64,
+		MaxIdleConnsPerHost:    4,
+		IdleConnTimeout:        60 * time.Second,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  10 * time.Second,
+		MaxResponseHeaderBytes: nodeMaxHeaderBytes,
+		DialContext:            netsafe.SSRFGuardedDialContext,
+		TLSClientConfig:        tlsConfig,
+	}
+}
+
 var nodeHTTPClient = &http.Client{
-	Transport: &http.Transport{
-		MaxIdleConns:        64,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     60 * time.Second,
-		DialContext:         netsafe.SSRFGuardedDialContext,
-	},
+	Timeout:   nodeHTTPTimeout,
+	Transport: newNodeHTTPTransport(nil),
 }
 
 // nodeHTTPClientFor returns the HTTP client used to reach a node, honoring its
@@ -92,13 +109,8 @@ func nodeHTTPClientFor(n *model.Node) (*http.Client, error) {
 		}
 	}
 	return &http.Client{
-		Transport: &http.Transport{
-			MaxIdleConns:        64,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     60 * time.Second,
-			DialContext:         netsafe.SSRFGuardedDialContext,
-			TLSClientConfig:     skipChainVerifyTLS,
-		},
+		Timeout:   nodeHTTPTimeout,
+		Transport: newNodeHTTPTransport(skipChainVerifyTLS),
 	}, nil
 }
 
@@ -158,10 +170,8 @@ func (s *NodeService) FetchCertFingerprint(ctx context.Context, n *model.Node) (
 	// before the pin exists (standard TOFU bootstrap).
 	unverifiedLeafTLS := &tls.Config{InsecureSkipVerify: true}
 	client := &http.Client{
-		Transport: &http.Transport{
-			DialContext:     netsafe.SSRFGuardedDialContext,
-			TLSClientConfig: unverifiedLeafTLS,
-		},
+		Timeout:   nodeHTTPTimeout,
+		Transport: newNodeHTTPTransport(unverifiedLeafTLS),
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -757,7 +767,17 @@ func (s *NodeService) Probe(ctx context.Context, n *model.Node) (HeartbeatPatch,
 			Uptime       uint64 `json:"uptime"`
 		} `json:"obj"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, nodeMaxResponseBytes+1))
+	if err != nil {
+		patch.LastError = "read response: " + err.Error()
+		return patch, err
+	}
+	if len(body) > nodeMaxResponseBytes {
+		err := common.NewError("remote panel status response exceeds 1 MiB limit")
+		patch.LastError = err.Error()
+		return patch, err
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
 		patch.LastError = "decode response: " + err.Error()
 		return patch, err
 	}

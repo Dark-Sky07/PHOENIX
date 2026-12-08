@@ -186,14 +186,17 @@ type AllSetting struct {
 type AllSettingView struct {
 	AllSetting
 
-	HasTgBotToken        bool `json:"hasTgBotToken"`
-	HasDiscordBotToken   bool `json:"hasDiscordBotToken"`
-	HasDiscordWebhookURL bool `json:"hasDiscordWebhookURL"`
-	HasTwoFactorToken    bool `json:"hasTwoFactorToken"`
-	HasLdapPassword      bool `json:"hasLdapPassword"`
-	HasApiToken          bool `json:"hasApiToken"`
-	HasWarpSecret        bool `json:"hasWarpSecret"`
-	HasNordSecret        bool `json:"hasNordSecret"`
+	HasTgBotToken                bool `json:"hasTgBotToken"`
+	HasDiscordBotToken           bool `json:"hasDiscordBotToken"`
+	HasDiscordWebhookURL         bool `json:"hasDiscordWebhookURL"`
+	HasTwoFactorToken            bool `json:"hasTwoFactorToken"`
+	HasLdapPassword              bool `json:"hasLdapPassword"`
+	HasApiToken                  bool `json:"hasApiToken"`
+	HasWarpSecret                bool `json:"hasWarpSecret"`
+	HasNordSecret                bool `json:"hasNordSecret"`
+	HasCloudBackupAccessKey      bool `json:"hasCloudBackupAccessKey"`
+	HasCloudBackupSecretKey      bool `json:"hasCloudBackupSecretKey"`
+	HasCloudBackupEndpointSecret bool `json:"hasCloudBackupEndpointSecret"`
 }
 
 // CheckValid validates all settings in the AllSetting struct, checking IP addresses, ports, SSL certificates, and other configuration values.

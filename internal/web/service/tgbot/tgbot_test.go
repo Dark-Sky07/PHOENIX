@@ -3,6 +3,7 @@ package tgbot
 import (
 	"io"
 	"net"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -93,11 +94,28 @@ func TestTgbotProxyDialerSelectsSOCKSForSocks5Scheme(t *testing.T) {
 	}
 }
 
-func TestTgbotProxyDialerNoneWhenEmpty(t *testing.T) {
+func TestSubscriptionClientUsesDirectBoundedTransport(t *testing.T) {
+	client := newSubscriptionHTTPClient()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport = %T, want *http.Transport", client.Transport)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("subscription client must not honor ambient proxy settings")
+	}
+	if transport.MaxResponseHeaderBytes != 64<<10 {
+		t.Fatalf("MaxResponseHeaderBytes = %d, want %d", transport.MaxResponseHeaderBytes, 64<<10)
+	}
+}
+
+func TestTgbotCustomAPIDialBlocksPrivateTargets(t *testing.T) {
 	tg := &Tgbot{}
+	// NewBot validates the URL before installing this guard; exercise the
+	// final connection-boundary rule independently of a live Telegram API.
 	client := tg.createRobustFastHTTPClient("")
-	if client.Dial != nil {
-		t.Fatal("Dial must be nil when no proxy is configured")
+	client.Dial = guardedPublicFastHTTPDial
+	if _, err := client.Dial("127.0.0.1:443"); err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("custom API dial to loopback must be blocked, got %v", err)
 	}
 }
 
@@ -161,19 +179,61 @@ func TestApproachingLimits(t *testing.T) {
 	}
 }
 
+func TestClientDraftsAreScopedToTheirAdministrator(t *testing.T) {
+	// A group chat has one chat ID but can contain several panel admins. Their
+	// multi-step client forms must remain private to the administrator who
+	// opened each form.
+	const groupChatID, firstActorID, secondActorID = int64(-101), int64(1001), int64(2002)
+	clearClientDraft(groupChatID, firstActorID)
+	clearClientDraft(groupChatID, secondActorID)
+	t.Cleanup(func() {
+		clearClientDraft(groupChatID, firstActorID)
+		clearClientDraft(groupChatID, secondActorID)
+	})
+
+	updateClientDraft(groupChatID, firstActorID, func(d *clientDraft) {
+		d.email = "first-client"
+		d.inboundID = 7
+		d.inboundIDs = []int{7, 8}
+	})
+	updateClientDraft(groupChatID, secondActorID, func(d *clientDraft) {
+		d.email = "second-client"
+		d.inboundID = 9
+		d.inboundIDs = []int{9}
+	})
+	updateClientDraft(groupChatID, firstActorID, func(d *clientDraft) { d.comment = "first comment" })
+
+	first := getClientDraft(groupChatID, firstActorID)
+	second := getClientDraft(groupChatID, secondActorID)
+	if first.email != "first-client" || first.comment != "first comment" || !reflect.DeepEqual(first.inboundIDs, []int{7, 8}) {
+		t.Fatalf("first chat draft = %#v", first)
+	}
+	if second.email != "second-client" || second.comment != "" || !reflect.DeepEqual(second.inboundIDs, []int{9}) {
+		t.Fatalf("second chat draft was contaminated: %#v", second)
+	}
+}
+
 func TestBroadcastDraftLifecycle(t *testing.T) {
 	const chat = int64(42)
 
-	if _, ok := takeBroadcastDraft(chat); ok {
+	if _, ok := takeBroadcastDraft(chat, chat); ok {
 		t.Fatal("no draft must exist initially")
 	}
-	setBroadcastDraft(chat, "hello all")
-	text, ok := takeBroadcastDraft(chat)
+	setBroadcastDraft(chat, chat, "hello all")
+	text, ok := takeBroadcastDraft(chat, chat)
 	if !ok || text != "hello all" {
 		t.Fatalf("takeBroadcastDraft = (%q, %v)", text, ok)
 	}
-	if _, ok := takeBroadcastDraft(chat); ok {
+	if _, ok := takeBroadcastDraft(chat, chat); ok {
 		t.Fatal("draft must be consumed exactly once")
+	}
+	setBroadcastDraft(chat, 1001, "first admin")
+	setBroadcastDraft(chat, 2002, "second admin")
+	if text, ok := takeBroadcastDraft(chat, 1001); !ok || text != "first admin" {
+		t.Fatalf("first admin broadcast draft = (%q, %v)", text, ok)
+	}
+	if text, ok := takeBroadcastDraft(chat, 2002); !ok || text != "second admin" {
+		t.Fatalf("second admin broadcast draft = (%q, %v)", text, ok)
 	}
 
 	if !tryStartBroadcast() {

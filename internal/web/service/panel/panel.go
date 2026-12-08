@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -41,11 +42,12 @@ type PanelUpdateInfo struct {
 const phoenixRepo = "Dark-Sky07/PHOENIX"
 
 const (
-	// panelUpdaterURL is the transactional updater used by the in-panel update
-	// action. It stages a tagged release and never removes the live install tree
-	// beneath a running panel (unlike the legacy installer path).
-	panelUpdaterURL      = "https://raw.githubusercontent.com/" + phoenixRepo + "/main/update.sh"
-	maxPanelUpdaterBytes = 2 << 20
+	// panelUpdaterURLBase is used with the version embedded in the running
+	// release. The in-panel privileged updater must never execute update.sh from
+	// the mutable main branch.
+	panelUpdaterURLBase          = "https://raw.githubusercontent.com/" + phoenixRepo + "/"
+	maxPanelUpdaterBytes         = 2 << 20
+	maxPanelReleaseMetadataBytes = 512 << 10
 
 	// panelUpdateInfoTTL caches the GitHub release lookup so multiple UI
 	// surfaces (dashboard card, sidebar badge, update modal) and frequent
@@ -54,6 +56,8 @@ const (
 )
 
 var (
+	panelReleaseTagPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
+
 	panelUpdateInfoMu        sync.Mutex
 	panelUpdateInfoCache     *PanelUpdateInfo
 	panelUpdateInfoFetchedAt time.Time
@@ -116,7 +120,11 @@ func (s *PanelService) StartUpdate() error {
 		return fmt.Errorf("bash is required to run the panel updater: %w", err)
 	}
 
-	scriptPath, err := downloadPanelUpdater()
+	updaterURL, err := panelUpdaterURLForVersion(config.GetVersion())
+	if err != nil {
+		return err
+	}
+	scriptPath, err := downloadPanelUpdater(updaterURL)
 	if err != nil {
 		return err
 	}
@@ -130,6 +138,7 @@ func (s *PanelService) StartUpdate() error {
 			"--unit", unitName,
 			"--setenv", "XUI_MAIN_FOLDER="+mainFolder,
 			"--setenv", "XUI_SERVICE="+serviceFolder,
+			"--setenv", "PHOENIX_REPO="+phoenixRepo,
 			bash, "-lc", updateScript,
 		)
 		out, err := cmd.CombinedOutput()
@@ -151,6 +160,10 @@ func (s *PanelService) StartUpdate() error {
 	cmd.Env = append(os.Environ(),
 		"XUI_MAIN_FOLDER="+mainFolder,
 		"XUI_SERVICE="+serviceFolder,
+		// The panel update endpoint is intentionally tied to the official
+		// project; do not let an ambient service environment redirect a root
+		// update to an arbitrary repository.
+		"PHOENIX_REPO="+phoenixRepo,
 	)
 	setDetachedProcess(cmd)
 	if err := cmd.Start(); err != nil {
@@ -164,9 +177,20 @@ func (s *PanelService) StartUpdate() error {
 	return nil
 }
 
-func downloadPanelUpdater() (string, error) {
+func panelUpdaterURLForVersion(version string) (string, error) {
+	tag := strings.TrimSpace(version)
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
+	}
+	if !panelReleaseTagPattern.MatchString(tag) {
+		return "", fmt.Errorf("running panel version %q cannot be used as a release tag", version)
+	}
+	return panelUpdaterURLBase + tag + "/update.sh", nil
+}
+
+func downloadPanelUpdater(updaterURL string) (string, error) {
 	client := (&service.SettingService{}).NewProxiedHTTPClient(15 * time.Second)
-	resp, err := client.Get(panelUpdaterURL)
+	resp, err := client.Get(updaterURL)
 	if err != nil {
 		return "", fmt.Errorf("download panel updater: %w", err)
 	}
@@ -217,8 +241,15 @@ func fetchLatestPanelVersion() (string, error) {
 		return "", fmt.Errorf("GitHub API returned status %d: %s", resp.StatusCode, resp.Status)
 	}
 
+	metadata, err := io.ReadAll(io.LimitReader(resp.Body, maxPanelReleaseMetadataBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read GitHub release metadata: %w", err)
+	}
+	if len(metadata) > maxPanelReleaseMetadataBytes {
+		return "", fmt.Errorf("GitHub release metadata exceeds %d KiB", maxPanelReleaseMetadataBytes>>10)
+	}
 	var releases []service.Release
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+	if err := json.Unmarshal(metadata, &releases); err != nil {
 		return "", err
 	}
 	if len(releases) == 0 || releases[0].TagName == "" {

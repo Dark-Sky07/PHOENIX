@@ -100,8 +100,10 @@ import sys
 
 process, main = (Path(path).read_text() for path in sys.argv[1:])
 for needle in (
+    "func xrayVersionOutput(binaryPath string) ([]byte, error) {",
+    'exec.CommandContext(ctx, binaryPath, "-version")',
+    "xrayVersionCommandTimeout = 10 * time.Second",
     "func ValidateBinary() error {",
-    'exec.Command(binaryPath, "-version")',
     "if err := ValidateBinary(); err != nil {",
 ):
     if needle not in process:

@@ -129,6 +129,39 @@ func newTestStack(t *testing.T, addr string) *stack.Stack {
 	return gstack
 }
 
+// reserveForwardPorts obtains distinct ports that are free for both forwarding
+// protocols before releasing them to the listener-under-test. Fixed high ports
+// make this package flaky when go test runs packages concurrently or a host
+// service happens to use one of them.
+func reserveForwardPorts(t *testing.T, count int) []int {
+	t.Helper()
+	type reservation struct {
+		tcp *net.TCPListener
+		udp *net.UDPConn
+	}
+	reservations := make([]reservation, 0, count)
+	for range count {
+		tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{Port: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := tcp.Addr().(*net.TCPAddr).Port
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+		if err != nil {
+			_ = tcp.Close()
+			t.Fatal(err)
+		}
+		reservations = append(reservations, reservation{tcp: tcp, udp: udp})
+	}
+	ports := make([]int, 0, count)
+	for _, r := range reservations {
+		ports = append(ports, r.tcp.Addr().(*net.TCPAddr).Port)
+		_ = r.udp.Close()
+		_ = r.tcp.Close()
+	}
+	return ports
+}
+
 func dialLoopback(t *testing.T, network string, port int) {
 	t.Helper()
 	conn, err := net.DialTimeout(network, fmt.Sprintf("127.0.0.1:%d", port), time.Second)
@@ -142,7 +175,7 @@ func TestPortForwardSetReconcileOpensAndClosesListeners(t *testing.T) {
 	gs := newTestStack(t, "10.211.0.1")
 	set := NewPortForwardSet(gs, 501)
 
-	const port = 58910
+	port := reserveForwardPorts(t, 1)[0]
 	inst := amneziawg.Instance{Peers: []amneziawg.Peer{
 		peerWithPortsAndIPs("a@x", fmt.Sprintf("%d", port), "10.211.0.2/32"),
 	}}
@@ -187,13 +220,13 @@ func TestPortForwardSetReconcileSurvivesPreBoundPort(t *testing.T) {
 	gs := newTestStack(t, "10.211.1.1")
 	set := NewPortForwardSet(gs, 502)
 
-	const collidingPort = 58911
-	const okPort = 58912
-	blocker, err := net.Listen("tcp", fmt.Sprintf(":%d", collidingPort))
+	blocker, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatalf("pre-bind test port: %v", err)
 	}
 	defer blocker.Close()
+	collidingPort := blocker.Addr().(*net.TCPAddr).Port
+	okPort := reserveForwardPorts(t, 1)[0]
 
 	inst := amneziawg.Instance{Peers: []amneziawg.Peer{
 		peerWithPortsAndIPs("a@x", fmt.Sprintf("%d,%d", collidingPort, okPort), "10.211.1.2/32"),
@@ -239,9 +272,8 @@ func TestPortForwardRoundTripTCPAndUDP(t *testing.T) {
 		t.Fatalf("generate client keypair: %v", err)
 	}
 
-	const listenPort = 58920 // fixed loopback test port, matches this package's existing test convention
-	const tcpPort = 58921
-	const udpPort = 58922
+	ports := reserveForwardPorts(t, 3)
+	listenPort, tcpPort, udpPort := ports[0], ports[1], ports[2]
 	const clientAddr = "10.202.0.2"
 
 	inst := amneziawg.Instance{

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -23,6 +23,18 @@ func initDiscordTestDB(t *testing.T) DiscordService {
 	return DiscordService{}
 }
 
+func TestDiscordWebhookRequiresPublicHTTPS(t *testing.T) {
+	for _, raw := range []string{
+		"http://discord.example.invalid/api/webhooks/token",
+		"https://127.0.0.1/api/webhooks/token",
+		"https://localhost/api/webhooks/token",
+	} {
+		if _, err := validateDiscordWebhookURL(raw); err == nil {
+			t.Errorf("unsafe Discord webhook URL accepted: %q", raw)
+		}
+	}
+}
+
 func TestDiscordService_WebhookAndBotDelivery(t *testing.T) {
 	svc := initDiscordTestDB(t)
 
@@ -30,7 +42,8 @@ func TestDiscordService_WebhookAndBotDelivery(t *testing.T) {
 	var botHits atomic.Int32
 	var lastAuth string
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	svc.APIBaseURL = "https://8.8.8.8/api/v10"
+	svc.HTTPClient = &http.Client{Transport: webhookTestRoundTripper(func(r *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(r.Body)
 		var payload map[string]any
 		if err := json.Unmarshal(body, &payload); err != nil {
@@ -38,17 +51,14 @@ func TestDiscordService_WebhookAndBotDelivery(t *testing.T) {
 		}
 		if r.URL.Path == "/webhook" {
 			webhookHits.Add(1)
-		} else if r.URL.Path == "/channels/12345/messages" {
+		} else if r.URL.Path == "/api/v10/channels/12345/messages" {
 			botHits.Add(1)
 			lastAuth = r.Header.Get("Authorization")
 		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer srv.Close()
-
-	svc.APIBaseURL = srv.URL
+		return &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})}
 	_ = svc.settingService.saveSetting("discordEnable", "true")
-	_ = svc.settingService.saveSetting("discordWebhookURL", srv.URL+"/webhook")
+	_ = svc.settingService.saveSetting("discordWebhookURL", "https://8.8.8.8/webhook")
 	_ = svc.settingService.saveSetting("discordBotToken", "secret-bot-tok")
 	_ = svc.settingService.saveSetting("discordChannelId", "12345")
 

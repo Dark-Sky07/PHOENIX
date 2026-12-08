@@ -170,19 +170,6 @@ type HistoryOfSeeders struct {
 	SeederName string `json:"seederName"`
 }
 
-// InitialSetup holds only a digest of the one-time token used to create the
-// first administrator on a brand-new installation. Existing installations
-// bypass it because they already have a user row.
-type InitialSetup struct {
-	ID        uint   `json:"-" gorm:"primaryKey"`
-	TokenHash string `json:"-" gorm:"size:64;not null"`
-	ExpiresAt int64  `json:"-" gorm:"not null;index"`
-	Completed bool   `json:"-" gorm:"not null;default:false"`
-	CreatedAt int64  `json:"-" gorm:"autoCreateTime:milli"`
-}
-
-func (InitialSetup) TableName() string { return "initial_setup" }
-
 type ApiToken struct {
 	Id         int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name       string `json:"name" gorm:"uniqueIndex;not null"`

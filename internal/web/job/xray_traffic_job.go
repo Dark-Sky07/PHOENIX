@@ -1,10 +1,15 @@
 package job
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"sync"
+	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/l2tp"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
@@ -14,7 +19,6 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/xray"
 
 	"github.com/google/uuid"
-	"github.com/valyala/fasthttp"
 )
 
 // XrayTrafficJob collects and processes traffic statistics from Xray, updating the database and optionally informing external APIs.
@@ -452,15 +456,25 @@ func (j *XrayTrafficJob) informTrafficToExternalAPI(inboundTraffics []*xray.Traf
 		logger.Warning("parse client/inbound traffic failed:", err)
 		return
 	}
-	request := fasthttp.AcquireRequest()
-	defer fasthttp.ReleaseRequest(request)
-	request.Header.SetMethod("POST")
-	request.Header.SetContentType("application/json; charset=UTF-8")
-	request.SetBody([]byte(requestBody))
-	request.SetRequestURI(informURL)
-	response := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseResponse(response)
-	if err := fasthttp.Do(request, response); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, informURL, bytes.NewReader(requestBody))
+	if err != nil {
+		logger.Warning("create ExternalTrafficInformURI request failed:", err)
+		return
+	}
+	request.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	response, err := service.NewSafePublicHTTPClient(15 * time.Second).Do(request)
+	if err != nil {
 		logger.Warning("POST ExternalTrafficInformURI failed:", err)
+		return
+	}
+	defer response.Body.Close()
+	// The delivery endpoint's response is not part of the accounting contract.
+	// Drain only a small bounded prefix so a hostile server cannot consume panel
+	// memory or leave an unbounded connection in the transport pool.
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		logger.Warningf("POST ExternalTrafficInformURI returned HTTP %d", response.StatusCode)
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
+	"github.com/Dark-Sky07/phoenix/internal/util/netsafe"
 	"github.com/Dark-Sky07/phoenix/internal/util/random"
 	"gorm.io/gorm"
 )
@@ -388,21 +389,23 @@ func ensurePublicWebhookHost(host string) error {
 }
 
 func isPublicWebhookIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return ip.IsValid() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsMulticast() && !ip.IsUnspecified()
+	return ip.IsValid() && !netsafe.IsBlockedIP(net.IP(ip.Unmap().AsSlice()))
 }
 
-// safeWebhookHTTPClient re-resolves and validates the target in DialContext so
-// DNS rebinding cannot convert a previously accepted hostname into an internal
-// destination between subscription creation and delivery.
-func safeWebhookHTTPClient() *http.Client {
+// NewSafePublicHTTPClient returns a direct client for a configured public
+// endpoint. It re-resolves and validates the target in DialContext so DNS
+// rebinding cannot convert a previously accepted hostname into an internal
+// destination. Redirects are deliberately refused: callers must validate and
+// explicitly configure every endpoint that receives panel data or credentials.
+func NewSafePublicHTTPClient(timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	transport := &http.Transport{
-		Proxy:                 nil,
-		ForceAttemptHTTP2:     true,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 15 * time.Second,
-		IdleConnTimeout:       30 * time.Second,
+		Proxy:                  nil,
+		ForceAttemptHTTP2:      true,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  15 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
+		IdleConnTimeout:        30 * time.Second,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(address)
 			if err != nil {
@@ -433,8 +436,13 @@ func safeWebhookHTTPClient() *http.Client {
 			return nil, lastErr
 		},
 	}
-	return &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
+
+func safeWebhookHTTPClient() *http.Client { return NewSafePublicHTTPClient(30 * time.Second) }
 
 func encryptWebhookSecret(secret string) (string, error) {
 	key, err := webhookEncryptionKey()

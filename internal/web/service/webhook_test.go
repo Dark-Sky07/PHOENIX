@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,20 @@ type webhookTestRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f webhookTestRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
+}
+
+func initWebhookTestDB(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dir)
+	if err := database.InitDB(filepath.Join(dir, "x-ui.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := database.CloseDB(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestWebhookRejectsPrivateAndNonHTTPSDestinations(t *testing.T) {
@@ -51,7 +66,7 @@ func TestWebhookRedactsSecretsAndEventValidation(t *testing.T) {
 }
 
 func TestWebhookDeliveryRetryReplayLifecycle(t *testing.T) {
-	initInitialSetupTestDB(t)
+	initWebhookTestDB(t)
 
 	originalFactory := webhookHTTPClientFactory
 	var calls int

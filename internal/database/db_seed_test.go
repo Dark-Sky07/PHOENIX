@@ -204,7 +204,7 @@ func TestSecurityPhaseAUpgradeIsAdditiveForExistingAdmin(t *testing.T) {
 	if err := GetDB().Create(&original).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []any{&model.InitialSetup{}, &model.LoginProtection{}, &model.UserSession{}, &model.RecoveryCode{}, &model.WebhookSubscription{}, &model.WebhookDelivery{}} {
+	for _, table := range []any{&model.LoginProtection{}, &model.UserSession{}, &model.RecoveryCode{}, &model.WebhookSubscription{}, &model.WebhookDelivery{}} {
 		if err := GetDB().Migrator().DropTable(table); err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestSecurityPhaseAUpgradeIsAdditiveForExistingAdmin(t *testing.T) {
 	if got.Username != original.Username || got.Password != original.Password || got.LoginEpoch != original.LoginEpoch || got.Disabled != original.Disabled {
 		t.Fatalf("upgrade changed existing administrator: got %#v", got)
 	}
-	for _, table := range []any{&model.InitialSetup{}, &model.LoginProtection{}, &model.UserSession{}, &model.RecoveryCode{}, &model.WebhookSubscription{}, &model.WebhookDelivery{}} {
+	for _, table := range []any{&model.LoginProtection{}, &model.UserSession{}, &model.RecoveryCode{}, &model.WebhookSubscription{}, &model.WebhookDelivery{}} {
 		if !GetDB().Migrator().HasTable(table) {
 			t.Fatalf("security migration failed to add %T", table)
 		}

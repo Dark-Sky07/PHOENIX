@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,32 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 )
+
+func TestFleetOfficialReleaseClientUsesGuardedDirectTransport(t *testing.T) {
+	client := newFleetOfficialReleaseHTTPClient(0)
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport = %T, want *http.Transport", client.Transport)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("official release client must not inherit ambient proxy settings")
+	}
+	if transport.DialContext == nil || transport.MaxResponseHeaderBytes != 64<<10 {
+		t.Fatal("official release client is missing guarded dial or header bound")
+	}
+	if client.CheckRedirect == nil || client.CheckRedirect(&http.Request{URL: mustParseURL(t, "http://example.com")}, nil) == nil {
+		t.Fatal("official release client accepted an insecure redirect")
+	}
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
 
 func fleetTestDocument() json.RawMessage {
 	return json.RawMessage(`{

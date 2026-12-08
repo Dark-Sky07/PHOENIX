@@ -13,7 +13,17 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/web/service"
 )
 
-const customerPortalCookie = "phoenix_customer"
+const (
+	customerPortalCookie            = "phoenix_customer"
+	customerPortalLoginLimiterScope = "customer-portal-login:"
+	customerPortalRegisterScope     = "customer-portal-registration"
+)
+
+// Public portal credentials are intentionally isolated from administrator and
+// reseller authentication, but they still invoke bcrypt and create durable
+// sessions. Use the same database-backed limiter semantics as the panel login
+// so anonymous requests cannot turn either endpoint into a password-hash DoS.
+var defaultCustomerPortalLimiter = newLoginLimiter(loginLimitMaxFailures, loginLimitWindow, loginLimitCooldown)
 
 // CustomerPortalController owns the intentionally separate public customer
 // boundary. It must never be mounted under /panel/api or use an administrator
@@ -59,16 +69,26 @@ func (a *CustomerPortalController) catalog(c *gin.Context) {
 }
 
 func (a *CustomerPortalController) register(c *gin.Context) {
+	remoteIP := getRemoteIp(c)
+	if _, allowed := defaultCustomerPortalLimiter.allow(remoteIP, customerPortalRegisterScope); !allowed {
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "msg": "too many registration attempts; please try again later"})
+		return
+	}
 	var form customerCredentialsForm
 	if err := c.ShouldBindJSON(&form); err != nil {
+		defaultCustomerPortalLimiter.registerFailure(remoteIP, customerPortalRegisterScope)
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid registration request"})
 		return
 	}
 	account, err := a.portal.Register(form.Email, form.Password)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": err.Error()})
+		defaultCustomerPortalLimiter.registerFailure(remoteIP, customerPortalRegisterScope)
+		// A duplicate account must not become a public account-enumeration
+		// oracle. Authentication remains the place to prove ownership.
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "registration could not be completed"})
 		return
 	}
+	defaultCustomerPortalLimiter.registerSuccess(remoteIP, customerPortalRegisterScope)
 	credentials, err := a.portalSession(c, account)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "msg": "could not create customer session"})
@@ -83,11 +103,19 @@ func (a *CustomerPortalController) login(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": "invalid login request"})
 		return
 	}
-	account, credentials, err := a.portal.Authenticate(form.Email, form.Password, c.ClientIP(), c.Request.UserAgent())
+	remoteIP := getRemoteIp(c)
+	limitKey := customerPortalLoginLimiterScope + strings.ToLower(strings.TrimSpace(form.Email))
+	if _, allowed := defaultCustomerPortalLimiter.allow(remoteIP, limitKey); !allowed {
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "msg": "too many login attempts; please try again later"})
+		return
+	}
+	account, credentials, err := a.portal.Authenticate(form.Email, form.Password, remoteIP, c.Request.UserAgent())
 	if err != nil {
+		defaultCustomerPortalLimiter.registerFailure(remoteIP, limitKey)
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "msg": "invalid email or password"})
 		return
 	}
+	defaultCustomerPortalLimiter.registerSuccess(remoteIP, limitKey)
 	a.setPortalCookie(c, credentials.Token)
 	c.JSON(http.StatusOK, gin.H{"success": true, "obj": customerPortalView(account, credentials.CSRF)})
 }
@@ -300,7 +328,7 @@ func (a *CustomerPortalController) logout(c *gin.Context) {
 }
 
 func (a *CustomerPortalController) portalSession(c *gin.Context, account *model.CustomerAccount) (*service.CustomerSessionCredentials, error) {
-	credentials, err := a.portal.CreateSession(account, c.ClientIP(), c.Request.UserAgent())
+	credentials, err := a.portal.CreateSession(account, getRemoteIp(c), c.Request.UserAgent())
 	if err != nil {
 		return nil, err
 	}
