@@ -593,14 +593,18 @@ func (s *ResellerService) validateUsername(username string, selfId int) error {
 // Ownership
 // ---------------------------------------------------------------------------
 
-// OwnedInboundIds returns the ids of the inbounds assigned to a reseller.
+// OwnedInboundIds returns the ids of the existing inbounds assigned to a
+// reseller. Older panels did not remove reseller_inbounds rows when an inbound
+// was deleted, so join the canonical table rather than returning a dangling ID
+// that could poison a later account edit.
 func (s *ResellerService) OwnedInboundIds(resellerId int) ([]int, error) {
 	db := database.GetDB()
 	var ids []int
 	err := db.Model(model.ResellerInbound{}).
-		Where("reseller_id = ?", resellerId).
-		Order("inbound_id ASC").
-		Pluck("inbound_id", &ids).Error
+		Joins("JOIN inbounds ON inbounds.id = reseller_inbounds.inbound_id").
+		Where("reseller_inbounds.reseller_id = ?", resellerId).
+		Order("reseller_inbounds.inbound_id ASC").
+		Pluck("reseller_inbounds.inbound_id", &ids).Error
 	if err != nil {
 		return nil, err
 	}
@@ -907,30 +911,53 @@ func (s *ResellerService) SetInbounds(resellerId int, inboundIds []int) error {
 			}
 			return err
 		}
+		// A form may have been opened before an imported inbound was deleted.
+		// Accept a now-missing ID only when it is already this reseller's stale
+		// mapping, then remove that mapping with the normal replace operation.
+		// Any other missing ID is still rejected atomically: it could be a typo
+		// or an attempt to create ownership for a resource that does not exist.
+		var currentIDs []int
+		if err := tx.Model(&model.ResellerInbound{}).
+			Where("reseller_id = ?", resellerId).
+			Pluck("inbound_id", &currentIDs).Error; err != nil {
+			return err
+		}
+		current := make(map[int]struct{}, len(currentIDs))
+		for _, id := range currentIDs {
+			current[id] = struct{}{}
+		}
+
+		found := make(map[int]struct{}, len(ids))
 		if len(ids) > 0 {
 			var inbounds []model.Inbound
 			if err := tx.Where("id IN ?", ids).Find(&inbounds).Error; err != nil {
 				return err
 			}
-			found := make(map[int]struct{}, len(inbounds))
 			for _, inbound := range inbounds {
 				found[inbound.Id] = struct{}{}
 			}
-			for _, id := range ids {
-				if _, ok := found[id]; !ok {
-					return fmt.Errorf("inbound %d not found", id)
-				}
-			}
 		}
+		effectiveIDs := make([]int, 0, len(ids))
+		for _, id := range ids {
+			if _, exists := found[id]; exists {
+				effectiveIDs = append(effectiveIDs, id)
+				continue
+			}
+			if _, staleMapping := current[id]; staleMapping {
+				continue
+			}
+			return fmt.Errorf("inbound %d not found", id)
+		}
+
 		deleteQuery := tx.Where("reseller_id = ?", resellerId)
-		if len(ids) > 0 {
-			deleteQuery = deleteQuery.Where("inbound_id NOT IN ?", ids)
+		if len(effectiveIDs) > 0 {
+			deleteQuery = deleteQuery.Where("inbound_id NOT IN ?", effectiveIDs)
 		}
 		if err := deleteQuery.Delete(&model.ResellerInbound{}).Error; err != nil {
 			return err
 		}
 		now := time.Now().UnixMilli()
-		for _, id := range ids {
+		for _, id := range effectiveIDs {
 			row := &model.ResellerInbound{ResellerId: resellerId, InboundId: id, CreatedAt: now}
 			if err := tx.Where("reseller_id = ? AND inbound_id = ?", resellerId, id).
 				FirstOrCreate(row).Error; err != nil {

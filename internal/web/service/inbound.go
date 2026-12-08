@@ -1325,11 +1325,19 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 		logger.Debug("DelInbound: inbound not found, id:", id)
 	}
 
-	if err := s.clientService.DetachInbound(db, id); err != nil {
-		return false, err
-	}
-
-	if err := db.Delete(model.Inbound{}, id).Error; err != nil {
+	// The associations are part of the inbound's ownership boundary. Keep their
+	// removal atomic with the canonical inbound row so a failed delete cannot
+	// silently orphan reseller scope, and a successful delete cannot leave a
+	// stale assignment that blocks a later reseller edit.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := s.clientService.DetachInbound(tx, id); err != nil {
+			return err
+		}
+		if err := tx.Where("inbound_id = ?", id).Delete(&model.ResellerInbound{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(model.Inbound{}, id).Error
+	}); err != nil {
 		return needRestart, err
 	}
 	if markDirty && ib.NodeID != nil {

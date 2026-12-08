@@ -65,6 +65,115 @@ func TestResellerInboundBatchAssignmentSupportsSharedInbounds(t *testing.T) {
 	}
 }
 
+func TestResellerInboundDeletionCleansMappingsAndLegacyRowsSelfHeal(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	reseller := &model.Reseller{Username: "stale-inbound-owner", Password: "hash", Enable: true}
+	if err := db.Create(reseller).Error; err != nil {
+		t.Fatal(err)
+	}
+	deleted := &model.Inbound{UserId: 1, Tag: "to-delete", Port: 21101, Protocol: model.VLESS, Settings: `{"clients":[]}`}
+	remaining := &model.Inbound{UserId: 1, Tag: "to-keep", Port: 21102, Protocol: model.VLESS, Settings: `{"clients":[]}`}
+	if err := db.Create(deleted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	resellerService := &ResellerService{}
+	if err := resellerService.SetInbounds(reseller.Id, []int{deleted.Id, remaining.Id}); err != nil {
+		t.Fatalf("assign inbounds: %v", err)
+	}
+	if _, err := (&InboundService{}).DelInbound(deleted.Id); err != nil {
+		t.Fatalf("delete assigned inbound: %v", err)
+	}
+
+	var deletedMappings int64
+	if err := db.Model(&model.ResellerInbound{}).
+		Where("reseller_id = ? AND inbound_id = ?", reseller.Id, deleted.Id).
+		Count(&deletedMappings).Error; err != nil {
+		t.Fatal(err)
+	}
+	if deletedMappings != 0 {
+		t.Fatalf("deleted inbound left %d reseller mapping(s)", deletedMappings)
+	}
+	if err := resellerService.SetInbounds(reseller.Id, []int{remaining.Id}); err != nil {
+		t.Fatalf("editing reseller assignments after inbound deletion: %v", err)
+	}
+	if err := resellerService.SetInbounds(reseller.Id, nil); err != nil {
+		t.Fatalf("clearing reseller assignments after inbound deletion: %v", err)
+	}
+
+	// Simulate an older panel database that still has a dangling mapping. The
+	// assignments query must hide it, and a normal replacement must remove it.
+	const legacyStaleInboundID = 987654
+	if err := db.Create(&model.ResellerInbound{ResellerId: reseller.Id, InboundId: legacyStaleInboundID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	owned, err := resellerService.OwnedInboundIds(reseller.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 0 {
+		t.Fatalf("legacy mapping leaked through assignments: %v", owned)
+	}
+	// A browser that loaded assignments before the repair may submit the
+	// dangling ID too. It is allowed only because it is already this reseller's
+	// stale mapping, and the replacement must remove it rather than recreate it.
+	if err := resellerService.SetInbounds(reseller.Id, []int{remaining.Id, legacyStaleInboundID}); err != nil {
+		t.Fatalf("replacement did not self-heal legacy mapping: %v", err)
+	}
+	owned, err = resellerService.OwnedInboundIds(reseller.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 1 || owned[0] != remaining.Id {
+		t.Fatalf("legacy mapping appeared in assignments after repair: %v", owned)
+	}
+	var staleMappings int64
+	if err := db.Model(&model.ResellerInbound{}).
+		Where("reseller_id = ? AND inbound_id = ?", reseller.Id, legacyStaleInboundID).
+		Count(&staleMappings).Error; err != nil {
+		t.Fatal(err)
+	}
+	if staleMappings != 0 {
+		t.Fatalf("legacy stale mapping survived repair: %d", staleMappings)
+	}
+}
+
+func TestResellerInboundSetRejectsNewMissingIDAtomically(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	reseller := &model.Reseller{Username: "atomic-stale-inbound-owner", Password: "hash", Enable: true}
+	inbound := &model.Inbound{UserId: 1, Tag: "atomic-existing", Port: 21111, Protocol: model.VLESS, Settings: `{"clients":[]}`}
+	if err := db.Create(reseller).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	const legacyStaleInboundID = 987655
+	if err := db.Create(&model.ResellerInbound{ResellerId: reseller.Id, InboundId: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerInbound{ResellerId: reseller.Id, InboundId: legacyStaleInboundID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	const newlyRequestedMissingID = 987656
+	if err := (&ResellerService{}).SetInbounds(reseller.Id, []int{inbound.Id, newlyRequestedMissingID}); err == nil {
+		t.Fatal("newly requested nonexistent inbound was accepted")
+	}
+	var mappings []model.ResellerInbound
+	if err := db.Where("reseller_id = ?", reseller.Id).Order("inbound_id ASC").Find(&mappings).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(mappings) != 2 || mappings[0].InboundId != inbound.Id || mappings[1].InboundId != legacyStaleInboundID {
+		t.Fatalf("failed set partially changed reseller mappings: %+v", mappings)
+	}
+}
+
 func TestResellerClientBatchAssignmentIsAtomicAndExclusive(t *testing.T) {
 	setupConflictDB(t)
 	db := database.GetDB()
