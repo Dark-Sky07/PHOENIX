@@ -154,7 +154,7 @@ function nameList(values: readonly string[] | null | undefined): ReactNode {
   const names = Array.isArray(values) ? values : [];
   if (names.length === 0) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />;
   return (
-    <Space direction="vertical" size={2} style={{ maxHeight: 180, overflowY: 'auto' }}>
+    <Space orientation="vertical" size={2} style={{ maxHeight: 180, overflowY: 'auto' }}>
       {names.map((value) => (
         <Typography.Text key={value} code>
           {value}
@@ -275,10 +275,10 @@ export default function ReconciliationPage() {
             />
 
             {query.isError && (
-              <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('somethingWentWrong')} />
+              <Alert type="error" showIcon style={{ marginBottom: 12 }} title={t('somethingWentWrong')} />
             )}
             {report && !report.available && (
-              <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('resellers.reconciliationUnavailable', 'Reconciliation status is incomplete')} />
+              <Alert type="error" showIcon style={{ marginBottom: 12 }} title={t('resellers.reconciliationUnavailable', 'Reconciliation status is incomplete')} />
             )}
             {warningCount === 0 && report && (
               <Alert
@@ -286,7 +286,7 @@ export default function ReconciliationPage() {
                 showIcon
                 icon={<CheckCircleOutlined />}
                 style={{ marginBottom: 12 }}
-                message={t('resellers.reconciliationClear', 'No reconciliation markers found')}
+                title={t('resellers.reconciliationClear', 'No reconciliation markers found')}
               />
             )}
             {lastResult && (
@@ -294,9 +294,9 @@ export default function ReconciliationPage() {
                 type="info"
                 showIcon
                 style={{ marginBottom: 12 }}
-                message={t('resellers.reconciliationResult', 'Repair result')}
+                title={t('resellers.reconciliationResult', 'Repair result')}
                 description={
-                  <Space direction="vertical" size={2}>
+                  <Space orientation="vertical" size={2}>
                     <span>
                       {`Dry run: ${String(lastResult.dryRun)}; mappings archived: ${lastResult.archivedMappings}; incidents: ${lastResult.clearedIncidents}; polls: ${lastResult.clearedPolls}; fallback files moved: ${lastResult.movedFallbackFiles}; L2TP marker moved: ${String(lastResult.movedL2tpMarker)}; L2TP evidence files moved: ${lastResult.movedL2tpEvidenceFiles}`}
                     </span>
@@ -330,8 +330,8 @@ export default function ReconciliationPage() {
                   type="warning"
                   showIcon
                   style={{ marginTop: 12 }}
-                  message={t('resellers.reconciliationWarnings', 'Operator review required')}
-                  description={<Space direction="vertical" size={2}>{report.warnings.map((warning) => <span key={warning}>{warning}</span>)}</Space>}
+                  title={t('resellers.reconciliationWarnings', 'Operator review required')}
+                  description={<Space orientation="vertical" size={2}>{report.warnings.map((warning) => <span key={warning}>{warning}</span>)}</Space>}
                 />
               )}
             </Card>
@@ -343,7 +343,7 @@ export default function ReconciliationPage() {
               <Table rowKey={(row) => row.id} columns={incidentColumns} dataSource={report?.dbIncidents || []} pagination={false} size="small" />
             </Card>
             <Card className="phoenix-table-card" title={t('resellers.reconciliationFiles', 'Evidence files')}>
-              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={12} style={{ width: '100%' }}>
                 <div>
                   <Typography.Text strong>{t('resellers.reconciliationFallback', 'Fallback files')}</Typography.Text>
                   {nameList(report?.fallbackFiles || [])}
@@ -382,11 +382,11 @@ export default function ReconciliationPage() {
         okButtonProps={{ disabled: confirmation !== CONFIRM_TOKEN || busy, danger: true }}
         title={t('resellers.reconciliationRepair', 'Backup and clear markers')}
       >
-        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={10} style={{ width: '100%' }}>
           <Alert
             type="warning"
             showIcon
-            message={t('resellers.reconciliationRepairWarning', 'This archives dangling mappings, counter incidents, poll markers, Xray fallback files, and L2TP accounting evidence. Traffic journals are never cleared. No service is stopped or restarted.')}
+            title={t('resellers.reconciliationRepairWarning', 'This archives dangling mappings, counter incidents, poll markers, Xray fallback files, and L2TP accounting evidence. Traffic journals are never cleared. No service is stopped or restarted.')}
           />
           <Typography.Text>{t('resellers.reconciliationTypeToken', 'Type the confirmation token to continue:')}</Typography.Text>
           <Typography.Text code>{CONFIRM_TOKEN}</Typography.Text>

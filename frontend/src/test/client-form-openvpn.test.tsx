@@ -22,6 +22,13 @@ vi.mock('@/api/queries/useSession', () => ({
   }),
 }));
 
+// These assertions cover the passed inbound options, not the client-list query
+// behind bulk creation. Stub it so an unrelated incomplete HTTP fixture cannot
+// produce schema warnings during this UI-only test.
+vi.mock('@/hooks/useClients', () => ({
+  useClients: () => ({ bulkCreate: vi.fn() }),
+}));
+
 function renderWithQuery(ui: ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

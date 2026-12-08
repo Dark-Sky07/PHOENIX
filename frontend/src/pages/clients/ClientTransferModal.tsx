@@ -104,13 +104,13 @@ export default function ClientTransferModal({ open, onOpenChange, onImported }: 
           Import
         </Button>,
       ]}
-      destroyOnClose
+      destroyOnHidden
     >
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <Alert
           type="info"
           showIcon
-          message="The file is validated before any client or inbound is changed. Existing traffic usage is not imported."
+          title="The file is validated before any client or inbound is changed. Existing traffic usage is not imported."
         />
         <Checkbox checked={replaceAttachments} onChange={(event) => setReplaceAttachments(event.target.checked)}>
           Replace existing client-to-inbound attachments not listed in the file
@@ -136,7 +136,7 @@ export default function ClientTransferModal({ open, onOpenChange, onImported }: 
           <p className="ant-upload-text">Click or drag a PHOENIX JSON export here</p>
           <p className="ant-upload-hint">Only client configuration and authorized inbound attachments are transferred.</p>
         </Dragger>
-        {parseError && <Alert type="error" showIcon message={parseError} />}
+        {parseError && <Alert type="error" showIcon title={parseError} />}
         {report && (
           <>
             <Space wrap>
@@ -148,7 +148,7 @@ export default function ClientTransferModal({ open, onOpenChange, onImported }: 
               <Alert
                 type="warning"
                 showIcon
-                message="Some entries were not imported"
+                title="Some entries were not imported"
                 description={(
                   <div style={{ maxHeight: 180, overflow: 'auto' }}>
                     {errors.map((item, index) => (

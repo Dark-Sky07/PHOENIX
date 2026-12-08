@@ -452,7 +452,7 @@ export default function IndexPage() {
                       className="reseller-traffic-warning"
                       type="error"
                       showIcon
-                      message={t('pages.index.counterIncidentTitle')}
+                      title={t('pages.index.counterIncidentTitle')}
                       description={status.counterIncidents?.available
                         ? t('pages.index.counterIncidentDescription', { count: status.counterIncidents.databaseCount })
                         : t('pages.index.counterIncidentUnavailable')}
@@ -464,7 +464,7 @@ export default function IndexPage() {
                       className="openvpn-credential-warning"
                       type="warning"
                       showIcon
-                      message={t('pages.index.openvpnCredentialWarningTitle')}
+                      title={t('pages.index.openvpnCredentialWarningTitle')}
                       description={t('pages.index.openvpnCredentialWarningDescription')}
                     />
                   )}
@@ -474,7 +474,7 @@ export default function IndexPage() {
                       className="daemon-identity-warning"
                       type="warning"
                       showIcon
-                      message={t('pages.index.daemonIdentityTitle')}
+                      title={t('pages.index.daemonIdentityTitle')}
                       description={status.counterIncidents.daemonIdentityCount === undefined
                         ? t('pages.index.daemonIdentityUnavailable')
                         : t('pages.index.daemonIdentityDescription', { count: status.counterIncidents.daemonIdentityCount })}
@@ -486,7 +486,7 @@ export default function IndexPage() {
                       className="node-traffic-safety-warning"
                       type="warning"
                       showIcon
-                      message={t('pages.index.nodeSnapshotSafetyTitle')}
+                      title={t('pages.index.nodeSnapshotSafetyTitle')}
                       description={status.nodeSnapshotSafety?.available
                         ? t('pages.index.nodeSnapshotSafetyDescription', { count: status.nodeSnapshotSafety.nodeCount })
                         : t('pages.index.nodeSnapshotSafetyUnavailable')}

@@ -196,7 +196,7 @@ export default function CustomerPortalPage() {
   return <main style={{ minHeight: '100vh', padding: isMobile ? '20px 12px' : '32px 16px', background: '#f5f7fb' }}>
     {holder}
     <div style={{ maxWidth: 1080, margin: '0 auto' }}>
-      <Space direction="vertical" size={20} style={{ width: '100%' }}>
+      <Space orientation="vertical" size={20} style={{ width: '100%' }}>
         <Card bordered={false} style={{ boxShadow: '0 8px 28px rgba(15,23,42,.08)' }}>
           <Row justify="space-between" align="middle" gutter={[16, 16]}>
             <Col><Space><SafetyCertificateOutlined style={{ color: '#1677ff', fontSize: 28 }} /><div><Typography.Title level={2} style={{ margin: 0 }}>Customer Portal</Typography.Title><Typography.Text type="secondary">Secure services, orders and payment handoffs.</Typography.Text></div></Space></Col>
@@ -217,17 +217,17 @@ export default function CustomerPortalPage() {
         </Card>}
 
         {account && <Card title="Payment receipts" extra={<Button onClick={() => receipts.refetch()}>Refresh</Button>}>
-          <Alert type="info" showIcon icon={<FileTextOutlined />} message="Payment evidence" description="Receipts confirm completed payment evidence. They are not tax invoices." style={{ marginBottom: 16 }} />
+          <Alert type="info" showIcon icon={<FileTextOutlined />} title="Payment evidence" description="Receipts confirm completed payment evidence. They are not tax invoices." style={{ marginBottom: 16 }} />
           {receipts.isLoading ? <Spin /> : receipts.data?.length ? <List dataSource={receipts.data} renderItem={(receipt) => <List.Item><List.Item.Meta title={<Space><Typography.Text code>{receipt.number}</Typography.Text><Tag color="green">paid</Tag></Space>} description={`${formatMoney(receipt.amountMinor / 10 ** currencyFractionDigits(receipt.currency), receipt.currency)} · ${receipt.gateway} · order ${receipt.orderId} · issued ${new Date(receipt.issuedAt).toLocaleString()}`} /></List.Item>} /> : <Typography.Text type="secondary">Completed payments will appear here as receipts.</Typography.Text>}
         </Card>}
 
         {account && <Card title="Customer support" extra={<Space><Button onClick={() => supportTickets.refetch()}>Refresh</Button><Button type="primary" icon={<CustomerServiceOutlined />} onClick={() => setNewTicketOpen(true)}>New request</Button></Space>}>
-          <Alert type="info" showIcon message="Private support threads" description="Messages stay inside this Portal. If a panel operator replies, a generic notification can alert your verified destinations without including the conversation." style={{ marginBottom: 16 }} />
+          <Alert type="info" showIcon title="Private support threads" description="Messages stay inside this Portal. If a panel operator replies, a generic notification can alert your verified destinations without including the conversation." style={{ marginBottom: 16 }} />
           {supportTickets.isLoading ? <Spin /> : supportTickets.data?.length ? <List dataSource={supportTickets.data} renderItem={(ticket) => <List.Item actions={[<Button size="small" onClick={() => setSelectedTicket(ticket.id)}>Open thread</Button>]}><List.Item.Meta title={<Space><Typography.Text strong>{ticket.subject}</Typography.Text><Tag color={ticket.status === 'closed' ? 'default' : ticket.status === 'answered' ? 'green' : 'blue'}>{ticket.status.replaceAll('_', ' ')}</Tag></Space>} description={`Updated ${new Date(ticket.updatedAt).toLocaleString()}`} /></List.Item>} /> : <Typography.Text type="secondary">No support requests yet. Open one when you need help with a service or order.</Typography.Text>}
         </Card>}
 
         {account && <Card title="Notifications" extra={<Button onClick={() => { void endpoints.refetch(); void deliveries.refetch(); }}>Refresh</Button>}>
-          <Alert type="info" showIcon message="Choose where we can send order and service updates" description="Email, Telegram chat IDs, and SMS numbers are encrypted. A verification code proves you control each destination." style={{ marginBottom: 16 }} />
+          <Alert type="info" showIcon title="Choose where we can send order and service updates" description="Email, Telegram chat IDs, and SMS numbers are encrypted. A verification code proves you control each destination." style={{ marginBottom: 16 }} />
           <Form layout={isMobile ? 'vertical' : 'inline'} onFinish={(values) => void addEndpoint(values)} style={{ marginBottom: 16 }}>
             <Form.Item name="channel" rules={[{ required: true }]}><Select style={{ width: isMobile ? '100%' : undefined, minWidth: isMobile ? 0 : 130 }} placeholder="Channel" options={[{ value: 'email', label: 'Email' }, { value: 'telegram', label: 'Telegram chat ID' }, { value: 'sms', label: 'SMS' }]} /></Form.Item>
             <Form.Item name="address" rules={[{ required: true }]}><Input style={{ width: isMobile ? '100%' : undefined, minWidth: isMobile ? 0 : 260 }} placeholder="Email, chat ID, or +E.164 number" /></Form.Item>
@@ -242,13 +242,13 @@ export default function CustomerPortalPage() {
         </Card>}
 
         <Divider><ShoppingCartOutlined /> Service catalogue</Divider>
-        {catalog.isLoading ? <Spin /> : catalog.isError ? <Alert type="error" showIcon message="Catalogue unavailable" description={(catalog.error as Error).message} /> : <Row gutter={[20, 20]}>{catalog.data?.map((product) => <Col xs={24} md={12} lg={8} key={product.id}><Card title={product.name} extra={<Tag color="geekblue">{product.slug}</Tag>} style={{ height: '100%' }} actions={account ? [<Button type="primary" loading={busy} onClick={() => void createOrder(product.id)}>Choose plan</Button>] : []}>
+        {catalog.isLoading ? <Spin /> : catalog.isError ? <Alert type="error" showIcon title="Catalogue unavailable" description={(catalog.error as Error).message} /> : <Row gutter={[20, 20]}>{catalog.data?.map((product) => <Col xs={24} md={12} lg={8} key={product.id}><Card title={product.name} extra={<Tag color="geekblue">{product.slug}</Tag>} style={{ height: '100%' }} actions={account ? [<Button type="primary" loading={busy} onClick={() => void createOrder(product.id)}>Choose plan</Button>] : []}>
           <Typography.Paragraph type="secondary">{product.description || 'A managed, curated service plan.'}</Typography.Paragraph><Typography.Title level={3}>{formatMoney(product.amountMinor / 10 ** currencyFractionDigits(product.currency), product.currency)}</Typography.Title>{!account && <Typography.Text type="secondary">Sign in to place a secure order.</Typography.Text>}
         </Card></Col>)}</Row>}
       </Space>
       <Modal title="Your connection links" open={links !== null} onCancel={() => setLinks(null)} footer={<Button onClick={() => setLinks(null)}>Close</Button>}>
-        <Alert type="warning" showIcon message="Treat these links like passwords" description="Anyone with a copied connection link may be able to use this service." style={{ marginBottom: 16 }} />
-        <Space direction="vertical" style={{ width: '100%' }}>{links?.map((link) => <Typography.Paragraph key={link} copyable={{ text: link }} ellipsis={{ tooltip: link }}><Typography.Text code>{link}</Typography.Text></Typography.Paragraph>)}</Space>
+        <Alert type="warning" showIcon title="Treat these links like passwords" description="Anyone with a copied connection link may be able to use this service." style={{ marginBottom: 16 }} />
+        <Space orientation="vertical" style={{ width: '100%' }}>{links?.map((link) => <Typography.Paragraph key={link} copyable={{ text: link }} ellipsis={{ tooltip: link }}><Typography.Text code>{link}</Typography.Text></Typography.Paragraph>)}</Space>
       </Modal>
       <Modal title="Open a support request" open={newTicketOpen} onCancel={() => setNewTicketOpen(false)} footer={null} destroyOnHidden>
         <Form layout="vertical" onFinish={(values: { subject: string; message: string }) => void createSupportTicket(values)}>
@@ -258,8 +258,8 @@ export default function CustomerPortalPage() {
         </Form>
       </Modal>
       <Modal title={supportThread.data ? `Support: ${supportThread.data.ticket.subject}` : 'Support thread'} open={selectedTicket !== null} onCancel={() => setSelectedTicket(null)} footer={<Button onClick={() => setSelectedTicket(null)}>Close</Button>} width={720} destroyOnHidden>
-        {supportThread.isLoading ? <div style={{ textAlign: 'center', padding: 32 }}><Spin /></div> : supportThread.isError ? <Result status="error" title="Support thread unavailable" subTitle={(supportThread.error as Error).message} extra={<Button onClick={() => supportThread.refetch()}>Retry</Button>} /> : supportThread.data ? <Space direction="vertical" size={16} style={{ width: '100%' }}>
-          <Alert type={supportThread.data.ticket.status === 'closed' ? 'warning' : 'info'} showIcon message={supportThread.data.ticket.status === 'closed' ? 'This support thread is closed' : 'Private customer support conversation'} description={supportThread.data.ticket.status === 'closed' ? 'You can read this conversation, but cannot add another reply.' : 'Only you and the panel support operator can read messages in this thread.'} />
+        {supportThread.isLoading ? <div style={{ textAlign: 'center', padding: 32 }}><Spin /></div> : supportThread.isError ? <Result status="error" title="Support thread unavailable" subTitle={(supportThread.error as Error).message} extra={<Button onClick={() => supportThread.refetch()}>Retry</Button>} /> : supportThread.data ? <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+          <Alert type={supportThread.data.ticket.status === 'closed' ? 'warning' : 'info'} showIcon title={supportThread.data.ticket.status === 'closed' ? 'This support thread is closed' : 'Private customer support conversation'} description={supportThread.data.ticket.status === 'closed' ? 'You can read this conversation, but cannot add another reply.' : 'Only you and the panel support operator can read messages in this thread.'} />
           <List bordered dataSource={supportThread.data.messages} renderItem={(entry) => <List.Item><List.Item.Meta title={<Space><Tag color={entry.senderRole === 'admin' ? 'blue' : 'gold'}>{entry.senderRole === 'admin' ? 'Support operator' : 'You'}</Tag><Typography.Text type="secondary">{new Date(entry.createdAt).toLocaleString()}</Typography.Text></Space>} description={<Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{entry.message}</Typography.Paragraph>} /></List.Item>} />
           {supportThread.data.ticket.status !== 'closed' && <Form layout="vertical" onFinish={(values: { message: string }) => void replySupportTicket(values.message)}>
             <Form.Item name="message" label="Add a reply" rules={[{ required: true, whitespace: true, max: 4096 }]}><Input.TextArea rows={4} maxLength={4096} showCount /></Form.Item>

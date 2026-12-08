@@ -116,7 +116,7 @@ export default function RuleSetCatalogPanel({ onApply }: RuleSetCatalogPanelProp
   return <div className="api-token-section">
     {holder}{modalHolder}
     <p className="api-token-hint">Cache and review public HTTPS domain/IP lists safely. Remote lists are normalized and refreshed atomically; a failed refresh keeps the last known-good cache. Catalogs cannot execute or replace Xray configuration.</p>
-    <Space direction="vertical" style={{ width: '100%' }}>
+    <Space orientation="vertical" style={{ width: '100%' }}>
       <Input value={name} maxLength={64} placeholder="Catalog name" onChange={(event) => setName(event.target.value)} />
       <Input value={url} placeholder="https://example.com/routing-list.txt" onChange={(event) => setURL(event.target.value)} />
       <Select value={kind} onChange={setKind} options={[{ value: 'domain', label: 'Domain rules' }, { value: 'ip', label: 'IP/CIDR rules' }]} />
@@ -147,7 +147,7 @@ export default function RuleSetCatalogPanel({ onApply }: RuleSetCatalogPanelProp
       <Button key="close" onClick={() => setInspected(null)}>Close</Button>,
       <Button key="apply" type="primary" icon={<SendOutlined />} disabled={!inspected?.entries?.length} onClick={applyInspected}>Create editable routing rule</Button>,
     ]} onCancel={() => setInspected(null)}>
-      {inspected && <Space direction="vertical" style={{ width: '100%' }}>
+      {inspected && <Space orientation="vertical" style={{ width: '100%' }}>
         <div><b>Source:</b> {inspected.url}</div>
         <div><b>Digest:</b> <code>{inspected.sha256 || 'not refreshed yet'}</code></div>
         <div><b>Cached entries:</b> {(inspected.entries || []).length.toLocaleString()}</div>

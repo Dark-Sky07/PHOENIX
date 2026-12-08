@@ -968,7 +968,7 @@ export default function ClientsPage() {
                     )}
                   />
 
-                  {isReseller && <Alert type="warning" showIcon message={t('resellers.removalTemporarilyUnavailable')} style={{ marginBottom: 16 }} />}
+                  {isReseller && <Alert type="warning" showIcon title={t('resellers.removalTemporarilyUnavailable')} style={{ marginBottom: 16 }} />}
                   <StatStrip items={statItems} size={isMobile ? 'compact' : 'default'} className="clients-stats" />
 
                   <div className="phoenix-rise phoenix-rise-3">

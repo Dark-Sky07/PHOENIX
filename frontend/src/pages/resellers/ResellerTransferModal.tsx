@@ -110,17 +110,17 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
       ]}
       destroyOnHidden
     >
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <Alert
           type="info"
           showIcon
-          message="Import a reseller exported from another PHOENIX server"
+          title="Import a reseller exported from another PHOENIX server"
           description="Current PHOENIX exports create missing inbounds under the administrator importing the file, so they appear in the destination Inbounds page. V3 exports also restore the selected reseller's measured usage. Matching destination inbounds and accounting conflicts are never overwritten."
         />
         <Alert
           type="warning"
           showIcon
-          message="The reseller password is not stored in the transfer file"
+          title="The reseller password is not stored in the transfer file"
           description="A new reseller receives a generated password shown once after a successful import. Reset it before sharing access."
         />
         <Dragger
@@ -143,13 +143,13 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
           <p className="ant-upload-text">Click or drag a PHOENIX reseller JSON export here</p>
           <p className="ant-upload-hint">The export contains this reseller's account configuration, assigned inbounds, explicitly assigned clients, and—when exported by V3 or later—their exact usage history.</p>
         </Dragger>
-        {parseError && <Alert type="error" showIcon message={parseError} />}
+        {parseError && <Alert type="error" showIcon title={parseError} />}
         {report && (
           <>
             <Alert
               type={report.createdReseller ? 'success' : 'info'}
               showIcon
-              message={report.createdReseller
+              title={report.createdReseller
                 ? `Reseller ${report.username || ''} was created.`
                 : `Existing reseller ${report.username || ''} was kept unchanged.`}
             />
@@ -157,7 +157,7 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
               <Alert
                 type="warning"
                 showIcon
-                message="Save this generated password now"
+                title="Save this generated password now"
                 description={<Input value={report.generatedPassword} readOnly aria-label="Generated reseller password" />}
               />
             )}
@@ -165,7 +165,7 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
               <Alert
                 type="success"
                 showIcon
-                message="Usage restored exactly"
+                title="Usage restored exactly"
                 description={`${report.usageClientCount || 0} client counters and ${report.usageArchiveCount || 0} archived usage records were restored without overwriting destination accounting.`}
               />
             )}
@@ -182,7 +182,7 @@ export default function ResellerTransferModal({ open, onOpenChange, onImported }
               <Alert
                 type="error"
                 showIcon
-                message="The client import was incomplete"
+                title="The client import was incomplete"
                 description={(
                   <div style={{ maxHeight: 180, overflow: 'auto' }}>
                     {errors.map((item, index) => (

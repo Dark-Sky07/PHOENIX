@@ -364,7 +364,7 @@ export default function ResellerProfilePage() {
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
             {profileQuery.isError ? (
-              <Alert type="error" showIcon message={t('somethingWentWrong')} />
+              <Alert type="error" showIcon title={t('somethingWentWrong')} />
             ) : (
               <>
               <PageHeader
@@ -610,7 +610,7 @@ export default function ResellerProfilePage() {
                     hoverable
                     title={<Space><UserOutlined />{t('resellers.signup.title', 'Customer self-registration')}</Space>}
                   >
-                    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                    <Space orientation="vertical" size={10} style={{ width: '100%' }}>
                       <Typography.Text type="secondary">
                         {t('resellers.signup.intro', 'Create a shareable link that registers a customer on one of your templates. Your client and traffic limits are checked at registration.')}
                       </Typography.Text>
@@ -629,7 +629,7 @@ export default function ResellerProfilePage() {
                         <Alert
                           type="info"
                           showIcon
-                          message={t('resellers.signup.noPlans', 'No eligible plan templates. Ask the administrator to create a template with inbounds assigned to your account.')}
+                          title={t('resellers.signup.noPlans', 'No eligible plan templates. Ask the administrator to create a template with inbounds assigned to your account.')}
                         />
                       )}
                       <Space wrap>
@@ -649,7 +649,7 @@ export default function ResellerProfilePage() {
                     hoverable
                     title={<Space><WalletOutlined />{t('resellers.depositLink.title', 'Public wallet top-up')}</Space>}
                   >
-                    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                    <Space orientation="vertical" size={10} style={{ width: '100%' }}>
                       <Typography.Text type="secondary">
                         {t('resellers.depositLink.intro', 'Share a payment link so a customer can add credit directly to your reseller wallet. Payment is confirmed by the configured webhook.')}
                       </Typography.Text>
@@ -682,7 +682,7 @@ export default function ResellerProfilePage() {
                     }
                   >
                     {stat?.reseller.tgId ? (
-                      <Space direction="vertical" size={8}>
+                      <Space orientation="vertical" size={8}>
                         <span style={{ color: 'var(--ant-color-text-secondary)' }}>
                           {t(
                             'resellers.telegram.linkedDesc',
@@ -694,7 +694,7 @@ export default function ResellerProfilePage() {
                         </Button>
                       </Space>
                     ) : (
-                      <Space direction="vertical" size={8}>
+                      <Space orientation="vertical" size={8}>
                         <span style={{ color: 'var(--ant-color-text-secondary)' }}>
                           {t(
                             'resellers.telegram.desc',
@@ -825,7 +825,7 @@ export default function ResellerProfilePage() {
                       </Space>
                     }
                   >
-                    <Space direction="vertical" size={8}>
+                    <Space orientation="vertical" size={8}>
                       <span style={{ color: 'var(--ant-color-text-secondary)' }}>
                         {t('resellers.ticketsDesc') || 'Open a support ticket or view replies from the panel administrator.'}
                       </span>
