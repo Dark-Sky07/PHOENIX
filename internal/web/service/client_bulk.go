@@ -996,11 +996,16 @@ func (s *ClientService) bulkDelInboundClients(
 		}
 	}
 
-	if err := rejectUnprovenDaemonRemoval(database.GetDB(), emails, []int{inboundId}); err != nil {
-		for email := range foundEmails {
-			res.perEmailSkipped[email] = err.Error()
+	// BulkDetach shares the single-detach contract: associations may be removed
+	// while preserving the canonical traffic total. BulkDelete still reaches
+	// this helper only after its destructive preflight has run.
+	if !keepTraffic {
+		if err := rejectUnprovenDaemonRemoval(database.GetDB(), emails, []int{inboundId}); err != nil {
+			for email := range foundEmails {
+				res.perEmailSkipped[email] = err.Error()
+			}
+			return res
 		}
-		return res
 	}
 
 	db := database.GetDB()

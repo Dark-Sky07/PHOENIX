@@ -933,15 +933,11 @@ func (s *ClientService) Detach(inboundSvc *InboundService, id int, inboundIds []
 	if err != nil {
 		return false, err
 	}
-	if err := checkPPPAndL2TPAccountingIncidents(database.GetDB()); err != nil {
-		return false, err
-	}
-	if err := rejectClientNodeIncidents(database.GetDB(), []string{existing.Email}); err != nil {
-		return false, err
-	}
-	if err := rejectUnprovenDaemonRemoval(database.GetDB(), []string{existing.Email}, inboundIds); err != nil {
-		return false, err
-	}
+	// Detach is deliberately different from deleting a client: it keeps the
+	// canonical identity and its cumulative ClientTraffic row. Administrators
+	// must be able to remove a test or migrated attachment from every protocol,
+	// including the local PPP daemons. Destructive identity/traffic removal
+	// paths still pass through rejectUnprovenDaemonRemoval.
 	currentIds, err := s.GetInboundIdsForRecord(id)
 	if err != nil {
 		return false, err
@@ -957,6 +953,15 @@ func (s *ClientService) Detach(inboundSvc *InboundService, id int, inboundIds []
 			continue
 		}
 		if _, getErr := inboundSvc.GetInbound(ibId); getErr != nil {
+			if errors.Is(getErr, gorm.ErrRecordNotFound) {
+				// A physical inbound may have been retired independently. Its
+				// dangling link is not accounting evidence and should not make a
+				// non-destructive detach impossible.
+				if err := database.GetDB().Where("client_id = ? AND inbound_id = ?", existing.Id, ibId).Delete(&model.ClientInbound{}).Error; err != nil {
+					return needRestart, err
+				}
+				continue
+			}
 			return needRestart, getErr
 		}
 		// Detach by email — the client's stable identity (see Delete).
@@ -966,6 +971,13 @@ func (s *ClientService) Detach(inboundSvc *InboundService, id int, inboundIds []
 		nr, delErr := s.DelInboundClientByEmail(inboundSvc, ibId, existing.Email, true)
 		if delErr != nil {
 			if errors.Is(delErr, ErrClientNotInInbound) {
+				// Settings can lag a canonical attachment after a daemon or
+				// migration interruption. It is already absent from the runtime
+				// payload, so completing the non-destructive detach means pruning
+				// this stale edge without touching aggregate traffic.
+				if err := database.GetDB().Where("client_id = ? AND inbound_id = ?", existing.Id, ibId).Delete(&model.ClientInbound{}).Error; err != nil {
+					return needRestart, err
+				}
 				continue
 			}
 			return needRestart, delErr

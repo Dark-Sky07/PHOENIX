@@ -26,7 +26,6 @@ func TestOpenVPNRemovalRetainsAccountingEvidence(t *testing.T) {
 			_, e := svc.DeleteByEmailForInbounds(inbound, client.Email, false, []int{ib.Id})
 			return e
 		}},
-		{"detach", func() error { _, e := svc.Detach(inbound, client.Id, []int{ib.Id}); return e }},
 		{"inbound client", func() error { _, e := svc.DelInboundClientByEmail(inbound, ib.Id, client.Email, false); return e }},
 		{"bulk", func() error { _, _, e := svc.BulkDelete(inbound, []string{client.Email}, false); return e }},
 		{"unassign", func() error { return (&ResellerService{}).UnassignClient(reseller.Id, client.Email) }},

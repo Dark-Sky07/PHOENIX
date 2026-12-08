@@ -1005,14 +1005,18 @@ func (s *ClientService) ImportClients(inboundSvc *InboundService, envelope Clien
 			}
 		}
 
-		if len(toAttach) > 0 {
-			if nr, attachErr := s.Attach(inboundSvc, rec.Id, toAttach); attachErr != nil {
+		// Replace imports must remove old attachments before adding the new one.
+		// Some protocols enforce email uniqueness across all active inbounds, so
+		// attach-first would reject an otherwise valid move. The snapshot restores
+		// the old links/settings if the subsequent attach cannot complete.
+		if len(toDetach) > 0 {
+			if nr, detachErr := s.Detach(inboundSvc, rec.Id, toDetach); detachErr != nil {
 				if rollbackErr := restoreTransferClientSnapshot(snapshot, inboundSvc); rollbackErr != nil {
-					attachErr = fmt.Errorf("%w (existing-client rollback: %v)", attachErr, rollbackErr)
+					detachErr = fmt.Errorf("%w (existing-client rollback: %v)", detachErr, rollbackErr)
 				}
 				report.NeedRestart = true
 				report.Failed++
-				report.Errors = append(report.Errors, newTransferError(index, email, attachErr.Error()))
+				report.Errors = append(report.Errors, newTransferError(index, email, detachErr.Error()))
 				continue
 			} else if nr {
 				report.NeedRestart = true
@@ -1022,14 +1026,14 @@ func (s *ClientService) ImportClients(inboundSvc *InboundService, envelope Clien
 		// the canonical credentials/limits already stored on the destination;
 		// an import must not silently rotate them or overwrite quota, enable,
 		// protocol fields, traffic-related timestamps, or comments.
-		if len(toDetach) > 0 {
-			if nr, detachErr := s.Detach(inboundSvc, rec.Id, toDetach); detachErr != nil {
+		if len(toAttach) > 0 {
+			if nr, attachErr := s.Attach(inboundSvc, rec.Id, toAttach); attachErr != nil {
 				if rollbackErr := restoreTransferClientSnapshot(snapshot, inboundSvc); rollbackErr != nil {
-					detachErr = fmt.Errorf("%w (existing-client rollback: %v)", detachErr, rollbackErr)
+					attachErr = fmt.Errorf("%w (existing-client rollback: %v)", attachErr, rollbackErr)
 				}
 				report.NeedRestart = true
 				report.Failed++
-				report.Errors = append(report.Errors, newTransferError(index, email, detachErr.Error()))
+				report.Errors = append(report.Errors, newTransferError(index, email, attachErr.Error()))
 				continue
 			} else if nr {
 				report.NeedRestart = true

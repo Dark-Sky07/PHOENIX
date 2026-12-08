@@ -121,32 +121,58 @@ func TestAttachOpenvpnInbound_NoClientsArray(t *testing.T) {
 		t.Errorf("openvpn settings must reflect the client update, got %#v", clientsAfterUpdate)
 	}
 
-	// Without a final accounting and disconnect proof, retain the attachment.
-	if _, err := svc.Detach(inboundSvc, rec.Id, []int{open.Id}); err == nil {
-		t.Fatal("Detach(openvpn) accepted without verified final accounting")
+	// Detach keeps the canonical client and its traffic history, but must remove
+	// this protocol attachment just like it does for Xray-served inbounds.
+	if _, err := svc.Detach(inboundSvc, rec.Id, []int{open.Id}); err != nil {
+		t.Fatalf("Detach(openvpn): %v", err)
 	}
 	freshAfterDetach, err := inboundSvc.GetInbound(open.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clientsAfterDetach, err := inboundSvc.GetClients(freshAfterDetach)
-	if err != nil || len(clientsAfterDetach) != 1 || clientsAfterDetach[0].Email != email {
-		t.Fatalf("client settings were lost: %#v %v", clientsAfterDetach, err)
+	if err != nil || len(clientsAfterDetach) != 0 {
+		t.Fatalf("client remained in OpenVPN settings: %#v %v", clientsAfterDetach, err)
 	}
 	linksAfterDetach, err := svc.GetInboundIdsForRecord(rec.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundOpen = false
+	foundVLESS := false
 	for _, id := range linksAfterDetach {
 		if id == open.Id {
-			foundOpen = true
+			t.Fatal("client link remained after detach")
+		}
+		if id == vless.Id {
+			foundVLESS = true
 		}
 	}
-	if !foundOpen {
-		t.Fatal("client link was lost")
+	if !foundVLESS {
+		t.Fatal("detach removed the client's unrelated VLESS attachment")
+	}
+	if _, err := svc.GetRecordByEmail(nil, email); err != nil {
+		t.Fatalf("detach removed canonical client: %v", err)
 	}
 
+	// A canonical association can survive a prior daemon/settings interruption
+	// even though the credential is already absent from settings.clients. An
+	// explicit detach must repair that stale edge rather than report success and
+	// leave the client attached forever.
+	if err := db.Create(&model.ClientInbound{ClientId: rec.Id, InboundId: open.Id}).Error; err != nil {
+		t.Fatalf("create stale OpenVPN association: %v", err)
+	}
+	if _, err := svc.Detach(inboundSvc, rec.Id, []int{open.Id}); err != nil {
+		t.Fatalf("Detach stale OpenVPN association: %v", err)
+	}
+	staleLinks, err := svc.GetInboundIdsForRecord(rec.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range staleLinks {
+		if id == open.Id {
+			t.Fatal("stale OpenVPN association survived detach")
+		}
+	}
 }
 
 // TestCreateClientDirectlyOnOpenvpn covers creating a brand-new client whose

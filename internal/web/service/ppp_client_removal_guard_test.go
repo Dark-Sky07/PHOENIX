@@ -159,7 +159,6 @@ func TestPPPRemovalAndUnassignmentStayBlockedBeforeMutation(t *testing.T) {
 			_, err := svc.DeleteByEmailForInbounds(inboundSvc, client.Email, false, []int{ib.Id})
 			return err
 		}},
-		{"detach", func() error { _, err := svc.Detach(inboundSvc, client.Id, []int{ib.Id}); return err }},
 		{"inbound delete", func() error {
 			_, err := svc.DelInboundClientByEmail(inboundSvc, ib.Id, client.Email, false)
 			return err
@@ -210,7 +209,6 @@ func TestL2TPRemovalAndUnassignmentStayBlockedBeforeMutation(t *testing.T) {
 			_, err := svc.DeleteByEmailForInbounds(inboundSvc, client.Email, false, []int{ib.Id})
 			return err
 		}},
-		{"detach", func() error { _, err := svc.Detach(inboundSvc, client.Id, []int{ib.Id}); return err }},
 		{"inbound delete", func() error {
 			_, err := svc.DelInboundClientByEmail(inboundSvc, ib.Id, client.Email, false)
 			return err
@@ -454,18 +452,71 @@ func TestPPPBulkPreflightPreventsPartialDeletion(t *testing.T) {
 	}
 }
 
-func TestPPPLowerLevelBulkAndDetachedRuntimeRemovalBlocked(t *testing.T) {
+func TestDaemonDetachmentPreservesTrafficAndAllowsEmptyInboundRemoval(t *testing.T) {
+	for _, protocol := range []model.Protocol{model.PPTP, model.SSTP, model.L2TP, model.OpenVPN} {
+		t.Run(string(protocol), func(t *testing.T) {
+			ib, client, _ := seedPPPRemovalGuard(t)
+			db := database.GetDB()
+			if err := db.Model(ib).Update("protocol", protocol).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(&model.ClientGlobalTraffic{MasterGuid: "detach-master", Email: client.Email, Up: 70, Down: 80}).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := (&ClientService{}).Detach(&InboundService{}, client.Id, []int{ib.Id}); err != nil {
+				t.Fatalf("detach %s client: %v", protocol, err)
+			}
+			var links int64
+			if err := db.Model(&model.ClientInbound{}).Where("client_id = ? AND inbound_id = ?", client.Id, ib.Id).Count(&links).Error; err != nil {
+				t.Fatal(err)
+			}
+			if links != 0 {
+				t.Fatalf("detach left %d client link(s)", links)
+			}
+			var traffic xray.ClientTraffic
+			if err := db.Where("email = ?", client.Email).First(&traffic).Error; err != nil {
+				t.Fatalf("detach removed traffic history: %v", err)
+			}
+			if traffic.Up != 100 || traffic.Down != 50 {
+				t.Fatalf("detach changed cumulative traffic: %+v", traffic)
+			}
+			var global model.ClientGlobalTraffic
+			if err := db.Where("master_guid = ? AND email = ?", "detach-master", client.Email).First(&global).Error; err != nil {
+				t.Fatalf("detach removed global aggregate traffic: %v", err)
+			}
+			if global.Up != 70 || global.Down != 80 {
+				t.Fatalf("detach changed global aggregate traffic: %+v", global)
+			}
+			var canonical model.ClientRecord
+			if err := db.First(&canonical, client.Id).Error; err != nil {
+				t.Fatalf("detach removed canonical client: %v", err)
+			}
+			if _, err := (&InboundService{}).DelInbound(ib.Id); err != nil {
+				t.Fatalf("delete empty %s inbound after detach: %v", protocol, err)
+			}
+			var remaining int64
+			if err := db.Model(&model.Inbound{}).Where("id = ?", ib.Id).Count(&remaining).Error; err != nil || remaining != 0 {
+				t.Fatalf("empty inbound survived deletion: count=%d err=%v", remaining, err)
+			}
+		})
+	}
+}
+
+func TestPPPBulkDetachmentPreservesTraffic(t *testing.T) {
 	ib, client, _ := seedPPPRemovalGuard(t)
-	svc := &ClientService{}
-	if _, err := svc.delInboundClients(&InboundService{}, ib.Id, []*model.ClientRecord{client}, true); err == nil {
-		t.Fatal("lower bulk detachment bypassed PPP guard")
+	result, _, err := (&ClientService{}).BulkDetach(&InboundService{}, []string{client.Email}, []int{ib.Id})
+	if err != nil {
+		t.Fatalf("bulk detach: %v", err)
 	}
-	result := svc.bulkDelInboundClients(&InboundService{}, ib.Id, []string{client.Email}, map[string]*model.ClientRecord{transferEmailKey(client.Email): client}, true)
-	if result.perEmailSkipped[transferEmailKey(client.Email)] == "" {
-		t.Fatal("optimized bulk detachment bypassed PPP guard")
+	if len(result.Detached) != 1 || result.Detached[0] != client.Email {
+		t.Fatalf("unexpected bulk detach result: %+v", result)
 	}
-	var saved model.Inbound
-	if err := database.GetDB().First(&saved, ib.Id).Error; err != nil || saved.Settings != ib.Settings {
-		t.Fatalf("settings changed: %v", err)
+	var traffic xray.ClientTraffic
+	if err := database.GetDB().Where("email = ?", client.Email).First(&traffic).Error; err != nil {
+		t.Fatalf("bulk detach removed traffic history: %v", err)
+	}
+	if traffic.Up != 100 || traffic.Down != 50 {
+		t.Fatalf("bulk detach changed cumulative traffic: %+v", traffic)
 	}
 }
