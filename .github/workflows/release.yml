@@ -425,14 +425,18 @@ jobs:
 
           # Download mtg (MTProto sidecar) for Windows
           $MTG_VER = "2.2.8"
+          # The upstream asset name includes its version. Keep a separate
+          # local filename so the versioned archive is not shipped in bin.
+          $mtgAsset = "mtg-$MTG_VER-windows-amd64.zip"
           $mtgArchive = "mtg-windows-amd64.zip"
           $mtgSHA256 = "368f21a417687e23803f672d6c5ebcfab8c03fbdc0e4dcb7a3e3e11d36a066c8"
-          Invoke-WebRequest -Uri "https://github.com/9seconds/mtg/releases/download/v$MTG_VER/$mtgArchive" -OutFile $mtgArchive -MaximumRetryCount 10 -RetryIntervalSec 10
+          Invoke-WebRequest -Uri "https://github.com/9seconds/mtg/releases/download/v$MTG_VER/$mtgAsset" -OutFile $mtgArchive -MaximumRetryCount 10 -RetryIntervalSec 10
           if ((Get-FileHash -Path $mtgArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $mtgSHA256) { throw "mtg SHA-256 verification failed" }
           Expand-Archive -Path $mtgArchive -DestinationPath "mtg-tmp"
           $mtgExe = Get-ChildItem -Path "mtg-tmp" -Recurse -Filter "mtg.exe" | Select-Object -First 1
+          if ($null -eq $mtgExe) { throw "mtg archive does not contain mtg.exe" }
           Move-Item $mtgExe.FullName "mtg-windows-amd64.exe"
-          Remove-Item "mtg-windows-amd64.zip", "mtg-tmp" -Recurse -Force
+          Remove-Item $mtgArchive, "mtg-tmp" -Recurse -Force
 
           cd ..
           Copy-Item -Path ..\windows_files\* -Destination . -Recurse
