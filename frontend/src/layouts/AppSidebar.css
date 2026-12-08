@@ -340,7 +340,7 @@
 .drawer-handle {
   position: fixed;
   top: 12px;
-  left: 12px;
+  inset-inline-start: 12px;
   z-index: 1100;
   display: none;
   align-items: center;
@@ -423,7 +423,17 @@
 
 @media (max-width: 768px) {
   .drawer-handle {
+    top: max(12px, env(safe-area-inset-top));
+    inset-inline-start: max(12px, env(safe-area-inset-left));
     display: inline-flex;
+  }
+
+  .drawer-header {
+    padding-top: max(16px, env(safe-area-inset-top));
+  }
+
+  .drawer-footer {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
   }
 
   .ant-sidebar > .ant-layout-sider .ant-layout-sider-children,

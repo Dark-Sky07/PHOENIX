@@ -55,6 +55,8 @@ import {
 } from '@/schemas/client';
 import { parseMsg } from '@/utils/zodValidate';
 
+import './GroupsPage.css';
+
 const ClientRecordListSchema = z.array(ClientRecordSchema).nullable().transform((v) => v ?? []);
 
 const SubLinksModal = lazy(() => import('../clients/SubLinksModal'));
@@ -512,22 +514,78 @@ export default function GroupsPage() {
                   <StatStrip size={isMobile ? 'compact' : 'default'} items={groupStats} />
 
                   <Card className="phoenix-table-card phoenix-rise phoenix-rise-3">
-                    <Table<GroupSummary>
-                      dataSource={groups}
-                      columns={columns}
-                      rowKey="name"
-                      size="middle"
-                      pagination={false}
-                      loading={loading}
-                      locale={{
-                        emptyText: (
-                          <div className="phoenix-empty">
+                    {isMobile ? (
+                      <div className="group-cards" aria-label={t('menu.groups', 'Groups')}>
+                        {groups.length > 0 ? groups.map((group) => (
+                          <article className="group-card" key={group.name}>
+                            <header className="group-card-header">
+                              <div className="group-card-name">
+                                <Tag color="geekblue">{group.name}</Tag>
+                              </div>
+                              <div className="group-card-actions">
+                                <Dropdown trigger={['click']} menu={{ items: rowActions(group) }}>
+                                  <Button
+                                    aria-label={t('pages.clients.actions')}
+                                    icon={<MoreOutlined />}
+                                    size="small"
+                                    type="text"
+                                  />
+                                </Dropdown>
+                                <Tooltip title={t('pages.groups.rename')}>
+                                  <Button
+                                    aria-label={t('pages.groups.rename')}
+                                    icon={<EditOutlined />}
+                                    size="small"
+                                    type="text"
+                                    onClick={() => openRename(group)}
+                                  />
+                                </Tooltip>
+                              </div>
+                            </header>
+                            <dl className="group-card-metrics">
+                              <div className="group-card-metric">
+                                <dt>{t('pages.groups.clientCount')}</dt>
+                                <dd>{group.clientCount || 0}</dd>
+                              </div>
+                              <div className="group-card-metric">
+                                <dt>{t('pages.groups.trafficUsed')}</dt>
+                                <dd>{SizeFormatter.sizeFormat(group.trafficUsed || 0)}</dd>
+                              </div>
+                              <div className="group-card-metric">
+                                <dt>{t('pages.groups.upload')}</dt>
+                                <dd>{SizeFormatter.sizeFormat(group.up || 0)}</dd>
+                              </div>
+                              <div className="group-card-metric">
+                                <dt>{t('pages.groups.download')}</dt>
+                                <dd>{SizeFormatter.sizeFormat(group.down || 0)}</dd>
+                              </div>
+                            </dl>
+                          </article>
+                        )) : (
+                          <div className="phoenix-empty group-cards-empty">
                             <TagsOutlined />
                             <div>{t('noData')}</div>
                           </div>
-                        ),
-                      }}
-                    />
+                        )}
+                      </div>
+                    ) : (
+                      <Table<GroupSummary>
+                        dataSource={groups}
+                        columns={columns}
+                        rowKey="name"
+                        size="middle"
+                        pagination={false}
+                        loading={loading}
+                        locale={{
+                          emptyText: (
+                            <div className="phoenix-empty">
+                              <TagsOutlined />
+                              <div>{t('noData')}</div>
+                            </div>
+                          ),
+                        }}
+                      />
+                    )}
                   </Card>
                 </>
               )}

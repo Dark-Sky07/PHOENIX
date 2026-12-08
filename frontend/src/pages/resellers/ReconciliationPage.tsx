@@ -254,7 +254,7 @@ export default function ReconciliationPage() {
       <Layout className={isDark ? 'phoenix-layout is-dark' : 'phoenix-layout'} style={{ minHeight: '100vh', background: 'transparent' }}>
         <AppSidebar />
         <Layout.Content>
-          <div className={['resellers-page', isDark ? 'is-dark' : '', isUltra ? 'is-ultra' : ''].filter(Boolean).join(' ')}>
+          <div className={['resellers-page', 'reconciliation-page', isDark ? 'is-dark' : '', isUltra ? 'is-ultra' : ''].filter(Boolean).join(' ')}>
             {messageContextHolder}
             <PageHeader
               title={t('resellers.reconciliationTitle', 'Traffic reconciliation')}

@@ -4,6 +4,7 @@ import { Alert, Button, Card, Col, Divider, Form, Input, List, Modal, Result, Ro
 import { CheckCircleOutlined, CustomerServiceOutlined, FileTextOutlined, LinkOutlined, LoginOutlined, LogoutOutlined, SafetyCertificateOutlined, ShoppingCartOutlined, UserAddOutlined } from '@ant-design/icons';
 
 import { HttpUtil, currencyFractionDigits, formatMoney } from '@/utils';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 interface PortalAccount { id: number; email: string; state: string; emailVerifiedAt: number; csrfToken?: string }
 interface Product { id: number; slug: string; name: string; description?: string; currency: string; amountMinor: number; active: boolean }
@@ -21,6 +22,7 @@ const csrfHeaders = (csrf: string) => ({ headers: { 'X-Phoenix-Customer-CSRF': c
 /** Public, customer-only commercial portal. This does not share the operator SPA session. */
 export default function CustomerPortalPage() {
   const queryClient = useQueryClient();
+  const { isMobile } = useMediaQuery();
   const [account, setAccount] = useState<PortalAccount | null>(null);
   const [csrf, setCSRF] = useState('');
   const [busy, setBusy] = useState(false);
@@ -191,7 +193,7 @@ export default function CustomerPortalPage() {
     } else messageApi.error(result.msg || 'Sign-out failed.');
   }
 
-  return <main style={{ minHeight: '100vh', padding: '32px 16px', background: '#f5f7fb' }}>
+  return <main style={{ minHeight: '100vh', padding: isMobile ? '20px 12px' : '32px 16px', background: '#f5f7fb' }}>
     {holder}
     <div style={{ maxWidth: 1080, margin: '0 auto' }}>
       <Space direction="vertical" size={20} style={{ width: '100%' }}>
@@ -226,10 +228,10 @@ export default function CustomerPortalPage() {
 
         {account && <Card title="Notifications" extra={<Button onClick={() => { void endpoints.refetch(); void deliveries.refetch(); }}>Refresh</Button>}>
           <Alert type="info" showIcon message="Choose where we can send order and service updates" description="Email, Telegram chat IDs, and SMS numbers are encrypted. A verification code proves you control each destination." style={{ marginBottom: 16 }} />
-          <Form layout="inline" onFinish={(values) => void addEndpoint(values)} style={{ marginBottom: 16 }}>
-            <Form.Item name="channel" rules={[{ required: true }]}><Select style={{ minWidth: 130 }} placeholder="Channel" options={[{ value: 'email', label: 'Email' }, { value: 'telegram', label: 'Telegram chat ID' }, { value: 'sms', label: 'SMS' }]} /></Form.Item>
-            <Form.Item name="address" rules={[{ required: true }]}><Input style={{ minWidth: 260 }} placeholder="Email, chat ID, or +E.164 number" /></Form.Item>
-            <Button type="primary" htmlType="submit" loading={busy}>Add destination</Button>
+          <Form layout={isMobile ? 'vertical' : 'inline'} onFinish={(values) => void addEndpoint(values)} style={{ marginBottom: 16 }}>
+            <Form.Item name="channel" rules={[{ required: true }]}><Select style={{ width: isMobile ? '100%' : undefined, minWidth: isMobile ? 0 : 130 }} placeholder="Channel" options={[{ value: 'email', label: 'Email' }, { value: 'telegram', label: 'Telegram chat ID' }, { value: 'sms', label: 'SMS' }]} /></Form.Item>
+            <Form.Item name="address" rules={[{ required: true }]}><Input style={{ width: isMobile ? '100%' : undefined, minWidth: isMobile ? 0 : 260 }} placeholder="Email, chat ID, or +E.164 number" /></Form.Item>
+            <Button block={isMobile} type="primary" htmlType="submit" loading={busy}>Add destination</Button>
           </Form>
           {endpoints.isLoading ? <Spin /> : <List size="small" dataSource={endpoints.data || []} locale={{ emptyText: 'No notification destinations yet.' }} renderItem={(endpoint) => <List.Item actions={[endpoint.enabled ? <Button danger size="small" loading={busy} onClick={() => void deleteEndpoint(endpoint.id)}>Remove</Button> : <Form layout="inline" onFinish={(values) => void verifyEndpoint(endpoint.id, values.code)}><Form.Item name="code" rules={[{ required: true, len: 6 }]}><Input size="small" maxLength={6} placeholder="6-digit code" /></Form.Item><Button size="small" htmlType="submit" loading={busy}>Verify</Button></Form>]}><List.Item.Meta title={<Space><Tag color={endpoint.channel === 'email' ? 'blue' : endpoint.channel === 'telegram' ? 'cyan' : 'purple'}>{endpoint.channel}</Tag><Tag color={endpoint.enabled ? 'green' : 'orange'}>{endpoint.enabled ? 'verified' : 'verification pending'}</Tag></Space>} description={endpoint.enabled ? 'Enabled for customer order and service updates.' : 'Code expires in 15 minutes.'} /></List.Item>} />}
           {deliveries.data?.length ? <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>Latest delivery: {deliveries.data[0].event.replaceAll('.', ' ')} · {deliveries.data[0].status}{deliveries.data[0].lastError ? ` · ${deliveries.data[0].lastError}` : ''}</Typography.Paragraph> : null}
