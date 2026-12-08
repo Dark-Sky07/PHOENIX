@@ -51,7 +51,7 @@ func (t *Tgbot) redeemResellerStart(chatId int64, from *telego.User, code string
 		return
 	}
 	t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.resellerLinked",
-		"Name=="+resellerDisplayName(reseller)))
+		"Name=="+escapeTelegramHTML(resellerDisplayName(reseller))))
 	t.SendResellerAnswer(chatId, t.I18nBot("tgbot.commands.pleaseChoose"))
 }
 
@@ -87,7 +87,7 @@ func (t *Tgbot) sendResellerUsage(chatId int64, reseller *model.Reseller) {
 		pct = int(stat.AllocatedTraffic * 100 / reseller.TrafficLimit)
 	}
 	t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.resellerUsage",
-		"Name=="+resellerDisplayName(reseller),
+		"Name=="+escapeTelegramHTML(resellerDisplayName(reseller)),
 		"Allocated=="+common.FormatTraffic(stat.AllocatedTraffic),
 		"TrafficLimit=="+trafficLimit,
 		"Pct=="+strconv.Itoa(pct),

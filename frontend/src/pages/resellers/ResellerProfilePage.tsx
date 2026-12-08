@@ -717,7 +717,7 @@ export default function ResellerProfilePage() {
                                   icon={<SendOutlined />}
                                   href={`https://t.me/${tgLink.botUsername}?start=reseller_${tgLink.code}`}
                                   target="_blank"
-                                  rel="noreferrer"
+                                  rel="noopener noreferrer"
                                 >
                                   {t('resellers.telegram.openBot', 'Open in Telegram')}
                                 </Button>

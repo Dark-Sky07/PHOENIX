@@ -239,12 +239,21 @@ func addToBuffer(level string, newLog string) {
 
 // GetLogs retrieves up to c log entries from the buffer that are at or below the specified level.
 func GetLogs(c int, level string) []string {
-	var output []string
-	logLevel, _ := logging.LogLevel(level)
+	if c <= 0 {
+		return []string{}
+	}
+	logLevel, err := logging.LogLevel(level)
+	if err != nil {
+		return []string{}
+	}
 
 	logBufferMu.Lock()
 	defer logBufferMu.Unlock()
-	for i := len(logBuffer) - 1; i >= 0 && len(output) <= c; i-- {
+	if c > len(logBuffer) {
+		c = len(logBuffer)
+	}
+	output := make([]string, 0, c)
+	for i := len(logBuffer) - 1; i >= 0 && len(output) < c; i-- {
 		if logBuffer[i].level <= logLevel {
 			output = append(output, fmt.Sprintf("%s %s - %s", logBuffer[i].time, logBuffer[i].level, logBuffer[i].log))
 		}

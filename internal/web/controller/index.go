@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"net/http"
+	"strings"
 	"text/template"
 	"time"
 
@@ -77,7 +78,8 @@ const (
 
 func (a *IndexController) oidcRedirectURI(c *gin.Context) string {
 	scheme := "http"
-	if c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https" {
+	forwardedProto := strings.TrimSpace(strings.Split(c.GetHeader("X-Forwarded-Proto"), ",")[0])
+	if c.Request.TLS != nil || (isTrustedForwardedRequest(c) && strings.EqualFold(forwardedProto, "https")) {
 		scheme = "https"
 	}
 	host, _ := a.settingService.GetWebDomain()

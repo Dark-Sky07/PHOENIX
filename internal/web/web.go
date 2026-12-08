@@ -170,6 +170,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	directHTTPS := s.isDirectHTTPSConfigured()
 	sendHSTS := directHTTPS && !config.IsSkipHSTS()
 	engine.Use(middleware.SecurityHeadersMiddleware(sendHSTS))
+	engine.Use(middleware.RequestBodyLimitMiddleware())
 
 	webDomain, err := s.settingService.GetWebDomain()
 	if err != nil {
@@ -241,19 +242,6 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	controller.SetDistFS(distFS)
 
 	g := engine.Group(basePath)
-
-	// Fresh installations expose only this one-time setup flow. It is registered
-	// before the gate; every established installation bypasses the gate.
-	setup := controller.NewInitialSetupController(g)
-	if token, setupErr := (service.InitialSetupService{}).Ensure(); setupErr != nil {
-		return nil, setupErr
-	} else if token != "" {
-		// Do not log the token: request logs, log collectors, and browser
-		// history are not secret stores. It is available only in the 0600
-		// local file named below.
-		logger.Warningf("PHOENIX initial setup required. Open %ssetup and read the one-time token from %s", basePath, (service.InitialSetupService{}).TokenFilePath())
-	}
-	g.Use(setup.Gate)
 
 	s.index = controller.NewIndexController(g)
 	s.panel = controller.NewXUIController(g)

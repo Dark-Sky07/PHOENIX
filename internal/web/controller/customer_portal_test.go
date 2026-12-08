@@ -7,11 +7,53 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dark-Sky07/phoenix/internal/database"
 )
+
+func TestCustomerPortalRejectsRepeatedAnonymousCredentialAttempts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	if err := database.InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	previous := defaultCustomerPortalLimiter
+	defaultCustomerPortalLimiter = newLoginLimiter(2, time.Hour, time.Hour)
+	t.Cleanup(func() { defaultCustomerPortalLimiter = previous })
+
+	router := gin.New()
+	NewCustomerPortalController(router.Group(""))
+	request := func(path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.RemoteAddr = "198.51.100.55:4242"
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+
+	for i := 0; i < 2; i++ {
+		if got := request("/api/portal/login", `{"email":"nobody@example.test","password":"not-the-right-password"}`).Code; got != http.StatusUnauthorized {
+			t.Fatalf("failed login %d status = %d, want %d", i+1, got, http.StatusUnauthorized)
+		}
+	}
+	if got := request("/api/portal/login", `{"email":"nobody@example.test","password":"not-the-right-password"}`).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("blocked login status = %d, want %d", got, http.StatusTooManyRequests)
+	}
+
+	for i := 0; i < 2; i++ {
+		if got := request("/api/portal/register", `{"email":"invalid","password":"short"}`).Code; got != http.StatusBadRequest {
+			t.Fatalf("failed registration %d status = %d, want %d", i+1, got, http.StatusBadRequest)
+		}
+	}
+	if got := request("/api/portal/register", `{"email":"invalid","password":"short"}`).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("blocked registration status = %d, want %d", got, http.StatusTooManyRequests)
+	}
+}
 
 func TestCustomerPortalOwnsSeparateSessionAndCSRFBoundary(t *testing.T) {
 	gin.SetMode(gin.TestMode)

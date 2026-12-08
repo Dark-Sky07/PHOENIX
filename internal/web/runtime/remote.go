@@ -23,14 +23,21 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/xray"
 )
 
-const remoteHTTPTimeout = 10 * time.Second
+const (
+	remoteHTTPTimeout      = 10 * time.Second
+	remoteMaxResponseBytes = 8 << 20
+	remoteMaxHeaderBytes   = 64 << 10
+)
 
 var remoteHTTPClient = &http.Client{
 	Transport: &http.Transport{
-		MaxIdleConns:        64,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     60 * time.Second,
-		DialContext:         netsafe.SSRFGuardedDialContext,
+		MaxIdleConns:           64,
+		MaxIdleConnsPerHost:    4,
+		IdleConnTimeout:        60 * time.Second,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  10 * time.Second,
+		MaxResponseHeaderBytes: remoteMaxHeaderBytes,
+		DialContext:            netsafe.SSRFGuardedDialContext,
 	},
 }
 
@@ -91,7 +98,7 @@ func (r *Remote) baseURL() (string, error) {
 }
 
 func (r *Remote) do(ctx context.Context, method, path string, body any) (*envelope, error) {
-	return r.doWithClient(ctx, method, path, body, remoteHTTPClient, 0)
+	return r.doWithClient(ctx, method, path, body, remoteHTTPClient, remoteMaxResponseBytes)
 }
 
 // maxResponse bounds sensitive small protocol responses before JSON decoding.

@@ -47,7 +47,7 @@ func (t *Tgbot) OnReceive() {
 		tgBotMutex.Unlock()
 
 		h.HandleMessage(func(ctx *th.Context, message telego.Message) error {
-			delete(userStates, message.Chat.ID)
+			clearUserState(message.Chat.ID, message.From.ID)
 			t.SendMsgToTgbot(message.Chat.ID, t.I18nBot("tgbot.keyboardClosed"), tu.ReplyKeyboardRemove())
 			return nil
 		}, th.TextEqual(t.I18nBot("tgbot.buttons.closeKeyboard")))
@@ -62,7 +62,7 @@ func (t *Tgbot) OnReceive() {
 				messageWorkerPool <- struct{}{}        // Acquire worker
 				defer func() { <-messageWorkerPool }() // Release worker
 
-				delete(userStates, message.Chat.ID)
+				clearUserState(message.Chat.ID, message.From.ID)
 				t.answerCommand(&message, message.Chat.ID, checkAdmin(message.From.ID))
 			}()
 			return nil
@@ -74,25 +74,28 @@ func (t *Tgbot) OnReceive() {
 				messageWorkerPool <- struct{}{}        // Acquire worker
 				defer func() { <-messageWorkerPool }() // Release worker
 
-				delete(userStates, query.Message.GetChat().ID)
+				clearUserState(query.Message.GetChat().ID, query.From.ID)
 				t.answerCallback(&query, checkAdmin(query.From.ID))
 			}()
 			return nil
 		}, th.AnyCallbackQueryWithMessage())
 
 		h.HandleMessage(func(ctx *th.Context, message telego.Message) error {
-			if userState, exists := userStates[message.Chat.ID]; exists {
+			if userState, exists := getUserState(message.Chat.ID, message.From.ID); exists {
+				if !checkAdmin(message.From.ID) {
+					return nil
+				}
 				switch userState {
 				case "awaiting_email":
-					if client_Email == strings.TrimSpace(message.Text) {
+					if getClientDraft(message.Chat.ID, message.From.ID).email == strings.TrimSpace(message.Text) {
 						t.SendMsgToTgbotDeleteAfter(message.Chat.ID, t.I18nBot("tgbot.messages.using_default_value"), 3, tu.ReplyKeyboardRemove())
-						delete(userStates, message.Chat.ID)
+						clearUserState(message.Chat.ID, message.From.ID)
 						return nil
 					}
 
-					client_Email = strings.TrimSpace(message.Text)
-					if t.isSingleWord(client_Email) {
-						userStates[message.Chat.ID] = "awaiting_email"
+					draft := updateClientDraft(message.Chat.ID, message.From.ID, func(d *clientDraft) { d.email = strings.TrimSpace(message.Text) })
+					if t.isSingleWord(draft.email) {
+						setUserState(message.Chat.ID, message.From.ID, "awaiting_email")
 
 						cancel_btn_markup := tu.InlineKeyboard(
 							tu.InlineKeyboardRow(
@@ -103,27 +106,27 @@ func (t *Tgbot) OnReceive() {
 						t.SendMsgToTgbot(message.Chat.ID, t.I18nBot("tgbot.messages.incorrect_input"), cancel_btn_markup)
 					} else {
 						t.SendMsgToTgbotDeleteAfter(message.Chat.ID, t.I18nBot("tgbot.messages.received_email"), 3, tu.ReplyKeyboardRemove())
-						delete(userStates, message.Chat.ID)
-						t.addClient(message.Chat.ID, t.BuildClientDraftMessage())
+						clearUserState(message.Chat.ID, message.From.ID)
+						t.addClient(message.Chat.ID, message.From.ID, t.BuildClientDraftMessage(message.Chat.ID, message.From.ID))
 					}
 				case "awaiting_comment":
-					if client_Comment == strings.TrimSpace(message.Text) {
+					if getClientDraft(message.Chat.ID, message.From.ID).comment == strings.TrimSpace(message.Text) {
 						t.SendMsgToTgbotDeleteAfter(message.Chat.ID, t.I18nBot("tgbot.messages.using_default_value"), 3, tu.ReplyKeyboardRemove())
-						delete(userStates, message.Chat.ID)
+						clearUserState(message.Chat.ID, message.From.ID)
 						return nil
 					}
 
-					client_Comment = strings.TrimSpace(message.Text)
+					updateClientDraft(message.Chat.ID, message.From.ID, func(d *clientDraft) { d.comment = strings.TrimSpace(message.Text) })
 					t.SendMsgToTgbotDeleteAfter(message.Chat.ID, t.I18nBot("tgbot.messages.received_comment"), 3, tu.ReplyKeyboardRemove())
-					delete(userStates, message.Chat.ID)
-					t.addClient(message.Chat.ID, t.BuildClientDraftMessage())
+					clearUserState(message.Chat.ID, message.From.ID)
+					t.addClient(message.Chat.ID, message.From.ID, t.BuildClientDraftMessage(message.Chat.ID, message.From.ID))
 				case "awaiting_tg_id":
 					input := strings.TrimSpace(message.Text)
 					if input == "" || input == "-" || strings.EqualFold(input, "none") {
-						client_TgID = ""
+						updateClientDraft(message.Chat.ID, message.From.ID, func(d *clientDraft) { d.tgID = "" })
 						t.SendMsgToTgbotDeleteAfter(message.Chat.ID, t.I18nBot("tgbot.messages.using_default_value"), 3, tu.ReplyKeyboardRemove())
-						delete(userStates, message.Chat.ID)
-						t.addClient(message.Chat.ID, t.BuildClientDraftMessage())
+						clearUserState(message.Chat.ID, message.From.ID)
+						t.addClient(message.Chat.ID, message.From.ID, t.BuildClientDraftMessage(message.Chat.ID, message.From.ID))
 						return nil
 					}
 					if _, err := strconv.ParseInt(input, 10, 64); err != nil {
@@ -135,10 +138,10 @@ func (t *Tgbot) OnReceive() {
 						t.SendMsgToTgbot(message.Chat.ID, t.I18nBot("tgbot.messages.incorrect_input"), cancel_btn_markup)
 						return nil
 					}
-					client_TgID = input
+					updateClientDraft(message.Chat.ID, message.From.ID, func(d *clientDraft) { d.tgID = input })
 					t.SendMsgToTgbotDeleteAfter(message.Chat.ID, t.I18nBot("tgbot.messages.userSaved"), 3, tu.ReplyKeyboardRemove())
-					delete(userStates, message.Chat.ID)
-					t.addClient(message.Chat.ID, t.BuildClientDraftMessage())
+					clearUserState(message.Chat.ID, message.From.ID)
+					t.addClient(message.Chat.ID, message.From.ID, t.BuildClientDraftMessage(message.Chat.ID, message.From.ID))
 				case "awaiting_broadcast":
 					draft := strings.TrimSpace(message.Text)
 					if draft == "" {
@@ -149,13 +152,13 @@ func (t *Tgbot) OnReceive() {
 						t.SendMsgToTgbot(message.Chat.ID, t.I18nBot("tgbot.messages.broadcastTooLong"), t.broadcastCancelKeyboard())
 						return nil
 					}
-					delete(userStates, message.Chat.ID)
+					clearUserState(message.Chat.ID, message.From.ID)
 					recipients := t.collectBroadcastRecipients()
 					if len(recipients) == 0 {
 						t.SendMsgToTgbot(message.Chat.ID, t.I18nBot("tgbot.messages.broadcastNoRecipients"), tu.ReplyKeyboardRemove())
 						return nil
 					}
-					setBroadcastDraft(message.Chat.ID, draft)
+					setBroadcastDraft(message.Chat.ID, message.From.ID, draft)
 					t.SendMsgToTgbot(message.Chat.ID, t.broadcastPreviewText(draft, len(recipients)), t.broadcastConfirmKeyboard())
 				}
 
@@ -224,7 +227,7 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 		}
 		msg += t.I18nBot("tgbot.commands.start", "Firstname=="+html.EscapeString(message.From.FirstName))
 		if isAdmin {
-			msg += t.I18nBot("tgbot.commands.welcome", "Hostname=="+hostname)
+			msg += t.I18nBot("tgbot.commands.welcome", "Hostname=="+escapeTelegramHTML(hostname))
 		}
 		msg += "\n\n" + t.I18nBot("tgbot.commands.pleaseChoose")
 		if !isAdmin {
@@ -270,7 +273,7 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 	case "broadcast":
 		onlyMessage = true
 		if isAdmin {
-			userStates[chatId] = "awaiting_broadcast"
+			setUserState(chatId, message.From.ID, "awaiting_broadcast")
 			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.broadcastPrompt"), t.broadcastCancelKeyboard())
 		} else {
 			handleUnknownCommand()
@@ -282,7 +285,7 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 				if t.xrayService.IsXrayRunning() {
 					err := t.xrayService.RestartXray(true)
 					if err != nil {
-						msg += t.I18nBot("tgbot.commands.restartFailed", "Error=="+err.Error())
+						msg += t.I18nBot("tgbot.commands.restartFailed", "Error=="+escapeTelegramHTML(err.Error()))
 					} else {
 						msg += t.I18nBot("tgbot.commands.restartSuccess")
 					}
@@ -324,6 +327,7 @@ func isCommandForBot(text string, username string) bool {
 // answerCallback processes callback queries from inline keyboards.
 func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool) {
 	chatId := callbackQuery.Message.GetChat().ID
+	actorID := callbackQuery.From.ID
 
 	if isAdmin {
 		// get query from hash storage
@@ -350,7 +354,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					return
 				}
 				inbound, _ := t.inboundService.GetInbound(inboundIdInt)
-				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+inbound.Remark), clientsKB)
+				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+escapeTelegramHTML(inbound.Remark)), clientsKB)
 			case "get_clients_for_individual":
 				inboundId := dataArray[1]
 				inboundIdInt, err := strconv.Atoi(inboundId)
@@ -364,7 +368,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					return
 				}
 				inbound, _ := t.inboundService.GetInbound(inboundIdInt)
-				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+inbound.Remark), clientsKB)
+				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+escapeTelegramHTML(inbound.Remark)), clientsKB)
 			case "get_clients_for_qr":
 				inboundId := dataArray[1]
 				inboundIdInt, err := strconv.Atoi(inboundId)
@@ -378,7 +382,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					return
 				}
 				inbound, _ := t.inboundService.GetInbound(inboundIdInt)
-				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+inbound.Remark), clientsKB)
+				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+escapeTelegramHTML(inbound.Remark)), clientsKB)
 			case "client_sub_links":
 				t.sendClientSubLinks(chatId, email)
 				return
@@ -539,11 +543,11 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 				t.searchClient(chatId, email, callbackQuery.Message.GetMessageID())
 			case "add_client_limit_traffic_c":
 				limitTraffic, _ := strconv.ParseInt(dataArray[1], 10, 64)
-				client_TotalGB = limitTraffic * 1024 * 1024 * 1024
+				updateClientDraft(chatId, actorID, func(d *clientDraft) { d.totalGB = limitTraffic * 1024 * 1024 * 1024 })
 				messageId := callbackQuery.Message.GetMessageID()
-				message_text := t.BuildClientDraftMessage()
+				message_text := t.BuildClientDraftMessage(chatId, actorID)
 
-				t.addClient(callbackQuery.Message.GetChat().ID, message_text, messageId)
+				t.addClient(chatId, actorID, message_text, messageId)
 				t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.successfulOperation"))
 			case "add_client_limit_traffic_in":
 				if len(dataArray) >= 2 {
@@ -738,24 +742,24 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 				t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.errorOperation"))
 				t.searchClient(chatId, email, callbackQuery.Message.GetMessageID())
 			case "add_client_reset_exp_c":
-				client_ExpiryTime = 0
 				days, _ := strconv.ParseInt(dataArray[1], 10, 64)
-				var date int64
-				if client_ExpiryTime > 0 {
-					if client_ExpiryTime-time.Now().Unix()*1000 < 0 {
-						date = -int64(days * 24 * 60 * 60000)
+				updateClientDraft(chatId, actorID, func(d *clientDraft) {
+					d.expiryTime = 0
+					if d.expiryTime > 0 {
+						if d.expiryTime-time.Now().UnixMilli() < 0 {
+							d.expiryTime = -days * 24 * 60 * 60 * 1000
+						} else {
+							d.expiryTime += days * 24 * 60 * 60 * 1000
+						}
 					} else {
-						date = client_ExpiryTime + int64(days*24*60*60000)
+						d.expiryTime -= days * 24 * 60 * 60 * 1000
 					}
-				} else {
-					date = client_ExpiryTime - int64(days*24*60*60000)
-				}
-				client_ExpiryTime = date
+				})
 
 				messageId := callbackQuery.Message.GetMessageID()
-				message_text := t.BuildClientDraftMessage()
+				message_text := t.BuildClientDraftMessage(chatId, actorID)
 
-				t.addClient(callbackQuery.Message.GetChat().ID, message_text, messageId)
+				t.addClient(chatId, actorID, message_text, messageId)
 				t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.successfulOperation"))
 			case "add_client_reset_exp_in":
 				if len(dataArray) >= 2 {
@@ -928,13 +932,13 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 			case "add_client_ip_limit_c":
 				if len(dataArray) == 2 {
 					count, _ := strconv.Atoi(dataArray[1])
-					client_LimitIP = count
+					updateClientDraft(chatId, actorID, func(d *clientDraft) { d.limitIP = count })
 				}
 
 				messageId := callbackQuery.Message.GetMessageID()
-				message_text := t.BuildClientDraftMessage()
+				message_text := t.BuildClientDraftMessage(chatId, actorID)
 
-				t.addClient(callbackQuery.Message.GetChat().ID, message_text, messageId)
+				t.addClient(chatId, actorID, message_text, messageId)
 				t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.successfulOperation"))
 			case "add_client_ip_limit_in":
 				if len(dataArray) >= 2 {
@@ -1091,52 +1095,40 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+inbound.Remark), clients)
+				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseClient", "Inbound=="+escapeTelegramHTML(inbound.Remark)), clients)
 			case "add_client_to":
-				client_Email = t.randomLowerAndNum(8)
-				client_LimitIP = 0
-				client_TotalGB = 0
-				client_ExpiryTime = 0
-				client_Enable = true
-				client_TgID = ""
-				client_SubID = t.randomLowerAndNum(16)
-				client_Comment = ""
-				client_Reset = 0
-
-				inboundId := dataArray[1]
-				inboundIdInt, err := strconv.Atoi(inboundId)
+				inboundID, err := strconv.Atoi(dataArray[1])
 				if err != nil {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				receiver_inbound_ID = inboundIdInt
-				receiver_inbound_IDs = []int{inboundIdInt}
-				t.addClient(callbackQuery.Message.GetChat().ID, t.BuildClientDraftMessage())
+				t.resetClientDraft(chatId, actorID)
+				updateClientDraft(chatId, actorID, func(d *clientDraft) {
+					d.inboundID = inboundID
+					d.inboundIDs = []int{inboundID}
+				})
+				t.addClient(chatId, actorID, t.BuildClientDraftMessage(chatId, actorID))
 			case "add_client_toggle_attach":
-				inboundIdStr := dataArray[1]
-				inboundIdInt, err := strconv.Atoi(inboundIdStr)
+				inboundID, err := strconv.Atoi(dataArray[1])
 				if err != nil {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				found := -1
-				for i, id := range receiver_inbound_IDs {
-					if id == inboundIdInt {
-						found = i
-						break
+				updateClientDraft(chatId, actorID, func(d *clientDraft) {
+					for i, id := range d.inboundIDs {
+						if id == inboundID {
+							d.inboundIDs = append(d.inboundIDs[:i], d.inboundIDs[i+1:]...)
+							return
+						}
 					}
-				}
-				if found >= 0 {
-					receiver_inbound_IDs = append(receiver_inbound_IDs[:found], receiver_inbound_IDs[found+1:]...)
-				} else {
-					receiver_inbound_IDs = append(receiver_inbound_IDs, inboundIdInt)
-				}
-				picker, err := t.getInboundsAttachPicker()
+					d.inboundIDs = append(d.inboundIDs, inboundID)
+				})
+				picker, err := t.getInboundsAttachPicker(chatId, actorID)
 				if err != nil {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				t.editMessageCallbackTgBot(callbackQuery.Message.GetChat().ID, callbackQuery.Message.GetMessageID(), picker)
+				t.editMessageCallbackTgBot(chatId, callbackQuery.Message.GetMessageID(), picker)
 			}
 			return
 		} else {
@@ -1173,10 +1165,10 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseInbound"), inbounds)
 			case "broadcast":
 				t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.broadcast"))
-				userStates[chatId] = "awaiting_broadcast"
+				setUserState(chatId, actorID, "awaiting_broadcast")
 				t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.broadcastPrompt"), t.broadcastCancelKeyboard())
 			case "broadcast_send":
-				draft, ok := takeBroadcastDraft(chatId)
+				draft, ok := takeBroadcastDraft(chatId, actorID)
 				if !ok || strings.TrimSpace(draft) == "" {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.messages.broadcastCanceled"))
 					return
@@ -1194,8 +1186,8 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 				t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
 				go t.runBroadcast(chatId, draft, recipients)
 			case "broadcast_cancel":
-				takeBroadcastDraft(chatId)
-				delete(userStates, chatId)
+				takeBroadcastDraft(chatId, actorID)
+				clearUserState(chatId, actorID)
 				t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.messages.broadcastCanceled"))
 				t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
 			}
@@ -1256,7 +1248,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		traffics, err := t.inboundService.GetClientTrafficTgBot(tgUserID)
 		if err != nil {
 			// fallback to message
-			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOperation")+"\r\n"+err.Error())
+			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOperation")+"\r\n"+escapeTelegramHTML(err.Error()))
 			return
 		}
 		if len(traffics) == 0 {
@@ -1278,7 +1270,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		tgUserID := callbackQuery.From.ID
 		traffics, err := t.inboundService.GetClientTrafficTgBot(tgUserID)
 		if err != nil {
-			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOperation")+"\r\n"+err.Error())
+			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOperation")+"\r\n"+escapeTelegramHTML(err.Error()))
 			return
 		}
 		if len(traffics) == 0 {
@@ -1300,7 +1292,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		tgUserID := callbackQuery.From.ID
 		traffics, err := t.inboundService.GetClientTrafficTgBot(tgUserID)
 		if err != nil {
-			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOccurred")+"\r\n"+err.Error())
+			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOccurred")+"\r\n"+escapeTelegramHTML(err.Error()))
 			return
 		}
 		if len(traffics) == 0 {
@@ -1327,15 +1319,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.commands"))
 		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.commands.helpAdminCommands"))
 	case "add_client":
-		client_Email = t.randomLowerAndNum(8)
-		client_LimitIP = 0
-		client_TotalGB = 0
-		client_ExpiryTime = 0
-		client_Enable = true
-		client_TgID = ""
-		client_SubID = t.randomLowerAndNum(16)
-		client_Comment = ""
-		client_Reset = 0
+		t.resetClientDraft(chatId, actorID)
 
 		inbounds, err := t.getInboundsAddClient()
 		if err != nil {
@@ -1346,37 +1330,37 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseInbound"), inbounds)
 	case "add_client_ch_default_email":
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
-		userStates[chatId] = "awaiting_email"
+		setUserState(chatId, actorID, "awaiting_email")
 		cancel_btn_markup := tu.InlineKeyboard(
 			tu.InlineKeyboardRow(
 				tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.use_default")).WithCallbackData("add_client_default_info"),
 			),
 		)
-		prompt_message := t.I18nBot("tgbot.messages.email_prompt", "ClientEmail=="+client_Email)
+		prompt_message := t.I18nBot("tgbot.messages.email_prompt", "ClientEmail=="+escapeTelegramHTML(getClientDraft(chatId, actorID).email))
 		t.SendMsgToTgbot(chatId, prompt_message, cancel_btn_markup)
 	case "add_client_ch_default_comment":
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
-		userStates[chatId] = "awaiting_comment"
+		setUserState(chatId, actorID, "awaiting_comment")
 		cancel_btn_markup := tu.InlineKeyboard(
 			tu.InlineKeyboardRow(
 				tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.use_default")).WithCallbackData("add_client_default_info"),
 			),
 		)
-		prompt_message := t.I18nBot("tgbot.messages.comment_prompt", "ClientComment=="+client_Comment)
+		prompt_message := t.I18nBot("tgbot.messages.comment_prompt", "ClientComment=="+escapeTelegramHTML(getClientDraft(chatId, actorID).comment))
 		t.SendMsgToTgbot(chatId, prompt_message, cancel_btn_markup)
 	case "add_client_ch_default_tg_id":
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
-		userStates[chatId] = "awaiting_tg_id"
+		setUserState(chatId, actorID, "awaiting_tg_id")
 		cancel_btn_markup := tu.InlineKeyboard(
 			tu.InlineKeyboardRow(
 				tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.use_default")).WithCallbackData("add_client_default_info"),
 			),
 		)
-		current := client_TgID
+		current := getClientDraft(chatId, actorID).tgID
 		if current == "" {
 			current = "—"
 		}
-		t.SendMsgToTgbot(chatId, fmt.Sprintf("Send the Telegram user id (numeric) to attach to this client, or send `-` / `none` to clear.\nCurrent: `%s`", current), cancel_btn_markup)
+		t.SendMsgToTgbot(chatId, fmt.Sprintf("Send the Telegram user id (numeric) to attach to this client, or send `-` / `none` to clear.\nCurrent: `%s`", escapeTelegramHTML(current)), cancel_btn_markup)
 	case "add_client_ch_default_traffic":
 		inlineKeyboard := tu.InlineKeyboard(
 			tu.InlineKeyboardRow(
@@ -1467,69 +1451,51 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 	case "add_client_default_info":
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
 		t.SendMsgToTgbotDeleteAfter(chatId, t.I18nBot("tgbot.messages.using_default_value"), 3, tu.ReplyKeyboardRemove())
-		delete(userStates, chatId)
-		t.addClient(chatId, t.BuildClientDraftMessage())
+		clearUserState(chatId, actorID)
+		t.addClient(chatId, actorID, t.BuildClientDraftMessage(chatId, actorID))
 	case "add_client_cancel":
-		delete(userStates, chatId)
-		receiver_inbound_ID = 0
-		receiver_inbound_IDs = nil
+		clearUserState(chatId, actorID)
+		clearClientDraft(chatId, actorID)
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
 		t.SendMsgToTgbotDeleteAfter(chatId, t.I18nBot("tgbot.messages.cancel"), 3, tu.ReplyKeyboardRemove())
-	case "add_client_default_traffic_exp":
-		messageId := callbackQuery.Message.GetMessageID()
-		message_text := t.BuildClientDraftMessage()
-		t.addClient(chatId, message_text, messageId)
-		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.canceled", "Email=="+client_Email))
-	case "add_client_default_ip_limit":
-		messageId := callbackQuery.Message.GetMessageID()
-		message_text := t.BuildClientDraftMessage()
-		t.addClient(chatId, message_text, messageId)
-		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.canceled", "Email=="+client_Email))
+	case "add_client_default_traffic_exp", "add_client_default_ip_limit":
+		messageID := callbackQuery.Message.GetMessageID()
+		draft := getClientDraft(chatId, actorID)
+		t.addClient(chatId, actorID, t.BuildClientDraftMessage(chatId, actorID), messageID)
+		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.canceled", "Email=="+draft.email))
 	case "add_client_attach_more":
-		picker, err := t.getInboundsAttachPicker()
+		picker, err := t.getInboundsAttachPicker(chatId, actorID)
 		if err != nil {
 			t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 			return
 		}
 		t.SendMsgToTgbot(chatId, "Pick inbound(s) to attach:", picker)
 	case "add_client_attach_done":
-		if receiver_inbound_ID == 0 && len(receiver_inbound_IDs) > 0 {
-			receiver_inbound_ID = receiver_inbound_IDs[0]
-		}
-		if receiver_inbound_ID == 0 {
+		draft := updateClientDraft(chatId, actorID, func(d *clientDraft) {
+			if d.inboundID == 0 && len(d.inboundIDs) > 0 {
+				d.inboundID = d.inboundIDs[0]
+			}
+		})
+		if draft.inboundID == 0 {
 			t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.getInboundsFailed"))
 			return
 		}
-		message_text := t.BuildClientDraftMessage()
+		messageText := t.BuildClientDraftMessage(chatId, actorID)
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
-		t.addClient(chatId, message_text)
-	case "add_client_submit_disable":
-		client_Enable = false
-		_, err := t.SubmitAddClient()
+		t.addClient(chatId, actorID, messageText)
+	case "add_client_submit_disable", "add_client_submit_enable":
+		enable := callbackQuery.Data == "add_client_submit_enable"
+		draft := updateClientDraft(chatId, actorID, func(d *clientDraft) { d.enable = enable })
+		_, err := t.SubmitAddClient(chatId, actorID)
 		if err != nil {
 			errorMessage := fmt.Sprintf("%v", err)
-			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.error_add_client", "error=="+errorMessage), tu.ReplyKeyboardRemove())
+			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.error_add_client", "error=="+escapeTelegramHTML(errorMessage)), tu.ReplyKeyboardRemove())
 		} else {
 			t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
 			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.successfulOperation"), tu.ReplyKeyboardRemove())
-			t.sendClientIndividualLinks(chatId, client_Email)
-			t.sendClientQRLinks(chatId, client_Email)
-			receiver_inbound_ID = 0
-			receiver_inbound_IDs = nil
-		}
-	case "add_client_submit_enable":
-		client_Enable = true
-		_, err := t.SubmitAddClient()
-		if err != nil {
-			errorMessage := fmt.Sprintf("%v", err)
-			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.error_add_client", "error=="+errorMessage), tu.ReplyKeyboardRemove())
-		} else {
-			t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
-			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.successfulOperation"), tu.ReplyKeyboardRemove())
-			t.sendClientIndividualLinks(chatId, client_Email)
-			t.sendClientQRLinks(chatId, client_Email)
-			receiver_inbound_ID = 0
-			receiver_inbound_IDs = nil
+			t.sendClientIndividualLinks(chatId, draft.email)
+			t.sendClientQRLinks(chatId, draft.email)
+			clearClientDraft(chatId, actorID)
 		}
 	case "reset_all_traffics_cancel":
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
@@ -1555,10 +1521,10 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		for _, email := range emails {
 			err := t.inboundService.ResetClientTrafficByEmail(email)
 			if err == nil {
-				msg := t.I18nBot("tgbot.messages.SuccessResetTraffic", "ClientEmail=="+email)
+				msg := t.I18nBot("tgbot.messages.SuccessResetTraffic", "ClientEmail=="+escapeTelegramHTML(email))
 				t.SendMsgToTgbot(chatId, msg, tu.ReplyKeyboardRemove())
 			} else {
-				msg := t.I18nBot("tgbot.messages.FailedResetTraffic", "ClientEmail=="+email, "ErrorMessage=="+err.Error())
+				msg := t.I18nBot("tgbot.messages.FailedResetTraffic", "ClientEmail=="+escapeTelegramHTML(email), "ErrorMessage=="+escapeTelegramHTML(err.Error()))
 				t.SendMsgToTgbot(chatId, msg, tu.ReplyKeyboardRemove())
 			}
 		}

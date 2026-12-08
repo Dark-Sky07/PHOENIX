@@ -28,6 +28,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/config"
 	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
+	"github.com/Dark-Sky07/phoenix/internal/util/netsafe"
 )
 
 // CloudBackupService uploads periodic database snapshots to S3-compatible
@@ -42,14 +43,14 @@ type CloudBackupService struct {
 // clicking "Backup Now" works immediately even before clicking the top Save
 // button.
 type CloudBackupOverride struct {
-	Provider  string `json:"cloudBackupProvider" form:"cloudBackupProvider"`
-	Endpoint  string `json:"cloudBackupEndpoint" form:"cloudBackupEndpoint"`
-	Region    string `json:"cloudBackupRegion" form:"cloudBackupRegion"`
-	Bucket    string `json:"cloudBackupBucket" form:"cloudBackupBucket"`
-	Prefix    string `json:"cloudBackupPrefix" form:"cloudBackupPrefix"`
-	AccessKey string `json:"cloudBackupAccessKey" form:"cloudBackupAccessKey"`
-	SecretKey string `json:"cloudBackupSecretKey" form:"cloudBackupSecretKey"`
-	Retention *int   `json:"cloudBackupRetention" form:"cloudBackupRetention"`
+	Provider  *string `json:"cloudBackupProvider" form:"cloudBackupProvider"`
+	Endpoint  *string `json:"cloudBackupEndpoint" form:"cloudBackupEndpoint"`
+	Region    *string `json:"cloudBackupRegion" form:"cloudBackupRegion"`
+	Bucket    *string `json:"cloudBackupBucket" form:"cloudBackupBucket"`
+	Prefix    *string `json:"cloudBackupPrefix" form:"cloudBackupPrefix"`
+	AccessKey *string `json:"cloudBackupAccessKey" form:"cloudBackupAccessKey"`
+	SecretKey *string `json:"cloudBackupSecretKey" form:"cloudBackupSecretKey"`
+	Retention *int    `json:"cloudBackupRetention" form:"cloudBackupRetention"`
 }
 
 var (
@@ -61,6 +62,21 @@ var (
 	googleOAuthTokenURL = "https://oauth2.googleapis.com/token"
 	googleDriveAPIBase  = "https://www.googleapis.com"
 )
+
+// safeCloudBackupHTTPClient binds URL validation to the actual connection so a
+// storage hostname cannot re-resolve to an internal address after validation.
+// Cloud credentials must also never be routed through process-environment
+// proxies, whose DNS behavior is outside this security boundary.
+func safeCloudBackupHTTPClient() *http.Client {
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
+	transport.Proxy = nil
+	transport.DialContext = netsafe.SSRFGuardedDialContext
+	transport.MaxResponseHeaderBytes = 64 << 10
+	return &http.Client{Timeout: 90 * time.Second, Transport: transport}
+}
 
 // RunScheduledIfDue is called by the periodic cron job and triggers a backup
 // when the configured interval has elapsed.
@@ -95,6 +111,30 @@ func (s *CloudBackupService) RunIfDue() {
 // BackupNow creates a fresh database snapshot and uploads it to the configured
 // cloud storage provider, then prunes older backups beyond the retention limit.
 func (s *CloudBackupService) BackupNow() (string, error) {
+	return s.backupNow(nil)
+}
+
+// BackupNowWithOverride runs a backup with in-memory settings. It does not
+// persist the supplied values, so administrators can verify a new cloud backup
+// configuration before saving it. Empty redacted credentials retain their
+// persisted values only when the provider is unchanged.
+func (s *CloudBackupService) BackupNowWithOverride(override CloudBackupOverride) (string, error) {
+	return s.backupNow(&override)
+}
+
+func normalizeCloudBackupProvider(provider string) string {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	switch provider {
+	case "", "s3":
+		return "s3"
+	case "gdrive", "google_drive", "googledrive":
+		return "gdrive"
+	default:
+		return provider
+	}
+}
+
+func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, error) {
 	provider, _ := s.settingService.GetCloudBackupProvider()
 	endpoint, _ := s.settingService.GetCloudBackupEndpoint()
 	region, _ := s.settingService.GetCloudBackupRegion()
@@ -104,10 +144,37 @@ func (s *CloudBackupService) BackupNow() (string, error) {
 	secretKey, _ := s.settingService.GetCloudBackupSecretKey()
 	retention, _ := s.settingService.GetCloudBackupRetention()
 
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	if provider == "" {
-		provider = "s3"
+	persistedProvider := normalizeCloudBackupProvider(provider)
+	if override != nil {
+		if override.Provider != nil {
+			provider = *override.Provider
+		}
+		provider = normalizeCloudBackupProvider(provider)
+		providerUnchanged := provider == persistedProvider
+		if override.Endpoint != nil && (!isGoogleDriveCloudBackupProvider(provider) || strings.TrimSpace(*override.Endpoint) != "" || !providerUnchanged) {
+			endpoint = *override.Endpoint
+		}
+		if override.Region != nil {
+			region = *override.Region
+		}
+		if override.Bucket != nil {
+			bucket = *override.Bucket
+		}
+		if override.Prefix != nil {
+			prefix = *override.Prefix
+		}
+		if override.AccessKey != nil && (strings.TrimSpace(*override.AccessKey) != "" || !providerUnchanged) {
+			accessKey = *override.AccessKey
+		}
+		if override.SecretKey != nil && (strings.TrimSpace(*override.SecretKey) != "" || !providerUnchanged) {
+			secretKey = *override.SecretKey
+		}
+		if override.Retention != nil {
+			retention = *override.Retention
+		}
 	}
+
+	provider = normalizeCloudBackupProvider(provider)
 	endpoint = strings.TrimSpace(endpoint)
 	region = strings.TrimSpace(region)
 	if region == "" {
@@ -121,7 +188,7 @@ func (s *CloudBackupService) BackupNow() (string, error) {
 	accessKey = strings.TrimSpace(accessKey)
 	secretKey = strings.TrimSpace(secretKey)
 
-	if provider != "gdrive" && provider != "google_drive" && provider != "googledrive" {
+	if !isGoogleDriveCloudBackupProvider(provider) {
 		if endpoint == "" {
 			return "", fmt.Errorf("cloud backup endpoint is required")
 		}
@@ -148,7 +215,7 @@ func (s *CloudBackupService) BackupNow() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	client := &http.Client{Timeout: 90 * time.Second}
+	client := safeCloudBackupHTTPClient()
 
 	switch provider {
 	case "webdav":
@@ -171,7 +238,7 @@ func (s *CloudBackupService) BackupNow() (string, error) {
 		if retention > 0 {
 			_ = pruneS3Backups(ctx, client, endpoint, region, bucket, prefix, accessKey, secretKey, retention)
 		}
-	case "gdrive", "google_drive", "googledrive":
+	case "gdrive":
 		driveName := fileName
 		if pfx := strings.Trim(prefix, "/"); pfx != "" && pfx != "phoenix-backups" {
 			driveName = strings.ReplaceAll(pfx, "/", "-") + "-" + fileName
@@ -238,18 +305,19 @@ func extractGoogleDriveFolderID(raw string) string {
 	return s
 }
 
-func uploadGoogleDrive(ctx context.Context, client *http.Client, clientSecretOrEndpoint, clientID, credentialsOrRefreshToken, folderID, fileName string, payload []byte, retention int) (string, error) {
+func uploadGoogleDrive(ctx context.Context, client *http.Client, clientSecret, clientID, credentialsOrRefreshToken, folderID, fileName string, payload []byte, retention int) (string, error) {
 	if strings.TrimSpace(credentialsOrRefreshToken) == "" {
 		return "", fmt.Errorf("Google Drive Service Account JSON or OAuth2 Refresh Token is required")
 	}
+	// cloudBackupEndpoint is an OAuth client secret in Google Drive mode. Do
+	// not interpret an administrator-supplied secret or service-account JSON as
+	// an endpoint override: that would send OAuth credentials to arbitrary
+	// hosts. The two package variables are retained only for deterministic unit
+	// tests; production uses Google's fixed HTTPS endpoints.
 	apiBase := googleDriveAPIBase
 	tokenURL := googleOAuthTokenURL
-	if strings.HasPrefix(clientSecretOrEndpoint, "http://") || strings.HasPrefix(clientSecretOrEndpoint, "https://") {
-		apiBase = strings.TrimRight(clientSecretOrEndpoint, "/")
-		tokenURL = apiBase + "/token"
-	}
 
-	accessToken, err := obtainGoogleDriveAccessToken(ctx, client, tokenURL, clientID, clientSecretOrEndpoint, credentialsOrRefreshToken)
+	accessToken, err := obtainGoogleDriveAccessToken(ctx, client, tokenURL, clientID, clientSecret, credentialsOrRefreshToken)
 	if err != nil {
 		return "", err
 	}
@@ -310,10 +378,10 @@ func obtainGoogleDriveAccessToken(ctx context.Context, client *http.Client, defa
 		if err := json.Unmarshal([]byte(trimmed), &key); err != nil {
 			return "", fmt.Errorf("invalid Google Drive credentials JSON: %w", err)
 		}
-		tokenURI := strings.TrimSpace(key.TokenURI)
-		if tokenURI == "" || defaultTokenURL != googleOAuthTokenURL {
-			tokenURI = defaultTokenURL
-		}
+		// The service-account JSON is credential material, not an endpoint
+		// configuration channel. Use the fixed token endpoint selected by the
+		// caller so a tampered token_uri cannot receive a signed assertion.
+		tokenURI := defaultTokenURL
 		if key.PrivateKey != "" && key.ClientEmail != "" {
 			jwtAssertion, err := buildGoogleServiceAccountJWT(key.ClientEmail, key.PrivateKey, tokenURI, time.Now().UTC())
 			if err != nil {

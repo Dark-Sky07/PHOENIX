@@ -76,6 +76,7 @@ interface DNSCertificateProfile {
 interface OIDCConfig {
   enabled: boolean;
   issuer: string;
+  allowPrivateAddress: boolean;
   clientId: string;
   hasClientSecret: boolean;
   allowedEmailDomains: string[];
@@ -176,7 +177,7 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
   const [dnsToken, setDnsToken] = useState('');
   const [dnsEmail, setDnsEmail] = useState('');
   const [dnsChallenges, setDnsChallenges] = useState<{ record: string; value: string }[]>([]);
-  const [oidcConfig, setOidcConfig] = useState<OIDCConfig>({ enabled: false, issuer: '', clientId: '', hasClientSecret: false, allowedEmailDomains: [], autoProvision: false, defaultRole: 'viewer', groupClaim: 'groups', groupRoleMappings: {} });
+  const [oidcConfig, setOidcConfig] = useState<OIDCConfig>({ enabled: false, issuer: '', allowPrivateAddress: false, clientId: '', hasClientSecret: false, allowedEmailDomains: [], autoProvision: false, defaultRole: 'viewer', groupClaim: 'groups', groupRoleMappings: {} });
   const [oidcClientSecret, setOidcClientSecret] = useState('');
   const [oidcClearClientSecret, setOidcClearClientSecret] = useState(false);
   const [oidcDomains, setOidcDomains] = useState('');
@@ -895,6 +896,10 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
               <Space orientation="vertical" style={{ width: '100%' }}>
                 <SettingListItem paddings="small" title="Enable OIDC"><Switch checked={oidcConfig.enabled} onChange={(enabled) => setOidcConfig((prev) => ({ ...prev, enabled }))} /></SettingListItem>
                 <Input value={oidcConfig.issuer} placeholder="https://id.example.com/realms/phoenix" onChange={(event) => setOidcConfig((prev) => ({ ...prev, issuer: event.target.value }))} />
+                <SettingListItem paddings="small" title="Allow a private-network issuer">
+                  <Switch checked={oidcConfig.allowPrivateAddress} onChange={(allowPrivateAddress) => setOidcConfig((prev) => ({ ...prev, allowPrivateAddress }))} />
+                </SettingListItem>
+                <p className="api-token-hint">Leave this off unless the issuer is an intentionally self-hosted service on your private network. OIDC endpoints are otherwise blocked from reaching private, loopback, and link-local addresses.</p>
                 <Input value={oidcConfig.clientId} placeholder="OIDC client ID" onChange={(event) => setOidcConfig((prev) => ({ ...prev, clientId: event.target.value }))} />
                 <Input.Password value={oidcClientSecret} placeholder={oidcConfig.hasClientSecret ? 'Leave blank to keep stored client secret' : 'OIDC client secret (optional for public PKCE clients)'} onChange={(event) => setOidcClientSecret(event.target.value)} />
                 {oidcConfig.hasClientSecret ? <SettingListItem paddings="small" title="Clear stored OIDC client secret"><Switch checked={oidcClearClientSecret} onChange={setOidcClearClientSecret} /></SettingListItem> : null}

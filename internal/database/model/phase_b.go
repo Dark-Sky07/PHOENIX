@@ -65,9 +65,13 @@ func (DashboardPreference) TableName() string { return "dashboard_preferences" }
 // as Keycloak, Authentik, Google Workspace, Azure AD and GitLab. The client
 // secret never leaves the database in plaintext.
 type OIDCProviderConfig struct {
-	ID                    int    `json:"id" gorm:"primaryKey"`
-	Enabled               bool   `json:"enabled" gorm:"not null;default:false"`
-	Issuer                string `json:"issuer" gorm:"size:2048"`
+	ID      int    `json:"id" gorm:"primaryKey"`
+	Enabled bool   `json:"enabled" gorm:"not null;default:false"`
+	Issuer  string `json:"issuer" gorm:"size:2048"`
+	// AllowPrivateAddress is an explicit, superadmin-controlled exception for
+	// a self-hosted issuer on an internal network. It defaults to false so OIDC
+	// discovery cannot be used as an SSRF primitive.
+	AllowPrivateAddress   bool   `json:"allowPrivateAddress" gorm:"not null;default:false"`
 	ClientID              string `json:"clientId" gorm:"size:512"`
 	ClientSecretEncrypted string `json:"-" gorm:"type:text"`
 	AllowedEmailDomains   string `json:"allowedEmailDomains" gorm:"type:text"` // JSON string array; empty permits all

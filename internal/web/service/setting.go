@@ -283,6 +283,9 @@ func (s *SettingService) GetAllSettingView() (*entity.AllSettingView, error) {
 	view.HasDiscordWebhookURL = secretConfigured(allSetting.DiscordWebhookURL)
 	view.HasTwoFactorToken = secretConfigured(allSetting.TwoFactorToken)
 	view.HasLdapPassword = secretConfigured(allSetting.LdapPassword)
+	view.HasCloudBackupAccessKey = secretConfigured(allSetting.CloudBackupAccessKey)
+	view.HasCloudBackupSecretKey = secretConfigured(allSetting.CloudBackupSecretKey)
+	view.HasCloudBackupEndpointSecret = isGoogleDriveCloudBackupProvider(allSetting.CloudBackupProvider) && secretConfigured(allSetting.CloudBackupEndpoint)
 	view.HasWarpSecret = secretConfigured(mustString(s.GetWarp()))
 	view.HasNordSecret = secretConfigured(mustString(s.GetNord()))
 	var apiTokenCount int64
@@ -294,7 +297,21 @@ func (s *SettingService) GetAllSettingView() (*entity.AllSettingView, error) {
 	view.DiscordWebhookURL = ""
 	view.TwoFactorToken = ""
 	view.LdapPassword = ""
+	view.CloudBackupAccessKey = ""
+	view.CloudBackupSecretKey = ""
+	if view.HasCloudBackupEndpointSecret {
+		view.CloudBackupEndpoint = ""
+	}
 	return view, nil
+}
+
+func isGoogleDriveCloudBackupProvider(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "gdrive", "google_drive", "googledrive":
+		return true
+	default:
+		return false
+	}
 }
 
 func secretConfigured(value string) bool {
@@ -558,8 +575,12 @@ func (s *SettingService) GetTgBotAPIServer() (string, error) {
 	return s.getString("tgBotAPIServer")
 }
 
-func (s *SettingService) SetTgBotAPIServer(token string) error {
-	return s.setString("tgBotAPIServer", token)
+func (s *SettingService) SetTgBotAPIServer(rawURL string) error {
+	cleanURL, err := SanitizePublicHTTPURL(rawURL, false)
+	if err != nil {
+		return err
+	}
+	return s.setString("tgBotAPIServer", cleanURL)
 }
 
 func (s *SettingService) GetTgBotChatId() (string, error) {
@@ -1231,6 +1252,11 @@ func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting) error {
 }
 
 func (s *SettingService) preserveRedactedSecrets(allSetting *entity.AllSetting) error {
+	currentCloudBackupProvider, err := s.GetCloudBackupProvider()
+	if err != nil {
+		return err
+	}
+	preserveCloudBackupSecrets := normalizeCloudBackupProvider(currentCloudBackupProvider) == normalizeCloudBackupProvider(allSetting.CloudBackupProvider)
 	if strings.TrimSpace(allSetting.TgBotToken) == "" {
 		value, err := s.GetTgBotToken()
 		if err != nil {
@@ -1259,6 +1285,30 @@ func (s *SettingService) preserveRedactedSecrets(allSetting *entity.AllSetting) 
 		}
 		allSetting.LdapPassword = value
 	}
+	// The browser-safe settings view deliberately leaves cloud credentials
+	// empty. Preserve them only while editing the same provider; switching
+	// providers must not accidentally reuse incompatible credentials.
+	if preserveCloudBackupSecrets && strings.TrimSpace(allSetting.CloudBackupAccessKey) == "" {
+		value, err := s.GetCloudBackupAccessKey()
+		if err != nil {
+			return err
+		}
+		allSetting.CloudBackupAccessKey = value
+	}
+	if preserveCloudBackupSecrets && strings.TrimSpace(allSetting.CloudBackupSecretKey) == "" {
+		value, err := s.GetCloudBackupSecretKey()
+		if err != nil {
+			return err
+		}
+		allSetting.CloudBackupSecretKey = value
+	}
+	if preserveCloudBackupSecrets && isGoogleDriveCloudBackupProvider(allSetting.CloudBackupProvider) && strings.TrimSpace(allSetting.CloudBackupEndpoint) == "" {
+		value, err := s.GetCloudBackupEndpoint()
+		if err != nil {
+			return err
+		}
+		allSetting.CloudBackupEndpoint = value
+	}
 	if allSetting.TwoFactorEnable && strings.TrimSpace(allSetting.TwoFactorToken) == "" {
 		value, err := s.GetTwoFactorToken()
 		if err != nil {
@@ -1278,14 +1328,16 @@ func validateSettingsURLs(allSetting *entity.AllSetting) error {
 		allSetting.ExternalTrafficInformURI = u
 	}
 	if allSetting.TgBotAPIServer != "" {
-		u, err := SanitizeHTTPURL(allSetting.TgBotAPIServer)
+		// This endpoint receives the bot token. It must be public; NewBot also
+		// guards the final direct dial in case a hostname is rebound after save.
+		u, err := SanitizePublicHTTPURL(allSetting.TgBotAPIServer, false)
 		if err != nil {
 			return common.NewError("telegram API server URL is invalid:", err)
 		}
 		allSetting.TgBotAPIServer = u
 	}
 	if allSetting.DiscordWebhookURL != "" {
-		u, err := SanitizeHTTPURL(allSetting.DiscordWebhookURL)
+		u, err := validateDiscordWebhookURL(allSetting.DiscordWebhookURL)
 		if err != nil {
 			return common.NewError("discord webhook URL is invalid:", err)
 		}
@@ -1302,9 +1354,19 @@ func validateSettingsURLs(allSetting *entity.AllSetting) error {
 }
 
 func (s *SettingService) UpdateSecret(key string, value string) error {
+	value = strings.TrimSpace(value)
 	switch key {
-	case "tgBotToken", "discordBotToken", "discordWebhookURL", "ldapPassword", "twoFactorToken":
-		return s.saveSetting(key, strings.TrimSpace(value))
+	case "discordWebhookURL":
+		if value == "" {
+			return s.saveSetting(key, "")
+		}
+		cleanURL, err := validateDiscordWebhookURL(value)
+		if err != nil {
+			return err
+		}
+		return s.saveSetting(key, cleanURL)
+	case "tgBotToken", "discordBotToken", "ldapPassword", "twoFactorToken":
+		return s.saveSetting(key, value)
 	default:
 		return common.NewError("secret key is not replaceable:", key)
 	}

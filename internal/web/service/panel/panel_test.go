@@ -1,9 +1,6 @@
 package panel
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestIsNewerVersion(t *testing.T) {
 	cases := []struct {
@@ -59,7 +56,15 @@ func TestPanelUpdaterURLUsesCanonicalRepoCase(t *testing.T) {
 	if phoenixRepo != "Dark-Sky07/PHOENIX" {
 		t.Fatalf("phoenixRepo must be the canonical Dark-Sky07/PHOENIX, got %q", phoenixRepo)
 	}
-	if !strings.HasPrefix(panelUpdaterURL, "https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/") {
-		t.Fatalf("panelUpdaterURL must use the canonical repo case, got %q", panelUpdaterURL)
+	got, err := panelUpdaterURLForVersion("5.9.75-phoenix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/v5.9.75-phoenix/update.sh"
+	if got != want {
+		t.Fatalf("panel updater URL = %q, want %q", got, want)
+	}
+	if _, err := panelUpdaterURLForVersion("5.9.75-phoenix/../../main"); err == nil {
+		t.Fatal("unsafe updater version was accepted")
 	}
 }

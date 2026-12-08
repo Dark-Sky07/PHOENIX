@@ -133,22 +133,40 @@ func (j *CheckClientIpJob) collectFromOnlineAPI() (map[string]map[string]int64, 
 }
 
 func (j *CheckClientIpJob) clearAccessLog() {
-	logAccessP, err := os.OpenFile(xray.GetAccessPersistentLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	j.checkError(err)
-	defer logAccessP.Close()
-
 	accessLogPath, err := xray.GetAccessLogPath()
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
+	if accessLogPath == "" || accessLogPath == "none" {
+		return
+	}
 
 	file, err := os.Open(accessLogPath)
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
 	defer file.Close()
 
-	_, err = io.Copy(logAccessP, file)
-	j.checkError(err)
+	// These durable records contain client IP addresses. Keep new files private
+	// to the panel account; existing files retain their administrator-chosen
+	// permissions when opened for append.
+	logAccessP, err := os.OpenFile(xray.GetAccessPersistentLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
+	defer logAccessP.Close()
 
-	err = os.Truncate(accessLogPath, 0)
-	j.checkError(err)
+	if _, err = io.Copy(logAccessP, file); err != nil {
+		j.checkError(err)
+		return
+	}
+	if err = os.Truncate(accessLogPath, 0); err != nil {
+		j.checkError(err)
+		return
+	}
 
 	j.lastClear = time.Now().Unix()
 }
@@ -188,8 +206,19 @@ func (j *CheckClientIpJob) processLogFile(enforce bool) bool {
 	emailRegex := regexp.MustCompile(`email: (.+)$`)
 	timestampRegex := regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})`)
 
-	accessLogPath, _ := xray.GetAccessLogPath()
-	file, _ := os.Open(accessLogPath)
+	accessLogPath, err := xray.GetAccessLogPath()
+	if err != nil {
+		j.checkError(err)
+		return false
+	}
+	if accessLogPath == "" || accessLogPath == "none" {
+		return false
+	}
+	file, err := os.Open(accessLogPath)
+	if err != nil {
+		j.checkError(err)
+		return false
+	}
 	defer file.Close()
 
 	// Track IPs with their last seen timestamp

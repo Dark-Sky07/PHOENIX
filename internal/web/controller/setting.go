@@ -95,9 +95,10 @@ func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/admins/delete/:id", a.deleteAdmin)
 }
 
-// getAllSetting retrieves all current settings.
+// getAllSetting retrieves the browser-safe current settings view. Credentials
+// are intentionally redacted; callers receive configured-state flags instead.
 func (a *SettingController) getAllSetting(c *gin.Context) {
-	allSetting, err := a.settingService.GetAllSetting()
+	allSetting, err := a.settingService.GetAllSettingView()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.getSettings"), err)
 		return
@@ -152,6 +153,19 @@ func preservePanelRestartSettings(submitted map[string]json.RawMessage, current 
 	}
 }
 
+const maxSettingsUpdateBytes int64 = 8 << 20
+
+func readLimitedRequestBody(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("settings update request exceeds 8 MiB limit")
+	}
+	return data, nil
+}
+
 func preserveResellerNotificationSettings(submitted map[string]json.RawMessage, current *entity.AllSetting) {
 	if submitted == nil || current == nil {
 		return
@@ -178,7 +192,7 @@ func (a *SettingController) updateSetting(c *gin.Context) {
 	// notification fields. Fill only absent fields from persisted/default
 	// settings so those updates cannot silently reset newer preferences.
 	if c.Request.Body != nil {
-		body, readErr := io.ReadAll(c.Request.Body)
+		body, readErr := readLimitedRequestBody(c.Request.Body, maxSettingsUpdateBytes)
 		if readErr != nil {
 			jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), readErr)
 			return
@@ -602,7 +616,12 @@ func (a *SettingController) runCloudBackup(c *gin.Context) {
 	if !a.ensureSuperAdmin(c) {
 		return
 	}
-	key, err := a.cloudBackupService.BackupNow()
+	var override service.CloudBackupOverride
+	if err := c.ShouldBindJSON(&override); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+		return
+	}
+	key, err := a.cloudBackupService.BackupNowWithOverride(override)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
 		return

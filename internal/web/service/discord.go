@@ -60,7 +60,10 @@ func (d *DiscordService) client() *http.Client {
 	if d.HTTPClient != nil {
 		return d.HTTPClient
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	// Discord webhooks carry an unguessable URL token and bot requests carry
+	// an Authorization header. Do not permit either to be redirected or routed
+	// to a private/rebound address by a configured webhook hostname.
+	return NewSafePublicHTTPClient(10 * time.Second)
 }
 
 func (d *DiscordService) apiBase() string {
@@ -68,6 +71,17 @@ func (d *DiscordService) apiBase() string {
 		return strings.TrimRight(d.APIBaseURL, "/")
 	}
 	return "https://discord.com/api/v10"
+}
+
+func validateDiscordWebhookURL(raw string) (string, error) {
+	clean, err := SanitizePublicHTTPURL(raw, false)
+	if err != nil || clean == "" {
+		return clean, err
+	}
+	if !strings.HasPrefix(strings.ToLower(clean), "https://") {
+		return "", common.NewError("Discord webhook URL must use HTTPS")
+	}
+	return clean, nil
 }
 
 // IsEnabled reports whether Discord notifications are turned on and at least
@@ -112,7 +126,10 @@ func (d *DiscordService) SendEmbed(embed DiscordEmbed) error {
 
 	var firstErr error
 	if webhook != "" {
-		if err := d.postJSON(webhook, "", body); err != nil {
+		cleanWebhook, err := validateDiscordWebhookURL(webhook)
+		if err != nil {
+			firstErr = err
+		} else if err := d.postJSON(cleanWebhook, "", body); err != nil {
 			firstErr = err
 		}
 	}

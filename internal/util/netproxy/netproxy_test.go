@@ -37,11 +37,15 @@ func TestNewHTTPClient(t *testing.T) {
 			if client.Timeout != 5*time.Second {
 				t.Errorf("timeout = %v, want 5s", client.Timeout)
 			}
-			if tc.wantProxy {
-				transport, ok := client.Transport.(*http.Transport)
-				if !ok || transport.Proxy == nil {
-					t.Errorf("expected transport with Proxy set for %q", tc.proxyURL)
-				}
+			transport, ok := client.Transport.(*http.Transport)
+			if !ok {
+				t.Fatalf("expected transport-backed client for %q", tc.proxyURL)
+			}
+			if tc.wantProxy && transport.Proxy == nil {
+				t.Errorf("expected transport with Proxy set for %q", tc.proxyURL)
+			}
+			if !tc.wantProxy && transport.Proxy != nil {
+				t.Errorf("client inherited an ambient proxy for %q", tc.proxyURL)
 			}
 			if tc.wantDial {
 				transport, ok := client.Transport.(*http.Transport)

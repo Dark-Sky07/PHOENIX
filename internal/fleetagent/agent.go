@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/config"
+	"github.com/Dark-Sky07/phoenix/internal/util/netsafe"
 	"github.com/Dark-Sky07/phoenix/internal/web/service"
 )
 
@@ -39,6 +40,7 @@ const (
 	// This backup path is fixed in the agent binary. It cannot be selected by
 	// an operator, the panel, an instruction, or a recovery response.
 	officialUpdateBackupPath = "/etc/x-ui/phoenix-agent-update-backup"
+	agentMaxHeaderBytes      = 64 << 10
 )
 
 // ErrRestartRequired is returned only after a verified official binary has
@@ -47,6 +49,30 @@ const (
 var ErrRestartRequired = errors.New("fleet agent restart required after update")
 
 var officialReleaseTagRE = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-phoenix$`)
+
+// officialReleaseHTTPClient is used only for fixed PHOENIX GitHub release
+// paths. It pins each direct dial to a public address and rejects HTTP or
+// credential-bearing redirects; GitHub's signed asset redirects remain usable
+// without allowing a release redirect to reach a local service.
+var officialReleaseHTTPClient = &http.Client{
+	Timeout: 30 * time.Second,
+	Transport: &http.Transport{
+		Proxy:                  nil,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  15 * time.Second,
+		MaxResponseHeaderBytes: agentMaxHeaderBytes,
+		DialContext:            netsafe.SSRFGuardedDialContext,
+	},
+	CheckRedirect: func(request *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("too many official release redirects")
+		}
+		if request.URL.Scheme != "https" || request.URL.Hostname() == "" || request.URL.User != nil {
+			return errors.New("unsafe official release redirect")
+		}
+		return nil
+	},
+}
 
 type Config struct {
 	PanelURL           string
@@ -131,7 +157,13 @@ func New(config Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	transport := &http.Transport{TLSClientConfig: tlsConfig}
+	transport := &http.Transport{
+		Proxy:                  nil,
+		TLSClientConfig:        tlsConfig,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  15 * time.Second,
+		MaxResponseHeaderBytes: agentMaxHeaderBytes,
+	}
 	client := &http.Client{
 		Timeout:   20 * time.Second,
 		Transport: transport,
@@ -586,7 +618,7 @@ func downloadLimited(ctx context.Context, rawURL string, maximum int64) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := officialReleaseHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("download official release asset: %w", err)
 	}

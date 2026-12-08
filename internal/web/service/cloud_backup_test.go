@@ -15,6 +15,15 @@ import (
 	"testing"
 )
 
+func TestSafeCloudBackupHTTPClientBlocksPrivateDial(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+
+	if _, err := safeCloudBackupHTTPClient().Get(srv.URL); err == nil {
+		t.Fatal("cloud backup client reached a loopback target")
+	}
+}
+
 func TestCloudBackupS3AndWebDAVWithRetention(t *testing.T) {
 	var mu sync.Mutex
 	var s3PutAuth string
@@ -141,6 +150,11 @@ func TestCloudBackupGoogleDriveServiceAccountAndOAuthWithRetention(t *testing.T)
 		}
 	}))
 	defer srv.Close()
+	oldTokenURL, oldAPIBase := googleOAuthTokenURL, googleDriveAPIBase
+	googleOAuthTokenURL, googleDriveAPIBase = srv.URL+"/token", srv.URL
+	t.Cleanup(func() {
+		googleOAuthTokenURL, googleDriveAPIBase = oldTokenURL, oldAPIBase
+	})
 
 	saJSONBytes, _ := json.Marshal(map[string]string{
 		"type":         "service_account",
@@ -151,7 +165,7 @@ func TestCloudBackupGoogleDriveServiceAccountAndOAuthWithRetention(t *testing.T)
 
 	ctx := context.Background()
 	folderID := extractGoogleDriveFolderID("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp")
-	uploadedKey, err := uploadGoogleDrive(ctx, srv.Client(), srv.URL, "", string(saJSONBytes), folderID, "x-ui-backup-20260103-000000.db", []byte("sqlite-db-payload"), 2)
+	uploadedKey, err := uploadGoogleDrive(ctx, srv.Client(), "https://attacker.invalid/not-an-endpoint", "", string(saJSONBytes), folderID, "x-ui-backup-20260103-000000.db", []byte("sqlite-db-payload"), 2)
 	if err != nil {
 		t.Fatalf("uploadGoogleDrive (service account) failed: %v", err)
 	}

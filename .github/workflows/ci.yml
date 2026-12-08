@@ -50,11 +50,17 @@ jobs:
   update-transaction:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Verify transactional update rollback guards
         run: bash scripts/update-transaction-test.sh
       - name: Verify automatic first-admin provisioning
         run: bash scripts/installer-bootstrap-test.sh
+      - name: Verify checksummed acme.sh bootstrap
+        run: bash scripts/acme-bootstrap-test.sh
+      - name: Verify release artifact checksum guards
+        run: bash scripts/release-artifact-contract-test.sh
+      - name: Verify immutable GitHub Action pins
+        run: bash scripts/workflow-action-pin-test.sh
       - name: Verify full uninstall and stale-state cleanup guards
         run: bash scripts/uninstall-contract-test.sh
       - name: Verify Docker release build contract
@@ -67,10 +73,10 @@ jobs:
   go-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Test sandbox Go cache integrity checks
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_sandbox_go_setup.py
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -113,8 +119,8 @@ jobs:
   native-sidecar-contract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -140,8 +146,8 @@ jobs:
   native-sidecar-windows-compile:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -153,8 +159,8 @@ jobs:
   openvpn-config-parser:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -170,8 +176,8 @@ jobs:
   openvpn-live-characterization:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -203,16 +209,18 @@ jobs:
       matrix:
         include:
           - version: "2.4.12"
+            sha256: "2c41f95af38c2835768f8811c1bd2771e72d8845f875df7cf7ff8e96ff32db9d"
             binary: "openvpn-2.4.12/src/openvpn/openvpn"
             cflags: "-DHAVE_EVP_PKEY_ID=1"
             configure_args: ""
           - version: "2.6.12"
+            sha256: "cbca5e13b2b1c4de5ef0361d37c44b5e97e8654948f80d95ca249b474108d4c0"
             binary: "openvpn-2.6.12/src/openvpn/openvpn"
             cflags: ""
             configure_args: "--disable-dco"
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -224,7 +232,10 @@ jobs:
             set -euo pipefail
             sudo apt-get update
             sudo apt-get install -y autoconf automake libtool pkg-config libssl-dev liblzo2-dev liblz4-dev libcap-ng-dev libpam0g-dev libnl-genl-3-dev gettext iproute2 iputils-ping
-            curl -fsSL "https://github.com/OpenVPN/openvpn/archive/refs/tags/v${{ matrix.version }}.tar.gz" | tar xz
+            OPENVPN_ARCHIVE="openvpn-${{ matrix.version }}.tar.gz"
+            curl -fsSL --proto '=https' --tlsv1.2 -o "$OPENVPN_ARCHIVE" "https://codeload.github.com/OpenVPN/openvpn/tar.gz/refs/tags/v${{ matrix.version }}"
+            printf '%s  %s\n' "${{ matrix.sha256 }}" "$OPENVPN_ARCHIVE" | sha256sum -c -
+            tar -xzf "$OPENVPN_ARCHIVE"
             cd "openvpn-${{ matrix.version }}"
             autoreconf -i
             CFLAGS="${{ matrix.cflags }}" ./configure --prefix="/tmp/openvpn-${{ matrix.version }}" ${{ matrix.configure_args }}
@@ -266,8 +277,8 @@ jobs:
   xray-quiescence-characterization:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -293,8 +304,8 @@ jobs:
   experimental-xray-user-disconnect:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -340,12 +351,12 @@ jobs:
   codegen:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: .nvmrc
       - name: Regenerate schemas, examples and OpenAPI
@@ -357,8 +368,8 @@ jobs:
   govulncheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true
@@ -386,8 +397,8 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -429,8 +440,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: true

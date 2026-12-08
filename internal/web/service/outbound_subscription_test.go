@@ -1,11 +1,57 @@
 package service
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/util/link"
 )
+
+func TestSafeSubscriptionHTTPClientGuardsPrivateDialAtConnectionTime(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	blocked := safeSubscriptionHTTPClient(0, false)
+	if _, err := blocked.Get(server.URL); err == nil {
+		t.Fatal("guarded subscription client reached a loopback target")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("guarded subscription client made %d loopback request(s)", hits.Load())
+	}
+
+	allowed := safeSubscriptionHTTPClient(0, true)
+	response, err := allowed.Get(server.URL)
+	if err != nil {
+		t.Fatalf("explicitly private subscription client: %v", err)
+	}
+	response.Body.Close()
+	if hits.Load() != 1 {
+		t.Fatalf("explicitly private subscription request count = %d, want 1", hits.Load())
+	}
+}
+
+func TestOutboundSubscriptionFetchRejectsOversizedResponse(t *testing.T) {
+	setupSettingTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("x"), outboundSubscriptionMaxBytes+1))
+	}))
+	defer server.Close()
+
+	sub := &model.OutboundSubscription{Url: server.URL, AllowPrivate: true}
+	_, err := (&OutboundSubscriptionService{}).fetchAndStore(sub)
+	if err == nil || !strings.Contains(err.Error(), "exceeds 8 MiB limit") {
+		t.Fatalf("fetch error = %v, want response-size limit error", err)
+	}
+}
 
 func TestDefaultPrefixNumber(t *testing.T) {
 	mk := func(id int, prefix string) *model.OutboundSubscription {

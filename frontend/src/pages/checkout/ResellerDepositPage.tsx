@@ -79,7 +79,7 @@ export default function ResellerDepositPage() {
       }
       const created = response.obj as DepositOrder;
       setOrder(created);
-      if (created.gatewayUrl) window.open(created.gatewayUrl, '_blank', 'noopener');
+      if (created.gatewayUrl) window.open(created.gatewayUrl, '_blank', 'noopener,noreferrer');
       messageApi.success(t('pages.checkout.resellerDeposit.orderCreated', 'Payment order created.'));
     } finally {
       setSubmitting(false);

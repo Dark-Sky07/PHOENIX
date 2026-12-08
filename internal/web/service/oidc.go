@@ -28,6 +28,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	panelcrypto "github.com/Dark-Sky07/phoenix/internal/util/crypto"
+	"github.com/Dark-Sky07/phoenix/internal/util/netsafe"
 	"github.com/Dark-Sky07/phoenix/internal/util/random"
 )
 
@@ -38,6 +39,7 @@ type OIDCService struct{}
 type OIDCConfigInput struct {
 	Enabled             bool              `json:"enabled"`
 	Issuer              string            `json:"issuer"`
+	AllowPrivateAddress bool              `json:"allowPrivateAddress"`
 	ClientID            string            `json:"clientId"`
 	ClientSecret        string            `json:"clientSecret"`
 	ClearClientSecret   bool              `json:"clearClientSecret"`
@@ -51,6 +53,7 @@ type OIDCConfigInput struct {
 type OIDCConfigView struct {
 	Enabled             bool              `json:"enabled"`
 	Issuer              string            `json:"issuer"`
+	AllowPrivateAddress bool              `json:"allowPrivateAddress"`
 	ClientID            string            `json:"clientId"`
 	HasClientSecret     bool              `json:"hasClientSecret"`
 	AllowedEmailDomains []string          `json:"allowedEmailDomains"`
@@ -147,6 +150,7 @@ func (s OIDCService) Begin(ctx context.Context, redirectURI string) (*OIDCBegin,
 	if err != nil {
 		return nil, err
 	}
+	ctx = netsafe.ContextWithAllowPrivate(ctx, config.AllowPrivateAddress)
 	discovery, err := discoverOIDC(ctx, config.Issuer)
 	if err != nil {
 		return nil, err
@@ -189,6 +193,7 @@ func (s OIDCService) Complete(ctx context.Context, redirectURI, code, nonce, ver
 	if err != nil {
 		return nil, err
 	}
+	ctx = netsafe.ContextWithAllowPrivate(ctx, config.AllowPrivateAddress)
 	discovery, err := discoverOIDC(ctx, config.Issuer)
 	if err != nil {
 		return nil, err
@@ -271,7 +276,7 @@ func normalizeOIDCConfig(input OIDCConfigInput) (*model.OIDCProviderConfig, erro
 	}
 	encodedDomains, _ := json.Marshal(domains)
 	encodedMappings, _ := json.Marshal(mappings)
-	config := &model.OIDCProviderConfig{Enabled: input.Enabled, Issuer: issuer, ClientID: clientID, AllowedEmailDomains: string(encodedDomains), AutoProvision: input.AutoProvision, DefaultRole: role, GroupClaim: claim, GroupRoleMappings: string(encodedMappings)}
+	config := &model.OIDCProviderConfig{Enabled: input.Enabled, Issuer: issuer, AllowPrivateAddress: input.AllowPrivateAddress, ClientID: clientID, AllowedEmailDomains: string(encodedDomains), AutoProvision: input.AutoProvision, DefaultRole: role, GroupClaim: claim, GroupRoleMappings: string(encodedMappings)}
 	if strings.TrimSpace(input.ClientSecret) != "" {
 		ciphertext, err := encryptPanelSecret(oidcSecretPurpose, strings.TrimSpace(input.ClientSecret))
 		if err != nil {
@@ -327,7 +332,7 @@ func defaultOIDCConfigView() OIDCConfigView {
 
 func oidcConfigView(config *model.OIDCProviderConfig) OIDCConfigView {
 	view := defaultOIDCConfigView()
-	view.Enabled, view.Issuer, view.ClientID, view.HasClientSecret = config.Enabled, config.Issuer, config.ClientID, config.ClientSecretEncrypted != ""
+	view.Enabled, view.Issuer, view.AllowPrivateAddress, view.ClientID, view.HasClientSecret = config.Enabled, config.Issuer, config.AllowPrivateAddress, config.ClientID, config.ClientSecretEncrypted != ""
 	view.AutoProvision, view.DefaultRole, view.GroupClaim = config.AutoProvision, config.DefaultRole, config.GroupClaim
 	_ = json.Unmarshal([]byte(config.AllowedEmailDomains), &view.AllowedEmailDomains)
 	_ = json.Unmarshal([]byte(config.GroupRoleMappings), &view.GroupRoleMappings)
@@ -391,8 +396,16 @@ func oidcHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		// OIDC client secrets and authorization codes must not traverse an
-		// ambient proxy configured in the panel process environment.
-		Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: timeout},
+		// ambient proxy configured in the panel process environment. Direct
+		// dialing resolves and checks the final address, preventing DNS rebinding
+		// from turning discovery metadata into an internal-network request.
+		Transport: &http.Transport{
+			Proxy:                  nil,
+			DialContext:            netsafe.SSRFGuardedDialContext,
+			TLSHandshakeTimeout:    10 * time.Second,
+			ResponseHeaderTimeout:  timeout,
+			MaxResponseHeaderBytes: 64 << 10,
+		},
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

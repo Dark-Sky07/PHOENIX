@@ -136,6 +136,9 @@ export const AllSettingSchema = z.object({
   hasApiToken: z.boolean().optional(),
   hasWarpSecret: z.boolean().optional(),
   hasNordSecret: z.boolean().optional(),
+  hasCloudBackupAccessKey: z.boolean().optional(),
+  hasCloudBackupSecretKey: z.boolean().optional(),
+  hasCloudBackupEndpointSecret: z.boolean().optional(),
 }).loose();
 
 export type AllSettingInput = z.infer<typeof AllSettingSchema>;

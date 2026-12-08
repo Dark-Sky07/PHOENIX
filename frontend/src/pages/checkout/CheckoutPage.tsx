@@ -141,7 +141,7 @@ export default function CheckoutPage() {
       const created = msg.obj as CheckoutOrderView;
       setOrder(created);
       if (created.gatewayUrl) {
-        window.open(created.gatewayUrl, '_blank', 'noopener');
+        window.open(created.gatewayUrl, '_blank', 'noopener,noreferrer');
       }
     } finally {
       setSubmitting(false);

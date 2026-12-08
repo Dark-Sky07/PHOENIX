@@ -17,8 +17,11 @@ import (
 
 // NewHTTPClient returns an *http.Client whose transport honors proxyURL.
 //
-// An empty proxyURL yields a plain client (unchanged behavior). socks5/socks5h
-// URLs are dialed through golang.org/x/net/proxy; http/https URLs use the
+// An empty proxyURL yields a direct client. In particular, it does not inherit
+// HTTP_PROXY/HTTPS_PROXY from the service environment: proxying panel update
+// downloads or API credentials through an ambient, unreviewed process setting
+// is not an intentional egress configuration. socks5/socks5h URLs are dialed
+// through golang.org/x/net/proxy; http/https URLs use the
 // standard library proxy support. Any other scheme returns an error so callers
 // can log it and fall back to a direct connection.
 //
@@ -27,7 +30,9 @@ import (
 // local Xray SOCKS inbound).
 func NewHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error) {
 	if proxyURL == "" {
-		return &http.Client{Timeout: timeout}, nil
+		transport := baseTransport()
+		transport.Proxy = nil
+		return &http.Client{Timeout: timeout, Transport: transport}, nil
 	}
 
 	parsed, err := url.Parse(proxyURL)
@@ -36,6 +41,9 @@ func NewHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error)
 	}
 
 	transport := baseTransport()
+	// A configured proxy must be the only proxy in play. In particular, a
+	// SOCKS dialer would otherwise be silently bypassed by ProxyFromEnvironment.
+	transport.Proxy = nil
 
 	switch strings.ToLower(parsed.Scheme) {
 	case "socks5", "socks5h":
@@ -65,8 +73,12 @@ func NewHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error)
 }
 
 func baseTransport() *http.Transport {
+	transport := &http.Transport{}
 	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		return base.Clone()
+		transport = base.Clone()
 	}
-	return &http.Transport{}
+	// Panel clients consume small control-plane responses and archives with
+	// explicit body limits. Keep response headers bounded as well.
+	transport.MaxResponseHeaderBytes = 64 << 10
+	return transport
 }
