@@ -1,0 +1,17 @@
+title = "PHOENIX secret-scan policy"
+minVersion = "v8.25.0"
+
+# Retain every maintained default detector. This file exists only to document
+# one historical, verified false-positive commit rather than weakening a rule
+# or hiding findings in current source.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Historical PEM-header placeholders, verified to contain no key material"
+# a863ba9 introduced UI/test placeholder strings such as a bare PEM header.
+# The default private-key detector subsequently reports that historical diff,
+# even though no complete private key was committed. Scope the exception to the
+# immutable introducing commit; all later commits and every other detector
+# remain subject to the default policy.
+commits = ["a863ba9558a0141a0378a2f77dedc20980d055d9"]
