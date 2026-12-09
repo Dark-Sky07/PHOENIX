@@ -13,3 +13,23 @@ cb8e5bd3cbb2792bba2343c2e25e19d31000898d:internal/xray/shadowsocks_udp_e2e_test.
 9e39ba95b44fc4ebb164713e31ebdcffc21e3e23:internal/xray/vmess_disconnect_e2e_test.go:generic-api-key:334
 acc5eda33c1da5c60d7c193869abaea1eb7a627e:internal/xray/vmess_disconnect_e2e_test.go:generic-api-key:337
 acc5eda33c1da5c60d7c193869abaea1eb7a627e:internal/xray/shadowsocks_udp_e2e_test.go:generic-api-key:192
+
+# Historical WireGuard fixture and generated-documentation values. These are
+# deterministic test data, not provisioned credentials; their production paths
+# are never read by the application.
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound/wireguard-basic.json:generic-api-key:5
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/pages/api-docs/endpoints.ts:generic-api-key:350
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/pages/sub/SubPage.tsx:generic-api-key:207
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/generated/examples.ts:generic-api-key:335
+
+# Historical AmneziaWG test/documentation fixtures. Current tests generate the
+# valid-size value at runtime and the documentation uses an explicit template.
+78c1dfda806a82baa4d29aff67d7d8723988da45:internal/web/service/inbound_amneziawg_test.go:generic-api-key:115
+78c1dfda806a82baa4d29aff67d7d8723988da45:internal/sub/service_amneziawg_test.go:generic-api-key:116
+78c1dfda806a82baa4d29aff67d7d8723988da45:internal/sub/service_amneziawg_test.go:generic-api-key:96
+78c1dfda806a82baa4d29aff67d7d8723988da45:internal/amneziawg/params_test.go:generic-api-key:270
+78c1dfda806a82baa4d29aff67d7d8723988da45:docs/content/docs/en/config/amneziawg.mdx:generic-api-key:149
+
+# Historical UI placeholder header. Current source uses an unambiguous
+# placeholder rather than PEM syntax and never includes PEM body data.
+42bbff534d0cce3196e27c17c5976067f728a240:frontend/src/pages/xray/outbounds/transport/masque.tsx:private-key:47
