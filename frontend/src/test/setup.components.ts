@@ -1,5 +1,6 @@
 import { afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
+import { createElement, type CSSProperties } from 'react';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
@@ -8,6 +9,27 @@ import enUS from '../../../internal/web/translation/en-US.json';
 vi.mock('persian-calendar-suite', () => ({
   PersianDateTimePicker: () => null,
 }));
+
+type TestResponsiveContainerProps = {
+  className?: string;
+  id?: string;
+  style?: CSSProperties;
+};
+
+// jsdom intentionally has no layout engine. Recharts starts every responsive
+// chart at an invalid -1 by -1 size before ResizeObserver can report a browser
+// measurement, so its development warning is unrelated to the production
+// layout. Component tests cover our chart wrapper and data transformation, not
+// Recharts internals, so replace only its responsive renderer with a stable
+// placeholder rather than hiding console output or changing production code.
+function TestResponsiveContainer({ className, id, style }: TestResponsiveContainerProps) {
+  return createElement('div', { className, id, style, 'data-testid': 'recharts-responsive-container' });
+}
+
+vi.mock('recharts', async () => {
+  const actual = await vi.importActual<typeof import('recharts')>('recharts');
+  return { ...actual, ResponsiveContainer: TestResponsiveContainer };
+});
 
 if (typeof globalThis.localStorage === 'undefined') {
   const store = new Map<string, string>();

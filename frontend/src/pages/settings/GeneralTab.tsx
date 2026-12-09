@@ -875,7 +875,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
                   <Input.TextArea
                     rows={4}
                     value={allSetting.cloudBackupSecretKey}
-                    placeholder={'{\n  "type": "service_account",\n  "client_email": "...",\n  "private_key": "-----BEGIN PRIVATE KEY-----..."\n}'}
+                    placeholder={'{\n  "type": "service_account",\n  "client_email": "...",\n  "private_key": "<PEM private key>"\n}'}
                     onChange={(e) => updateSetting({ cloudBackupSecretKey: e.target.value })}
                   />
                 </SettingListItem>

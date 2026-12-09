@@ -115,6 +115,9 @@ jobs:
           print(f'::error title=go-test-output::{output}')
           PYLOG
           exit 1
+      - name: Vet
+        shell: bash
+        run: go vet $(cat /tmp/go-packages.txt)
 
   native-sidecar-contract:
     runs-on: ubuntu-latest

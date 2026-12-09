@@ -173,6 +173,9 @@ export interface AllSettingView {
   externalTrafficInformEnable: boolean;
   externalTrafficInformURI: string;
   hasApiToken: boolean;
+  hasCloudBackupAccessKey: boolean;
+  hasCloudBackupEndpointSecret: boolean;
+  hasCloudBackupSecretKey: boolean;
   hasDiscordBotToken: boolean;
   hasDiscordWebhookURL: boolean;
   hasLdapPassword: boolean;
