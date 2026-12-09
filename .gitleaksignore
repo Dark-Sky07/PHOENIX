@@ -33,3 +33,17 @@ acc5eda33c1da5c60d7c193869abaea1eb7a627e:internal/xray/shadowsocks_udp_e2e_test.
 # Historical UI placeholder header. Current source uses an unambiguous
 # placeholder rather than PEM syntax and never includes PEM body data.
 42bbff534d0cce3196e27c17c5976067f728a240:frontend/src/pages/xray/outbounds/transport/masque.tsx:private-key:47
+
+# Additional deterministic frontend protocol fixtures and their snapshots from
+# the same historical fixture import. They exercise parser/link rendering only
+# and are not read outside the test bundle.
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/inbound-form-adapter.test.ts:generic-api-key:130
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/outbound-defaults.test.ts:generic-api-key:43
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/security/reality-basic.json:generic-api-key:8
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound-full/shadowsocks-tcp-2022.json:generic-api-key:28
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound-full/shadowsocks-tcp-2022.json:generic-api-key:23
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound/mtproto-domain-fronting.json:generic-api-key:5
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/security.test.ts.snap:generic-api-key:16
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound/mtproto-basic.json:generic-api-key:5
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-link.test.ts.snap:generic-api-key:50
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-link.test.ts.snap:generic-api-key:21
