@@ -112,7 +112,8 @@ func TestCheckForwardedPortsConflict_IgnoresPortOnDifferentNode(t *testing.T) {
 // inboundAmneziaWGServer is pure (no DB), so it needs neither setupConflictDB
 // nor CGO/sqlite -- it can run in any Go environment.
 func TestInboundAmneziaWGServer_RedactsPrivateKey(t *testing.T) {
-	settings := `{"server":{"privateKey":"super-secret","publicKey":"pub","mtu":1420,"headerProtectionKey":"MCPfRGcDGotJ6TcnIdDqsemj2cMIiGHnPUHM5ivXN18="},"clients":[]}`
+	headerKey := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("h", 32)))
+	settings := fmt.Sprintf(`{"server":{"privateKey":"super-secret","publicKey":"pub","mtu":1420,"headerProtectionKey":"%s"},"clients":[]}`, headerKey)
 	got := inboundAmneziaWGServer(string(model.AmneziaWG), settings)
 	if got == nil {
 		t.Fatal("expected a non-nil server block")
@@ -125,7 +126,7 @@ func TestInboundAmneziaWGServer_RedactsPrivateKey(t *testing.T) {
 	}
 	// Unlike the private key, the header-protection key is shared with every
 	// client config, so the clients page must receive it.
-	if got.HeaderProtectionKey != "MCPfRGcDGotJ6TcnIdDqsemj2cMIiGHnPUHM5ivXN18=" {
+	if got.HeaderProtectionKey != headerKey {
 		t.Fatalf("HeaderProtectionKey must NOT be redacted, got %q", got.HeaderProtectionKey)
 	}
 }

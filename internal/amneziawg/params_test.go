@@ -267,7 +267,10 @@ func TestValidateObfuscationRejectsBadHeaderProtectionKey(t *testing.T) {
 		{"control characters", "AAAA\nBBBB"},
 		// DecodeString IGNORES \r\n, so this decodes to a valid 32 bytes —
 		// only the explicit control-character check can catch the line wrap.
-		{"line-wrapped but decodable key", "MCPfRGcDGotJ6Tcn\r\nIdDqsemj2cMIiGHnPUHM5ivXN18="},
+		{"line-wrapped but decodable key", func() string {
+			encoded := base64.StdEncoding.EncodeToString(make([]byte, 32))
+			return encoded[:16] + "\r\n" + encoded[16:]
+		}()},
 	}
 	for _, c := range cases {
 		o := validObfuscation()
