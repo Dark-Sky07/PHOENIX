@@ -74,3 +74,12 @@ acc5eda33c1da5c60d7c193869abaea1eb7a627e:internal/xray/shadowsocks_udp_e2e_test.
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/protocols.test.ts.snap:generic-api-key:85
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound/shadowsocks-2022.json:generic-api-key:10
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound/shadowsocks-2022.json:generic-api-key:5
+
+# Final known exact fingerprints from the historical frontend fixture import.
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/inbound-defaults.test.ts:generic-api-key:145
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/inbound-defaults.test.ts:generic-api-key:144
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/inbound-defaults.test.ts:generic-api-key:69
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-full.test.ts.snap:generic-api-key:618
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-full.test.ts.snap:generic-api-key:614
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-full.test.ts.snap:generic-api-key:288
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-full.test.ts.snap:generic-api-key:115
