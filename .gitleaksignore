@@ -47,3 +47,17 @@ acc5eda33c1da5c60d7c193869abaea1eb7a627e:internal/xray/shadowsocks_udp_e2e_test.
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound/mtproto-basic.json:generic-api-key:5
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-link.test.ts.snap:generic-api-key:50
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-link.test.ts.snap:generic-api-key:21
+
+# Remaining commit-scoped frontend golden fixtures, snapshots, and generated
+# OpenAPI examples from the same test-only import. Each entry is limited to
+# Gitleaks' immutable finding fingerprint.
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/protocols.test.ts.snap:generic-api-key:67
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound-full/wireguard-server.json:generic-api-key:26
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound-full/wireguard-server.json:generic-api-key:23
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound-full/vless-tcp-reality.json:generic-api-key:52
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/golden/fixtures/inbound/wireguard-basic.json:generic-api-key:8
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-defaults.test.ts.snap:generic-api-key:91
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-defaults.test.ts.snap:generic-api-key:64
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-defaults.test.ts.snap:generic-api-key:60
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/public/openapi.json:generic-api-key:6035
+6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/public/openapi.json:generic-api-key:3561
