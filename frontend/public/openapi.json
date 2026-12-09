@@ -7703,7 +7703,7 @@
                 "example": {
                   "success": true,
                   "obj": {
-                    "token": "YWxpY2VAZXhhbXBsZS5jb218MTc5OTk5OTk5OQ.8f14e45fceea167a5a36dedd4bea2543"
+                    "token": "example-checkout-token"
                   }
                 }
               }

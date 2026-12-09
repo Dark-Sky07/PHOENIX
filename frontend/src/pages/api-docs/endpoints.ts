@@ -744,7 +744,7 @@ export const sections: readonly Section[] = [
         path: '/panel/api/clients/checkout-link/:email',
         summary: 'Issue a signed, expiring public checkout link token for one client (resellers only for their own clients). Build the client URL as <basePath>/panel/checkout?ref=<token>.',
         params: [{ name: 'email', in: 'path', type: 'string', desc: 'Client email.' }],
-        response: '{\n  "success": true,\n  "obj": { "token": "YWxpY2VAZXhhbXBsZS5jb218MTc5OTk5OTk5OQ.8f14e45fceea167a5a36dedd4bea2543" }\n}',
+        response: '{\n  "success": true,\n  "obj": { "token": "example-checkout-token" }\n}',
       },
       {
         method: 'GET',
