@@ -1,13 +1,12 @@
 title = "PHOENIX secret-scan policy"
-minVersion = "v8.25.0"
 
-# Retain every maintained default detector. This file exists only to document
-# one historical, verified false-positive commit rather than weakening a rule
-# or hiding findings in current source.
+# Retain every detector bundled with the action's pinned Gitleaks v8.24.3.
+# This file exists only to document one historical, verified false-positive
+# commit rather than weakening a rule or hiding findings in current source.
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Historical PEM-header placeholders, verified to contain no key material"
 # a863ba9 introduced UI/test placeholder strings such as a bare PEM header.
 # The default private-key detector subsequently reports that historical diff,
