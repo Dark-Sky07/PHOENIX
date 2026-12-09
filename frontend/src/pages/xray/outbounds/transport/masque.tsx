@@ -44,7 +44,7 @@ export default function MasqueForm() {
           >
             <Input.TextArea
               autoSize={{ minRows: 2, maxRows: 6 }}
-              placeholder="-----BEGIN PRIVATE KEY-----"
+              placeholder="<PEM private key>"
             />
           </Form.Item>
           <Form.Item

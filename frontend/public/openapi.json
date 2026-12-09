@@ -796,6 +796,15 @@
           "hasApiToken": {
             "type": "boolean"
           },
+          "hasCloudBackupAccessKey": {
+            "type": "boolean"
+          },
+          "hasCloudBackupEndpointSecret": {
+            "type": "boolean"
+          },
+          "hasCloudBackupSecretKey": {
+            "type": "boolean"
+          },
           "hasDiscordBotToken": {
             "type": "boolean"
           },
@@ -1264,6 +1273,9 @@
           "externalTrafficInformEnable",
           "externalTrafficInformURI",
           "hasApiToken",
+          "hasCloudBackupAccessKey",
+          "hasCloudBackupEndpointSecret",
+          "hasCloudBackupSecretKey",
           "hasDiscordBotToken",
           "hasDiscordWebhookURL",
           "hasLdapPassword",

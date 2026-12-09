@@ -90,7 +90,7 @@ func TestSanitizeStreamSettingsForRemote(t *testing.T) {
 				"tlsSettings": {
 					"certificates": [{
 						"certificate": ["-----BEGIN CERTIFICATE-----"],
-						"key": ["-----BEGIN PRIVATE KEY-----"]
+						"key": ["inline-private-key-content"]
 					}]
 				}
 			}`,
@@ -105,7 +105,7 @@ func TestSanitizeStreamSettingsForRemote(t *testing.T) {
 						"certificateFile": "/etc/ssl/cert.crt",
 						"keyFile": "/etc/ssl/key.key",
 						"certificate": ["-----BEGIN CERTIFICATE-----"],
-						"key": ["-----BEGIN PRIVATE KEY-----"]
+						"key": ["inline-private-key-content"]
 					}]
 				}
 			}`,

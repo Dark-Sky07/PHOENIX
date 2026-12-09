@@ -14,6 +14,7 @@ import (
 	"math"
 	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -414,36 +415,54 @@ type LogEntry struct {
 	Event       int
 }
 
-func getPublicIP(url string) string {
-	client := &http.Client{
-		Timeout: 3 * time.Second,
-	}
+const publicIPResponseMaxBytes = 256
 
-	resp, err := client.Get(url)
+// publicIPHTTPClient reaches the fixed public-address discovery endpoints
+// directly. It deliberately has no ambient proxy configuration and shares the
+// public-host DNS-rebinding, response-header, and redirect protections used by
+// other panel egress clients.
+var publicIPHTTPClient = NewSafePublicHTTPClient(3 * time.Second)
+
+func getPublicIP(endpoint string) string {
+	return getPublicIPWithClient(publicIPHTTPClient, endpoint)
+}
+
+// getPublicIPWithClient is split out for deterministic response validation
+// tests. Production always calls it with publicIPHTTPClient above.
+func getPublicIPWithClient(client *http.Client, endpoint string) string {
+	if client == nil {
+		return "N/A"
+	}
+	target, err := url.ParseRequestURI(endpoint)
+	if err != nil || target == nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil {
+		return "N/A"
+	}
+	req, err := http.NewRequest(http.MethodGet, target.String(), nil)
+	if err != nil {
+		return "N/A"
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "N/A"
 	}
 	defer resp.Body.Close()
 
-	// Don't retry if access is blocked or region-restricted
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnavailableForLegalReasons {
-		return "N/A"
-	}
+	// Do not accept redirects, blocked responses, or non-success status codes.
+	// A redirect from an otherwise trusted provider could otherwise bypass the
+	// fixed-endpoint assumption used for this low-priority status lookup.
 	if resp.StatusCode != http.StatusOK {
 		return "N/A"
 	}
 
-	ip, err := io.ReadAll(io.LimitReader(resp.Body, 257))
-	if err != nil || len(ip) > 256 {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, publicIPResponseMaxBytes+1))
+	if err != nil || len(body) > publicIPResponseMaxBytes {
 		return "N/A"
 	}
-
-	ipString := strings.TrimSpace(string(ip))
-	if ipString == "" {
+	addr, err := netip.ParseAddr(strings.TrimSpace(string(body)))
+	if err != nil || !isPublicWebhookIP(addr) {
 		return "N/A"
 	}
-
-	return ipString
+	return addr.Unmap().String()
 }
 
 func daemonStatus(running bool, errMsg string, inboundCount, onlineClients int, manualStop bool) DaemonStatus {
