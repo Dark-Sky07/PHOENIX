@@ -116,6 +116,14 @@ interface HostCapacity {
   total: number;
 }
 
+interface ManagedServiceSnapshot {
+  state: string;
+  inboundCount?: number;
+  onlineClients?: number;
+  supported?: boolean;
+  clientCount?: number;
+}
+
 interface HostMetricSnapshot {
   cpu: number;
   cpuCores: number;
@@ -134,6 +142,11 @@ interface HostMetricSnapshot {
   publicIP: { ipv4: string | number; ipv6: string | number };
   appStats: { threads: number; mem: number; uptime: number };
   xray: { state: string; version: string; errorMsg?: string };
+  nativeSidecar?: ManagedServiceSnapshot;
+  openvpn?: ManagedServiceSnapshot;
+  l2tp?: ManagedServiceSnapshot;
+  pppvpn?: ManagedServiceSnapshot;
+  amneziawg?: { configured: boolean; running: boolean };
 }
 
 interface MetricSample {
@@ -233,6 +246,13 @@ function healthTone(snapshot?: HostMetricSnapshot): { label: string; color: stri
   if (pressure >= 90) return { label: 'Critical pressure', color: 'error', pressure };
   if (pressure >= 80) return { label: 'Elevated pressure', color: 'warning', pressure };
   return { label: 'Healthy capacity', color: 'success', pressure };
+}
+
+function serviceTagColor(state?: string): string {
+  if (state === 'running') return 'green';
+  if (state === 'error') return 'red';
+  if (state === 'stop') return 'default';
+  return 'blue';
 }
 
 async function fetchOptimizerStatus(): Promise<OptimizerStatus> {
@@ -649,7 +669,17 @@ export default function VPSOptimizerPage() {
                             <Descriptions.Item label="TCP / UDP connections">{Math.round(safeNumber(host.tcpCount)).toLocaleString()} / {Math.round(safeNumber(host.udpCount)).toLocaleString()}</Descriptions.Item>
                             <Descriptions.Item label="Process footprint">{Math.round(safeNumber(host.appStats.threads)).toLocaleString()} goroutines · {SizeFormatter.sizeFormat(host.appStats.mem)}</Descriptions.Item>
                             <Descriptions.Item label="Total network traffic">↑ {SizeFormatter.sizeFormat(host.netTraffic.sent)} · ↓ {SizeFormatter.sizeFormat(host.netTraffic.recv)}</Descriptions.Item>
-                            <Descriptions.Item label="Xray runtime"><Tag color={host.xray.state === 'running' ? 'green' : host.xray.state === 'error' ? 'red' : 'default'}>{host.xray.state || 'unknown'}</Tag>{host.xray.version ? ` ${host.xray.version}` : ''}</Descriptions.Item>
+                            <Descriptions.Item label="Xray runtime"><Tag color={serviceTagColor(host.xray.state)}>{host.xray.state || 'unknown'}</Tag>{host.xray.version ? ` ${host.xray.version}` : ''}</Descriptions.Item>
+                            <Descriptions.Item label="Managed services" span={isMobile ? 1 : 2}>
+                              <Space size={[5, 5]} wrap>
+                                <Tag color={serviceTagColor(host.xray.state)}>Xray: {host.xray.state || 'unknown'}</Tag>
+                                {host.nativeSidecar?.supported && <Tag color={serviceTagColor(host.nativeSidecar.state)}>Native: {host.nativeSidecar.state}</Tag>}
+                                {host.openvpn && <Tag color={serviceTagColor(host.openvpn.state)}>OpenVPN: {host.openvpn.state}</Tag>}
+                                {host.l2tp && <Tag color={serviceTagColor(host.l2tp.state)}>L2TP: {host.l2tp.state}</Tag>}
+                                {host.pppvpn && <Tag color={serviceTagColor(host.pppvpn.state)}>SSTP/PPTP: {host.pppvpn.state}</Tag>}
+                                {host.amneziawg?.configured && <Tag color={host.amneziawg.running ? 'green' : 'default'}>AmneziaWG: {host.amneziawg.running ? 'running' : 'stopped'}</Tag>}
+                              </Space>
+                            </Descriptions.Item>
                             <Descriptions.Item label="Public IPv4">{host.publicIP.ipv4 || 'Unavailable'}</Descriptions.Item>
                             <Descriptions.Item label="Public IPv6">{host.publicIP.ipv6 || 'Unavailable'}</Descriptions.Item>
                           </Descriptions>
