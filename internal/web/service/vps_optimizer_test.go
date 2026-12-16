@@ -62,21 +62,29 @@ func TestDetectVPSPackageManagerUsesResolvedFixedExecutable(t *testing.T) {
 func TestVPSOptimizerPackageActionsNeverUseBrowserSuppliedCommands(t *testing.T) {
 	svc, commands := newTestVPSOptimizer(t)
 	svc.lookupPath = func(name string) (string, error) {
-		if name == "apt-get" {
+		switch name {
+		case "apt-get":
 			return "/usr/bin/apt-get", nil
+		case "dpkg-query":
+			return "/usr/bin/dpkg-query", nil
+		default:
+			return "", os.ErrNotExist
 		}
-		return "", os.ErrNotExist
 	}
 
 	if _, err := svc.Run(VPSOptimizerActionRequest{Action: "update_system"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []recordedVPSCommand{
+		{name: "/usr/bin/dpkg-query", args: []string{"-W", "-f=${binary:Package}\\t${Version}\\n"}},
 		{name: "/usr/bin/apt-get", args: []string{"update"}},
 		{name: "/usr/bin/apt-get", args: []string{"-y", "upgrade"}},
 	}
 	if !reflect.DeepEqual(*commands, want) {
 		t.Fatalf("commands = %#v, want %#v", *commands, want)
+	}
+	if recovery := svc.recoveryStatus(); !recovery.Available || recovery.RollbackAvailable || !recovery.PackageManifest {
+		t.Fatalf("package recovery status = %#v", recovery)
 	}
 
 	*commands = nil
@@ -114,6 +122,9 @@ func TestVPSOptimizerSwappinessPersistsOnlyValidatedSetting(t *testing.T) {
 	want := []recordedVPSCommand{{name: "/usr/sbin/sysctl", args: []string{"-w", "vm.swappiness=50"}}}
 	if !reflect.DeepEqual(*commands, want) {
 		t.Fatalf("commands = %#v, want %#v", *commands, want)
+	}
+	if recovery := svc.recoveryStatus(); !recovery.Available || !recovery.RollbackAvailable || recovery.Action != "set_swappiness" {
+		t.Fatalf("swappiness recovery status = %#v", recovery)
 	}
 
 	invalid := 101
