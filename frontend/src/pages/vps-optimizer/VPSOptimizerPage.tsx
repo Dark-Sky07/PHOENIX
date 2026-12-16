@@ -21,13 +21,19 @@ import {
   message,
 } from 'antd';
 import {
+  ApiOutlined,
+  AreaChartOutlined,
   CheckCircleOutlined,
   ClearOutlined,
   CloudDownloadOutlined,
   CloudServerOutlined,
   CodeOutlined,
+  DashboardOutlined,
+  DatabaseOutlined,
   DeleteOutlined,
+  GlobalOutlined,
   HddOutlined,
+  LineChartOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
   SwapOutlined,
@@ -38,10 +44,11 @@ import {
 
 import AppSidebar from '@/layouts/AppSidebar';
 import { PageHeader, StatStrip, type StatItem } from '@/components/ui';
+import { Sparkline } from '@/components/viz';
 import { useTheme } from '@/hooks/useTheme';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { keys } from '@/api/queryKeys';
-import { HttpUtil, SizeFormatter } from '@/utils';
+import { HttpUtil, SizeFormatter, TimeFormatter } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
 import './VPSOptimizerPage.css';
 
@@ -104,6 +111,42 @@ interface OptimizerActionRequest {
   swapSizeGiB?: number;
 }
 
+interface HostCapacity {
+  current: number;
+  total: number;
+}
+
+interface HostMetricSnapshot {
+  cpu: number;
+  cpuCores: number;
+  logicalPro: number;
+  cpuSpeedMhz: number;
+  mem: HostCapacity;
+  swap: HostCapacity;
+  disk: HostCapacity;
+  diskIO: { read: number; write: number };
+  loads: number[];
+  netIO: { up: number; down: number; pktUp: number; pktDown: number };
+  netTraffic: { sent: number; recv: number; pktSent: number; pktRecv: number };
+  uptime: number;
+  tcpCount: number;
+  udpCount: number;
+  publicIP: { ipv4: string | number; ipv6: string | number };
+  appStats: { threads: number; mem: number; uptime: number };
+  xray: { state: string; version: string; errorMsg?: string };
+}
+
+interface MetricSample {
+  t: number;
+  v: number;
+}
+
+const HISTORY_METRICS = [
+  'cpu', 'mem', 'swap', 'netUp', 'netDown', 'diskRead', 'diskWrite', 'diskUsage', 'load1', 'load5', 'load15', 'tcpCount', 'udpCount',
+] as const;
+type HistoryMetric = typeof HISTORY_METRICS[number];
+type MetricHistory = Record<HistoryMetric, MetricSample[]>;
+
 const JSON_OPTIONS = { silent: true, headers: { 'Content-Type': 'application/json' } } as const;
 const SWAPPINESS_PRESETS = [10, 30, 50, 60, 80];
 
@@ -122,10 +165,153 @@ function formatRecoveryTime(value?: number): string {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
 }
 
+function safeNumber(value: unknown): number {
+  const numberValue = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numberValue) ? numberValue : 0;
+}
+
+function formatRate(value: number): string {
+  return `${SizeFormatter.sizeFormat(Math.max(0, safeNumber(value)))}/s`;
+}
+
+function formatTimestamp(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function capacityPercent(capacity?: HostCapacity): number {
+  if (!capacity?.total) return 0;
+  return Math.max(0, Math.min(100, (capacity.current / capacity.total) * 100));
+}
+
+function emptyMetricHistory(): MetricHistory {
+  const history = {} as MetricHistory;
+  for (const metric of HISTORY_METRICS) history[metric] = [];
+  return history;
+}
+
+function buildHistoryChart(history: MetricHistory, ...metrics: HistoryMetric[]): { values: number[][]; labels: string[] } {
+  const timestamps = Array.from(new Set(metrics.flatMap((metric) => history[metric].map((point) => point.t)))).sort((left, right) => left - right).slice(-60);
+  const values = metrics.map((metric) => {
+    const points = new Map(history[metric].map((point) => [point.t, point.v]));
+    return timestamps.map((timestamp) => safeNumber(points.get(timestamp)));
+  });
+  return { values, labels: timestamps.map(formatTimestamp) };
+}
+
+function mergeMetricHistory(base: MetricHistory, live: MetricHistory): MetricHistory {
+  return Object.fromEntries(HISTORY_METRICS.map((metric) => {
+    const merged = new Map<number, number>();
+    for (const point of base[metric]) merged.set(point.t, point.v);
+    for (const point of live[metric]) merged.set(point.t, point.v);
+    return [metric, Array.from(merged, ([t, v]) => ({ t, v })).sort((left, right) => left.t - right.t).slice(-60)];
+  })) as MetricHistory;
+}
+
+function hostSampleMetrics(snapshot: HostMetricSnapshot): Record<HistoryMetric, number> {
+  return {
+    cpu: safeNumber(snapshot.cpu),
+    mem: capacityPercent(snapshot.mem),
+    swap: capacityPercent(snapshot.swap),
+    netUp: safeNumber(snapshot.netIO?.up),
+    netDown: safeNumber(snapshot.netIO?.down),
+    diskRead: safeNumber(snapshot.diskIO?.read),
+    diskWrite: safeNumber(snapshot.diskIO?.write),
+    diskUsage: capacityPercent(snapshot.disk),
+    load1: safeNumber(snapshot.loads?.[0]),
+    load5: safeNumber(snapshot.loads?.[1]),
+    load15: safeNumber(snapshot.loads?.[2]),
+    tcpCount: safeNumber(snapshot.tcpCount),
+    udpCount: safeNumber(snapshot.udpCount),
+  };
+}
+
+function healthTone(snapshot?: HostMetricSnapshot): { label: string; color: string; pressure: number } {
+  if (!snapshot) return { label: 'Waiting for live host data', color: 'default', pressure: 0 };
+  const pressure = Math.max(safeNumber(snapshot.cpu), capacityPercent(snapshot.mem), capacityPercent(snapshot.disk), capacityPercent(snapshot.swap));
+  if (pressure >= 90) return { label: 'Critical pressure', color: 'error', pressure };
+  if (pressure >= 80) return { label: 'Elevated pressure', color: 'warning', pressure };
+  return { label: 'Healthy capacity', color: 'success', pressure };
+}
+
 async function fetchOptimizerStatus(): Promise<OptimizerStatus> {
   const msg = await HttpUtil.get<OptimizerStatus>('/panel/api/server/optimizer/status', undefined, { silent: true });
   if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to load VPS Optimizer status.');
   return msg.obj;
+}
+
+async function fetchHostSnapshot(): Promise<HostMetricSnapshot> {
+  const msg = await HttpUtil.get<HostMetricSnapshot>('/panel/api/server/status', undefined, { silent: true });
+  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to load live host telemetry.');
+  return msg.obj;
+}
+
+async function fetchMetricHistory(): Promise<MetricHistory> {
+  const results = await Promise.all(HISTORY_METRICS.map(async (metric) => {
+    try {
+      const msg = await HttpUtil.get<MetricSample[]>(`/panel/api/server/history/${metric}/2`, undefined, { silent: true });
+      if (!msg.success || !Array.isArray(msg.obj)) return [metric, []] as const;
+      const samples = msg.obj
+        .map((point) => ({ t: safeNumber(point?.t), v: safeNumber(point?.v) }))
+        .filter((point) => point.t > 0)
+        .slice(-60);
+      return [metric, samples] as const;
+    } catch {
+      return [metric, []] as const;
+    }
+  }));
+  return Object.fromEntries(results) as MetricHistory;
+}
+
+interface TelemetryChartProps {
+  title: string;
+  icon: React.ReactNode;
+  data: { values: number[][]; labels: string[] };
+  stroke: string;
+  stroke2?: string;
+  stroke3?: string;
+  name1?: string;
+  name2?: string;
+  name3?: string;
+  formatter: (value: number) => string;
+  valueMax?: number | null;
+}
+
+function TelemetryChartCard({
+  title, icon, data, stroke, stroke2, stroke3, name1, name2, name3, formatter, valueMax = null,
+}: TelemetryChartProps) {
+  const [primary = [], secondary = [], tertiary = []] = data.values;
+  const hasData = primary.length > 0;
+  return (
+    <Card className="optimizer-telemetry-chart" title={<Space size={8}>{icon}<span>{title}</span></Space>}>
+      {hasData ? (
+        <Sparkline
+          data={primary}
+          data2={secondary}
+          data3={tertiary}
+          labels={data.labels}
+          height={196}
+          stroke={stroke}
+          stroke2={stroke2}
+          stroke3={stroke3}
+          name1={name1}
+          name2={name2}
+          name3={name3}
+          showAxes
+          showTooltip
+          showGrid
+          maxPoints={60}
+          tickCountX={4}
+          valueMin={0}
+          valueMax={valueMax}
+          yFormatter={formatter}
+          tooltipFormatter={formatter}
+          tooltipLabelFormatter={(label) => label}
+        />
+      ) : <div className="optimizer-chart-empty">Collecting the first live samples…</div>}
+    </Card>
+  );
 }
 
 export default function VPSOptimizerPage() {
@@ -138,6 +324,7 @@ export default function VPSOptimizerPage() {
   const [swapSizeGiB, setSwapSizeGiB] = useState(2);
   const [swappiness, setSwappiness] = useState(50);
   const [lastResult, setLastResult] = useState<OptimizerActionResult | null>(null);
+  const [liveHistory, setLiveHistory] = useState<MetricHistory>(emptyMetricHistory);
   const appliedReportedSwappiness = useRef<number | null>(null);
 
   useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
@@ -145,11 +332,38 @@ export default function VPSOptimizerPage() {
   const statusQuery = useQuery({
     queryKey: keys.server.optimizer(),
     queryFn: fetchOptimizerStatus,
-    refetchInterval: 15_000,
+    refetchInterval: 5_000,
     refetchIntervalInBackground: false,
   });
   const status = statusQuery.data;
+  const hostStatusQuery = useQuery({
+    queryKey: ['server', 'optimizer', 'telemetry'],
+    queryFn: fetchHostSnapshot,
+    enabled: !!status?.supported,
+    refetchInterval: 3_000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+  });
+  const historyQuery = useQuery({
+    queryKey: ['server', 'optimizer', 'history', 2],
+    queryFn: fetchMetricHistory,
+    enabled: !!status?.supported,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+  const host = hostStatusQuery.data;
   const reportedSwappiness = status?.swappiness;
+
+  useEffect(() => {
+    if (!host || !hostStatusQuery.dataUpdatedAt) return;
+    const timestamp = Math.floor(hostStatusQuery.dataUpdatedAt / 1000);
+    const sample = hostSampleMetrics(host);
+    setLiveHistory((previous) => Object.fromEntries(HISTORY_METRICS.map((metric) => {
+      const points = previous[metric];
+      const next = [...points, { t: timestamp, v: sample[metric] }];
+      return [metric, next.slice(-60)];
+    })) as MetricHistory);
+  }, [host, hostStatusQuery.dataUpdatedAt]);
 
   useEffect(() => {
     if (reportedSwappiness?.available && appliedReportedSwappiness.current !== reportedSwappiness.current) {
@@ -157,6 +371,22 @@ export default function VPSOptimizerPage() {
       appliedReportedSwappiness.current = reportedSwappiness.current;
     }
   }, [reportedSwappiness]);
+
+  const telemetryHistory = useMemo(
+    () => mergeMetricHistory(historyQuery.data ?? emptyMetricHistory(), liveHistory),
+    [historyQuery.data, liveHistory],
+  );
+  const cpuChart = useMemo(() => buildHistoryChart(telemetryHistory, 'cpu'), [telemetryHistory]);
+  const memoryChart = useMemo(() => buildHistoryChart(telemetryHistory, 'mem', 'swap'), [telemetryHistory]);
+  const networkChart = useMemo(() => buildHistoryChart(telemetryHistory, 'netUp', 'netDown'), [telemetryHistory]);
+  const diskChart = useMemo(() => buildHistoryChart(telemetryHistory, 'diskRead', 'diskWrite'), [telemetryHistory]);
+  const loadChart = useMemo(() => buildHistoryChart(telemetryHistory, 'load1', 'load5', 'load15'), [telemetryHistory]);
+  const connectionChart = useMemo(() => buildHistoryChart(telemetryHistory, 'tcpCount', 'udpCount'), [telemetryHistory]);
+  const currentHealth = useMemo(() => healthTone(host), [host]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([statusQuery.refetch(), hostStatusQuery.refetch(), historyQuery.refetch()]);
+  }, [historyQuery, hostStatusQuery, statusQuery]);
 
   const actionMutation = useMutation({
     mutationFn: (request: OptimizerActionRequest) => HttpUtil.post<OptimizerActionResult>('/panel/api/server/optimizer/actions', request, JSON_OPTIONS),
@@ -170,7 +400,11 @@ export default function VPSOptimizerPage() {
     }
     setLastResult(response.obj);
     messageApi.success(response.obj.message || 'VPS Optimizer action completed.');
-    await queryClient.invalidateQueries({ queryKey: keys.server.optimizer() });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: keys.server.optimizer() }),
+      queryClient.invalidateQueries({ queryKey: ['server', 'optimizer', 'telemetry'] }),
+      queryClient.invalidateQueries({ queryKey: ['server', 'optimizer', 'history'] }),
+    ]);
   }, [actionMutation, messageApi, queryClient]);
 
   const confirmAction = useCallback((request: OptimizerActionRequest, title: string, content: React.ReactNode, danger = false) => {
@@ -191,27 +425,31 @@ export default function VPSOptimizerPage() {
 
   const stats = useMemo<StatItem[]>(() => {
     if (!status) return [];
-    const memoryPercent = ratioPercent(status.memory);
-    const swapPercent = ratioPercent(status.swap);
+    const memory = host?.mem ?? status.memory;
+    const swap = host?.swap ?? status.swap;
+    const memoryPercent = host ? Math.round(capacityPercent(memory)) : ratioPercent(memory);
+    const diskPercent = host ? Math.round(capacityPercent(host.disk)) : 0;
+    const cpuPercent = Math.round(safeNumber(host?.cpu));
+    const swapPercent = host ? Math.round(capacityPercent(swap)) : ratioPercent(swap);
     return [
       {
+        key: 'cpu', icon: <DashboardOutlined />, tone: cpuPercent >= 90 ? 'danger' : cpuPercent >= 80 ? 'warning' : host ? 'primary' : 'muted',
+        label: 'CPU now', value: host ? `${cpuPercent}%` : 'Waiting', hint: host ? `${host.logicalPro || host.cpuCores || '?'} logical processors` : 'Live host telemetry loading',
+      },
+      {
         key: 'memory', icon: <CloudServerOutlined />, tone: memoryPercent >= 90 ? 'danger' : memoryPercent >= 80 ? 'warning' : 'primary',
-        label: 'Memory in use', value: `${memoryPercent}%`, hint: formatCapacity(status.memory),
+        label: 'Memory in use', value: `${memoryPercent}%`, hint: formatCapacity(memory),
       },
       {
-        key: 'swap', icon: <SwapOutlined />, tone: swapPercent >= 80 ? 'warning' : status.swap.total ? 'accent' : 'muted',
-        label: 'Swap in use', value: status.swap.total ? `${swapPercent}%` : 'Not configured', hint: status.swap.total ? formatCapacity(status.swap) : 'No active swap capacity',
+        key: 'disk', icon: <HddOutlined />, tone: diskPercent >= 90 ? 'danger' : diskPercent >= 80 ? 'warning' : host ? 'accent' : 'muted',
+        label: 'Root storage', value: host ? `${diskPercent}%` : 'Waiting', hint: host ? formatCapacity(host.disk) : 'Live host telemetry loading',
       },
       {
-        key: 'swappiness', icon: <ThunderboltOutlined />, tone: status.swappiness.persisted ? 'success' : 'warning',
-        label: 'Reclaim preference', value: status.swappiness.available ? String(status.swappiness.current) : 'Unavailable', hint: status.swappiness.persisted ? 'Persisted by PHOENIX' : 'Not persisted by PHOENIX',
-      },
-      {
-        key: 'packages', icon: <HddOutlined />, tone: status.packageManager ? 'success' : 'muted',
-        label: 'Package manager', value: status.packageManager || 'Unsupported', hint: status.distribution || status.platform,
+        key: 'network', icon: <GlobalOutlined />, tone: host && (host.netIO.up || host.netIO.down) ? 'success' : 'muted',
+        label: 'Network now', value: host ? `↑ ${formatRate(host.netIO.up)}` : 'Waiting', hint: host ? `↓ ${formatRate(host.netIO.down)} · Swap ${swapPercent}%` : 'Live host telemetry loading',
       },
     ];
-  }, [status]);
+  }, [host, status]);
 
   const swappinessOptions = useMemo(() => {
     const values = new Set(SWAPPINESS_PRESETS);
@@ -260,7 +498,12 @@ export default function VPSOptimizerPage() {
                   <PageHeader
                     eyebrow="HOST MAINTENANCE"
                     title={t('menu.vpsOptimizer', 'VPS Optimizer')}
-                    badge={<Tag color={status.privileged ? 'green' : 'warning'}>{status.privileged ? 'Linux host ready' : 'Root access unavailable'}</Tag>}
+                    badge={(
+                      <Space size={6} wrap>
+                        <Tag color={status.privileged ? 'green' : 'warning'}>{status.privileged ? 'Linux host ready' : 'Root access unavailable'}</Tag>
+                        <Tag color={host ? currentHealth.color : 'default'} icon={<AreaChartOutlined />}>{host ? 'Live telemetry' : 'Telemetry loading'}</Tag>
+                      </Space>
+                    )}
                     subtitle={(
                       <>
                         <span>{status.distribution || 'Linux'}{status.version ? ` ${status.version}` : ''}</span>
@@ -268,7 +511,7 @@ export default function VPSOptimizerPage() {
                         <span>Fixed, allowlisted maintenance actions only</span>
                       </>
                     )}
-                    actions={<Button icon={<ReloadOutlined />} loading={statusQuery.isFetching} onClick={() => void statusQuery.refetch()}>{t('refresh')}</Button>}
+                    actions={<Button icon={<ReloadOutlined />} loading={statusQuery.isFetching || hostStatusQuery.isFetching} onClick={() => void refreshAll()}>{t('refresh')}</Button>}
                   />
 
                   <Alert
@@ -337,7 +580,85 @@ export default function VPSOptimizerPage() {
 
                   <StatStrip size={isMobile ? 'compact' : 'default'} items={stats} />
 
-                  <section className="optimizer-grid phoenix-rise phoenix-rise-3" aria-label="VPS Optimizer controls">
+                  <section className="optimizer-live-section phoenix-rise phoenix-rise-3" aria-label="Live server telemetry">
+                    <Card
+                      className="optimizer-live-card"
+                      title={<Space size={8}><AreaChartOutlined />Live server observability</Space>}
+                      extra={(
+                        <Space size={8} wrap>
+                          <span className="optimizer-live-updated">{host ? `Updated ${formatTimestamp(Math.floor(hostStatusQuery.dataUpdatedAt / 1000))}` : 'Connecting…'}</span>
+                          <Tag color={host ? currentHealth.color : 'default'}>{currentHealth.label}</Tag>
+                        </Space>
+                      )}
+                    >
+                      <div className="optimizer-live-intro">
+                        <span className="optimizer-live-pulse" aria-hidden="true" />
+                        <span>Automatic host telemetry refreshes every 3 seconds. Charts combine retained server samples with live readings from this session.</span>
+                      </div>
+                      {hostStatusQuery.error ? (
+                        <Alert
+                          className="optimizer-telemetry-error"
+                          type="warning"
+                          showIcon
+                          message="Live host telemetry is temporarily unavailable"
+                          description={(hostStatusQuery.error as Error).message}
+                        />
+                      ) : !host ? (
+                        <div className="optimizer-telemetry-loading"><Spin size="small" /> Connecting to the host metrics stream…</div>
+                      ) : (
+                        <>
+                          <div className="optimizer-live-resource-grid">
+                            <div className="optimizer-live-resource is-cpu">
+                              <span className="optimizer-live-resource-icon"><DashboardOutlined /></span>
+                              <span className="optimizer-live-resource-copy"><small>CPU pressure</small><strong>{safeNumber(host.cpu).toFixed(1)}%</strong><em>{host.cpuCores || host.logicalPro || '?'} physical · {host.logicalPro || '?'} logical</em></span>
+                              <Progress type="circle" percent={Math.round(safeNumber(host.cpu))} size={58} showInfo={false} strokeColor="#1677ff" />
+                            </div>
+                            <div className="optimizer-live-resource is-memory">
+                              <span className="optimizer-live-resource-icon"><DatabaseOutlined /></span>
+                              <span className="optimizer-live-resource-copy"><small>Memory</small><strong>{Math.round(capacityPercent(host.mem))}%</strong><em>{formatCapacity(host.mem)}</em></span>
+                              <Progress type="circle" percent={Math.round(capacityPercent(host.mem))} size={58} showInfo={false} strokeColor="#7c4dff" />
+                            </div>
+                            <div className="optimizer-live-resource is-storage">
+                              <span className="optimizer-live-resource-icon"><HddOutlined /></span>
+                              <span className="optimizer-live-resource-copy"><small>Root storage</small><strong>{Math.round(capacityPercent(host.disk))}%</strong><em>{formatCapacity(host.disk)}</em></span>
+                              <Progress type="circle" percent={Math.round(capacityPercent(host.disk))} size={58} showInfo={false} strokeColor="#13c2c2" />
+                            </div>
+                            <div className="optimizer-live-resource is-network">
+                              <span className="optimizer-live-resource-icon"><GlobalOutlined /></span>
+                              <span className="optimizer-live-resource-copy"><small>Network throughput</small><strong>↑ {formatRate(host.netIO.up)}</strong><em>↓ {formatRate(host.netIO.down)}</em></span>
+                              <span className="optimizer-network-direction"><span>↑</span><span>↓</span></span>
+                            </div>
+                          </div>
+
+                          <div className="optimizer-telemetry-charts">
+                            <TelemetryChartCard title="CPU utilization" icon={<DashboardOutlined />} data={cpuChart} stroke="#1677ff" name1="CPU" formatter={(value) => `${value.toFixed(1)}%`} valueMax={100} />
+                            <TelemetryChartCard title="Memory and swap" icon={<DatabaseOutlined />} data={memoryChart} stroke="#7c4dff" stroke2="#fa8c16" name1="RAM" name2="Swap" formatter={(value) => `${value.toFixed(1)}%`} valueMax={100} />
+                            <TelemetryChartCard title="Network throughput" icon={<GlobalOutlined />} data={networkChart} stroke="#1677ff" stroke2="#13c2c2" name1="Upload" name2="Download" formatter={formatRate} />
+                            <TelemetryChartCard title="Disk I/O" icon={<HddOutlined />} data={diskChart} stroke="#eb2f96" stroke2="#722ed1" name1="Read" name2="Write" formatter={formatRate} />
+                            <TelemetryChartCard title="System load" icon={<LineChartOutlined />} data={loadChart} stroke="#fa8c16" stroke2="#f5222d" stroke3="#a0d911" name1="1 min" name2="5 min" name3="15 min" formatter={(value) => value.toFixed(2)} />
+                            <TelemetryChartCard title="Open connections" icon={<ApiOutlined />} data={connectionChart} stroke="#597ef7" stroke2="#73d13d" name1="TCP" name2="UDP" formatter={(value) => Math.round(value).toLocaleString()} />
+                          </div>
+
+                          <Descriptions className="optimizer-host-details" size="small" column={isMobile ? 1 : 2} title="Host and service details">
+                            <Descriptions.Item label="CPU topology">{host.cpuCores || '—'} physical · {host.logicalPro || '—'} logical{host.cpuSpeedMhz ? ` · ${host.cpuSpeedMhz > 1000 ? `${(host.cpuSpeedMhz / 1000).toFixed(2)} GHz` : `${host.cpuSpeedMhz.toFixed(0)} MHz`}` : ''}</Descriptions.Item>
+                            <Descriptions.Item label="Load averages">{host.loads.length ? host.loads.map((value) => safeNumber(value).toFixed(2)).join(' / ') : 'Unavailable'}</Descriptions.Item>
+                            <Descriptions.Item label="Host uptime">{TimeFormatter.formatSecond(safeNumber(host.uptime))}</Descriptions.Item>
+                            <Descriptions.Item label="Panel uptime">{TimeFormatter.formatSecond(safeNumber(host.appStats.uptime))}</Descriptions.Item>
+                            <Descriptions.Item label="Disk throughput">R {formatRate(host.diskIO.read)} · W {formatRate(host.diskIO.write)}</Descriptions.Item>
+                            <Descriptions.Item label="Packet rate">↑ {Math.round(safeNumber(host.netIO.pktUp)).toLocaleString()}/s · ↓ {Math.round(safeNumber(host.netIO.pktDown)).toLocaleString()}/s</Descriptions.Item>
+                            <Descriptions.Item label="TCP / UDP connections">{Math.round(safeNumber(host.tcpCount)).toLocaleString()} / {Math.round(safeNumber(host.udpCount)).toLocaleString()}</Descriptions.Item>
+                            <Descriptions.Item label="Process footprint">{Math.round(safeNumber(host.appStats.threads)).toLocaleString()} goroutines · {SizeFormatter.sizeFormat(host.appStats.mem)}</Descriptions.Item>
+                            <Descriptions.Item label="Total network traffic">↑ {SizeFormatter.sizeFormat(host.netTraffic.sent)} · ↓ {SizeFormatter.sizeFormat(host.netTraffic.recv)}</Descriptions.Item>
+                            <Descriptions.Item label="Xray runtime"><Tag color={host.xray.state === 'running' ? 'green' : host.xray.state === 'error' ? 'red' : 'default'}>{host.xray.state || 'unknown'}</Tag>{host.xray.version ? ` ${host.xray.version}` : ''}</Descriptions.Item>
+                            <Descriptions.Item label="Public IPv4">{host.publicIP.ipv4 || 'Unavailable'}</Descriptions.Item>
+                            <Descriptions.Item label="Public IPv6">{host.publicIP.ipv6 || 'Unavailable'}</Descriptions.Item>
+                          </Descriptions>
+                        </>
+                      )}
+                    </Card>
+                  </section>
+
+                  <section className="optimizer-grid phoenix-rise phoenix-rise-4" aria-label="VPS Optimizer controls">
                     <Card
                       className="optimizer-card"
                       title={<Space><SwapOutlined />Swap visibility and managed capacity</Space>}
