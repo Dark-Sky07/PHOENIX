@@ -19,10 +19,11 @@ import (
 )
 
 const (
-	vpsOptimizerManagedSwapName = "phoenix-optimizer.swap"
-	vpsOptimizerFstabMarker     = "# managed by PHOENIX VPS Optimizer"
-	vpsOptimizerSysctlMarker    = "# managed by PHOENIX VPS Optimizer"
-	vpsOptimizerMaxOutput       = 32 << 10
+	vpsOptimizerManagedSwapName   = "phoenix-optimizer.swap"
+	vpsOptimizerFstabMarker       = "# managed by PHOENIX VPS Optimizer"
+	vpsOptimizerSysctlMarker      = "# managed by PHOENIX VPS Optimizer"
+	vpsOptimizerMaxCommandOutput  = 2 << 20
+	vpsOptimizerMaxResponseOutput = 32 << 10
 )
 
 // VPSOptimizerActionRequest intentionally contains no command, package, URL,
@@ -72,18 +73,19 @@ type VPSOptimizerCapabilities struct {
 // what the kernel and fixed package-manager integrations can actually do; it
 // never promises a hard RAM threshold or a RAM/swap usage ratio.
 type VPSOptimizerStatus struct {
-	Supported       bool                     `json:"supported"`
-	Privileged      bool                     `json:"privileged"`
-	Platform        string                   `json:"platform"`
-	Distribution    string                   `json:"distribution"`
-	Version         string                   `json:"version"`
-	PackageManager  string                   `json:"packageManager"`
-	Memory          VPSOptimizerCapacity     `json:"memory"`
-	Swap            VPSOptimizerCapacity     `json:"swap"`
-	Swappiness      VPSOptimizerSwappiness   `json:"swappiness"`
-	ManagedSwap     VPSOptimizerManagedSwap  `json:"managedSwap"`
-	Capabilities    VPSOptimizerCapabilities `json:"capabilities"`
-	Warnings        []string                 `json:"warnings,omitempty"`
+	Supported      bool                       `json:"supported"`
+	Privileged     bool                       `json:"privileged"`
+	Platform       string                     `json:"platform"`
+	Distribution   string                     `json:"distribution"`
+	Version        string                     `json:"version"`
+	PackageManager string                     `json:"packageManager"`
+	Memory         VPSOptimizerCapacity       `json:"memory"`
+	Swap           VPSOptimizerCapacity       `json:"swap"`
+	Swappiness     VPSOptimizerSwappiness     `json:"swappiness"`
+	ManagedSwap    VPSOptimizerManagedSwap    `json:"managedSwap"`
+	Recovery       VPSOptimizerRecoveryStatus `json:"recovery"`
+	Capabilities   VPSOptimizerCapabilities   `json:"capabilities"`
+	Warnings       []string                   `json:"warnings,omitempty"`
 }
 
 // VPSOptimizerActionResult includes only bounded, fixed-command output so the
@@ -97,8 +99,8 @@ type VPSOptimizerActionResult struct {
 type vpsCommandRunner func(context.Context, string, ...string) ([]byte, error)
 
 type vpsCommandSpec struct {
-	name string
-	args []string
+	name  string
+	args  []string
 	label string
 }
 
@@ -119,40 +121,40 @@ type detectedVPSPackageManager struct {
 var vpsPackageManagers = []vpsPackageManagerDefinition{
 	{
 		name: "apt", executable: "apt-get",
-		update: []string{"update"},
-		upgrade: []string{"-y", "upgrade"},
-		install: []string{"-y", "install", "--no-install-recommends", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
+		update:     []string{"update"},
+		upgrade:    []string{"-y", "upgrade"},
+		install:    []string{"-y", "install", "--no-install-recommends", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
 		cacheClean: []string{"clean"},
 	},
 	{
 		name: "dnf", executable: "dnf",
-		upgrade: []string{"-y", "upgrade"},
-		install: []string{"-y", "install", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
+		upgrade:    []string{"-y", "upgrade"},
+		install:    []string{"-y", "install", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
 		cacheClean: []string{"clean", "all"},
 	},
 	{
 		name: "yum", executable: "yum",
-		upgrade: []string{"-y", "update"},
-		install: []string{"-y", "install", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
+		upgrade:    []string{"-y", "update"},
+		install:    []string{"-y", "install", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
 		cacheClean: []string{"clean", "all"},
 	},
 	{
 		name: "zypper", executable: "zypper",
-		upgrade: []string{"--non-interactive", "update"},
-		install: []string{"--non-interactive", "install", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
+		upgrade:    []string{"--non-interactive", "update"},
+		install:    []string{"--non-interactive", "install", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
 		cacheClean: []string{"clean", "--all"},
 	},
 	{
 		name: "pacman", executable: "pacman",
-		upgrade: []string{"--noconfirm", "-Syu"},
-		install: []string{"--noconfirm", "-S", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
+		upgrade:    []string{"--noconfirm", "-Syu"},
+		install:    []string{"--noconfirm", "-S", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
 		cacheClean: []string{"--noconfirm", "-Scc"},
 	},
 	{
 		name: "apk", executable: "apk",
-		update: []string{"update"},
-		upgrade: []string{"upgrade"},
-		install: []string{"add", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
+		update:     []string{"update"},
+		upgrade:    []string{"upgrade"},
+		install:    []string{"add", "curl", "ca-certificates", "jq", "htop", "tmux", "lsof"},
 		cacheClean: []string{"cache", "clean"},
 	},
 }
@@ -170,11 +172,13 @@ type VPSOptimizerService struct {
 	mkdirAll   func(string, fs.FileMode) error
 	chmod      func(string, fs.FileMode) error
 	remove     func(string) error
+	removeAll  func(string) error
+	rename     func(string, string) error
 	goos       func() string
 	euid       func() int
 	dataDir    func() string
 
-	fstabPath       string
+	fstabPath        string
 	sysctlConfigPath string
 }
 
@@ -189,6 +193,8 @@ func NewVPSOptimizerService() *VPSOptimizerService {
 		mkdirAll:         os.MkdirAll,
 		chmod:            os.Chmod,
 		remove:           os.Remove,
+		removeAll:        os.RemoveAll,
+		rename:           os.Rename,
 		goos:             func() string { return runtime.GOOS },
 		euid:             os.Geteuid,
 		dataDir:          config.GetDBFolderPath,
@@ -199,7 +205,7 @@ func NewVPSOptimizerService() *VPSOptimizerService {
 
 func runVPSOptimizerCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	output := &vpsLimitedOutput{limit: vpsOptimizerMaxOutput}
+	output := &vpsLimitedOutput{limit: vpsOptimizerMaxCommandOutput}
 	cmd.Stdout = output
 	cmd.Stderr = output
 	err := cmd.Run()
@@ -406,6 +412,7 @@ func (s *VPSOptimizerService) Status() VPSOptimizerStatus {
 	}
 	status.ManagedSwap.Active = s.managedSwapIsActive(path)
 	status.ManagedSwap.Persisted = s.fstabContainsManagedSwap(path)
+	status.Recovery = s.recoveryStatus()
 	return status
 }
 
@@ -428,23 +435,45 @@ func (s *VPSOptimizerService) requireCommand(command string) (string, error) {
 }
 
 func (s *VPSOptimizerService) runSpecs(timeout time.Duration, specs ...vpsCommandSpec) (string, error) {
+	return s.runSpecsWithOutputLimit(timeout, vpsOptimizerMaxResponseOutput, specs...)
+}
+
+func (s *VPSOptimizerService) runSpecsWithOutputLimit(timeout time.Duration, maxOutput int, specs ...vpsCommandSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var output strings.Builder
+	truncated := false
+	appendOutput := func(text string) {
+		if text == "" || truncated {
+			return
+		}
+		if output.Len() > 0 {
+			text = "\n" + text
+		}
+		remaining := maxOutput - output.Len()
+		if remaining <= 0 {
+			truncated = true
+			return
+		}
+		if len(text) > remaining {
+			output.WriteString(text[:remaining])
+			truncated = true
+			return
+		}
+		output.WriteString(text)
+	}
 	for _, spec := range specs {
 		result, err := s.runCommand(ctx, spec.name, spec.args...)
-		if text := strings.TrimSpace(string(result)); text != "" {
-			if output.Len() > 0 {
-				output.WriteString("\n")
-			}
-			output.WriteString(text)
-		}
+		appendOutput(strings.TrimSpace(string(result)))
 		if ctx.Err() != nil {
 			return strings.TrimSpace(output.String()), fmt.Errorf("%s timed out: %w", spec.label, ctx.Err())
 		}
 		if err != nil {
 			return strings.TrimSpace(output.String()), fmt.Errorf("%s failed: %w", spec.label, err)
 		}
+	}
+	if truncated {
+		output.WriteString("\n[output truncated]")
 	}
 	return strings.TrimSpace(output.String()), nil
 }
@@ -677,7 +706,7 @@ func (s *VPSOptimizerService) createManagedSwap(sizeGiB int) (*VPSOptimizerActio
 	return &VPSOptimizerActionResult{Action: "create_managed_swap", Message: fmt.Sprintf("Created and activated %d GiB of PHOENIX-managed swap.", sizeGiB), Output: output}, nil
 }
 
-func (s *VPSOptimizerService) removeManagedSwap() (*VPSOptimizerActionResult, error) {
+func (s *VPSOptimizerService) removeManagedSwap(recoveryDir string) (*VPSOptimizerActionResult, error) {
 	path := s.managedSwapPath()
 	info, err := s.lstat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -698,26 +727,81 @@ func (s *VPSOptimizerService) removeManagedSwap() (*VPSOptimizerActionResult, er
 		}
 	}
 	if err := s.updateManagedFstab(path, false); err != nil {
+		if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
+			_, _ = s.restoreRecoveryPoint(point, recoveryDir)
+		}
 		return nil, err
 	}
-	if err == nil && info != nil {
-		if removeErr := s.remove(path); removeErr != nil {
-			// Restore the boot entry rather than silently leaving a file that will
-			// never be enabled again after a reboot.
-			_ = s.updateManagedFstab(path, true)
-			return nil, fmt.Errorf("remove managed swap file: %w", removeErr)
+	if info != nil {
+		backupPath := recoverySwapPath(recoveryDir)
+		if _, err := s.lstat(backupPath); err == nil {
+			if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
+				_, _ = s.restoreRecoveryPoint(point, recoveryDir)
+			}
+			return nil, errors.New("managed swap recovery backup path is unexpectedly occupied")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
+				_, _ = s.restoreRecoveryPoint(point, recoveryDir)
+			}
+			return nil, fmt.Errorf("inspect managed swap recovery backup path: %w", err)
+		}
+		// A rename within the configured panel data directory preserves the
+		// exact swap file without copying several GiB of data. The latest
+		// recovery point can restore it, while a new mutation supersedes it.
+		if err := s.rename(path, backupPath); err != nil {
+			if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
+				_, _ = s.restoreRecoveryPoint(point, recoveryDir)
+			}
+			return nil, fmt.Errorf("preserve managed swap for rollback: %w", err)
 		}
 	}
-	return &VPSOptimizerActionResult{Action: "remove_managed_swap", Message: "PHOENIX-managed swap was deactivated and removed.", Output: output}, nil
+	return &VPSOptimizerActionResult{Action: "remove_managed_swap", Message: "PHOENIX-managed swap was deactivated and preserved in the latest recovery point.", Output: output}, nil
+}
+
+func validateVPSOptimizerAction(request VPSOptimizerActionRequest) error {
+	switch request.Action {
+	case "update_system", "install_operational_tools", "clean_package_cache", "trim_filesystems", "create_managed_swap", "remove_managed_swap", "rollback_latest":
+	case "set_swappiness":
+		if request.Swappiness == nil {
+			return errors.New("swappiness is required for this action")
+		}
+		if *request.Swappiness < 1 || *request.Swappiness > 100 {
+			return errors.New("swappiness must be an integer from 1 through 100")
+		}
+	default:
+		return errors.New("unsupported VPS Optimizer action")
+	}
+	if request.Action == "create_managed_swap" {
+		if request.SwapSizeGiB == nil {
+			return errors.New("swapSizeGiB is required for this action")
+		}
+		if !isAllowedSwapSizeGiB(*request.SwapSizeGiB) {
+			return errors.New("managed swap size must be one of 1, 2, 4, or 8 GiB")
+		}
+	}
+	return nil
 }
 
 // Run executes exactly one fixed optimizer action. Holding a single lock keeps
-// package managers, swap activation, and fstab writes from racing each other.
+// package managers, swap activation, fstab writes, and recovery point updates
+// from racing each other. Every ordinary mutation first captures a local,
+// durable recovery point; rollback itself first snapshots the current state.
 func (s *VPSOptimizerService) Run(request VPSOptimizerActionRequest) (*VPSOptimizerActionResult, error) {
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
 	if err := s.requireMutableLinux(); err != nil {
 		return nil, err
+	}
+	if err := validateVPSOptimizerAction(request); err != nil {
+		return nil, err
+	}
+	if request.Action == "rollback_latest" {
+		return s.rollbackLatestRecoveryPoint()
+	}
+
+	recoveryDir, _, err := s.createLatestRecoveryPoint(request.Action)
+	if err != nil {
+		return nil, fmt.Errorf("create pre-change recovery point: %w", err)
 	}
 
 	switch request.Action {
@@ -726,17 +810,11 @@ func (s *VPSOptimizerService) Run(request VPSOptimizerActionRequest) (*VPSOptimi
 	case "trim_filesystems":
 		return s.trimFilesystems()
 	case "set_swappiness":
-		if request.Swappiness == nil {
-			return nil, errors.New("swappiness is required for this action")
-		}
 		return s.setSwappiness(*request.Swappiness)
 	case "create_managed_swap":
-		if request.SwapSizeGiB == nil {
-			return nil, errors.New("swapSizeGiB is required for this action")
-		}
 		return s.createManagedSwap(*request.SwapSizeGiB)
 	case "remove_managed_swap":
-		return s.removeManagedSwap()
+		return s.removeManagedSwap(recoveryDir)
 	default:
 		return nil, errors.New("unsupported VPS Optimizer action")
 	}

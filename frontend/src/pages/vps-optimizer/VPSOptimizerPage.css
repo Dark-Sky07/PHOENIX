@@ -1,6 +1,7 @@
 .vps-optimizer-page .optimizer-kernel-notice,
 .vps-optimizer-page .optimizer-privilege-notice,
 .vps-optimizer-page .optimizer-reauth-notice,
+.vps-optimizer-page .optimizer-recovery-notice,
 .vps-optimizer-page .optimizer-warning {
   margin-bottom: 12px;
 }

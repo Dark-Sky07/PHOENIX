@@ -73,6 +73,14 @@ interface OptimizerStatus {
     persisted: boolean;
     sizeBytes: number;
   };
+  recovery: {
+    available: boolean;
+    action?: string;
+    createdAt?: number;
+    rollbackAvailable: boolean;
+    rollbackReason?: string;
+    packageManifest: boolean;
+  };
   capabilities: {
     packageUpdates: boolean;
     operationalTools: boolean;
@@ -106,6 +114,12 @@ function ratioPercent(capacity: OptimizerCapacity): number {
 
 function formatCapacity(capacity: OptimizerCapacity): string {
   return `${SizeFormatter.sizeFormat(capacity.current)} / ${SizeFormatter.sizeFormat(capacity.total)}`;
+}
+
+function formatRecoveryTime(value?: number): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
 }
 
 async function fetchOptimizerStatus(): Promise<OptimizerStatus> {
@@ -162,7 +176,12 @@ export default function VPSOptimizerPage() {
   const confirmAction = useCallback((request: OptimizerActionRequest, title: string, content: React.ReactNode, danger = false) => {
     modal.confirm({
       title,
-      content,
+      content: (
+        <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+          <Alert type="info" showIcon message="PHOENIX captures a local pre-change recovery point before this action starts." />
+          <div>{content}</div>
+        </Space>
+      ),
       okText: danger ? 'Continue and remove' : 'Continue',
       okType: danger ? 'danger' : 'primary',
       cancelText: t('cancel'),
@@ -281,6 +300,40 @@ export default function VPSOptimizerPage() {
                     title="Sensitive host actions require recent confirmation"
                     description="Every mutation requires an interactive superadmin browser session reauthenticated in the last 10 minutes. API tokens, package names, shell commands, URLs, repositories, scripts and custom command arguments are never accepted."
                   />
+                  {status.recovery.available ? (
+                    <Alert
+                      className="phoenix-rise phoenix-rise-2 optimizer-recovery-notice"
+                      type={status.recovery.rollbackAvailable ? 'success' : 'info'}
+                      showIcon
+                      icon={status.recovery.rollbackAvailable ? <CheckCircleOutlined /> : <SafetyCertificateOutlined />}
+                      title={status.recovery.rollbackAvailable ? 'Latest recovery point is ready' : 'Latest pre-change record is retained'}
+                      description={status.recovery.rollbackAvailable
+                        ? `Captured before ${status.recovery.action?.replaceAll('_', ' ') || 'the latest action'} at ${formatRecoveryTime(status.recovery.createdAt)}. Restoring it returns PHOENIX-managed swap, fstab, and sysctl state to that point.`
+                        : `${status.recovery.rollbackReason || 'This action cannot be safely rolled back automatically.'}${status.recovery.packageManifest ? ' A package-version manifest was retained for operator review.' : ''}`}
+                      action={status.recovery.rollbackAvailable ? (
+                        <Button
+                          size="small"
+                          disabled={actionDisabled}
+                          loading={activeAction === 'rollback_latest'}
+                          onClick={() => confirmAction(
+                            { action: 'rollback_latest' },
+                            'Restore the latest VPS Optimizer recovery point?',
+                            'The current optimizer state is backed up first. PHOENIX will then restore only the managed swap, fstab, and PHOENIX sysctl state recorded before the latest reversible action.',
+                            true,
+                          )}
+                        >Restore latest</Button>
+                      ) : undefined}
+                    />
+                  ) : (
+                    <Alert
+                      className="phoenix-rise phoenix-rise-2 optimizer-recovery-notice"
+                      type="info"
+                      showIcon
+                      icon={<SafetyCertificateOutlined />}
+                      title="Pre-change recovery is enabled"
+                      description="Before every VPS Optimizer mutation, PHOENIX creates a local recovery point. Reversible swap and swappiness changes can be restored from the latest point; package updates still need a provider or VM snapshot for a true package rollback."
+                    />
+                  )}
 
                   <StatStrip size={isMobile ? 'compact' : 'default'} items={stats} />
 
