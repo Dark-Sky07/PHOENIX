@@ -32,12 +32,19 @@
   background: var(--bg-card);
 }
 
+/* Reconciliation intentionally uses a leaner Layout.Content than the other
+   reseller pages, so it needs the same shell spacing explicitly. */
+.resellers-page.reconciliation-page {
+  padding: 28px;
+}
+
 .resellers-page .summary-card {
   margin-bottom: 4px;
 }
 
 @media (max-width: 768px) {
-  .resellers-page .content-area {
-    padding: 8px;
+  .resellers-page .content-area,
+  .resellers-page.reconciliation-page {
+    padding: calc(64px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
 }

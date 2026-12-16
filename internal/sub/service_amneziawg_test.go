@@ -83,6 +83,7 @@ func TestGenAmneziaWGLink31Fields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client keypair: %v", err)
 	}
+	headerKey := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("h", 32)))
 
 	inbound := &model.Inbound{
 		Listen:   "203.0.113.7",
@@ -93,7 +94,7 @@ func TestGenAmneziaWGLink31Fields(t *testing.T) {
 			`"jc":4,"jmin":40,"jmax":100,"s1":30,"s2":90,"s3":20,"s4":10,` +
 			`"h1":"10-2000","h2":"3000-5000","h3":"6000-8000","h4":"9000-11000",` +
 			`"i1":"<r 64>","i2":"<r 80>",` +
-			`"headerProtectionKey":"MCPfRGcDGotJ6TcnIdDqsemj2cMIiGHnPUHM5ivXN18=",` +
+			`"headerProtectionKey":"` + headerKey + `",` +
 			`"contentPaddingAddition":"16-48","rekeyAfterTime":"110-140","rekeyTimeout":"4-8",` +
 			`"rejectAfterTime":"190-250","keepaliveTimeout":"9-15","maxHandshakeAttempts":"20-40",` +
 			`"randomTrailers":true,"disableCookies":true},` +
@@ -113,7 +114,7 @@ func TestGenAmneziaWGLink31Fields(t *testing.T) {
 		"H4 = 9000-11000",
 		"I1 = <r 64>",
 		"I2 = <r 80>",
-		"HeaderProtectionKey = MCPfRGcDGotJ6TcnIdDqsemj2cMIiGHnPUHM5ivXN18=",
+		"HeaderProtectionKey = " + headerKey,
 		"ContentPaddingAddition = 16-48",
 		"RekeyAfterTime = 110-140",
 		"RekeyTimeout = 4-8",

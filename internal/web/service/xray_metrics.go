@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +48,36 @@ func obsHistoryKey(tag string) string {
 }
 
 func newXrayMetricsClient() *http.Client {
-	return &http.Client{Timeout: 1500 * time.Millisecond}
+	return &http.Client{
+		Timeout: 1500 * time.Millisecond,
+		Transport: &http.Transport{
+			Proxy:                  nil,
+			TLSHandshakeTimeout:    time.Second,
+			ResponseHeaderTimeout:  time.Second,
+			MaxResponseHeaderBytes: 64 << 10,
+		},
+	}
+}
+
+// xrayMetricsURL accepts only the local Xray metrics listener. The template is
+// administrator-controlled, but treating its listen value as a general HTTP
+// target would turn periodic metrics sampling into an internal network probe.
+func xrayMetricsURL(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(listen))
+	if err != nil || host == "" {
+		return "", fmt.Errorf("metrics listen address must be a loopback host and port")
+	}
+	if portNumber, err := strconv.ParseUint(port, 10, 16); err != nil || portNumber == 0 {
+		return "", fmt.Errorf("metrics listen address has an invalid port")
+	}
+	if strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return "", fmt.Errorf("metrics listen address must be loopback")
+	}
+	return "http://" + net.JoinHostPort(ip.String(), port) + "/debug/vars", nil
 }
 
 func (s *XrayMetricsService) getClient() *http.Client {
@@ -133,10 +165,14 @@ func (s *XrayMetricsService) Sample(t time.Time) {
 		return
 	}
 
+	metricsURL, err := xrayMetricsURL(listen)
+	if err != nil {
+		s.setState(xrayMetricsState{Listen: listen, Reason: err.Error()})
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	url := fmt.Sprintf("http://%s/debug/vars", listen)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metricsURL, nil)
 	if err != nil {
 		s.setState(xrayMetricsState{Listen: listen, Reason: err.Error()})
 		return
@@ -162,7 +198,7 @@ func (s *XrayMetricsService) Sample(t time.Time) {
 		} `json:"memstats"`
 		Observatory map[string]rawObsEntry `json:"observatory"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
 		s.setState(xrayMetricsState{Listen: listen, Reason: err.Error()})
 		return
 	}

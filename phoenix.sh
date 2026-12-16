@@ -98,6 +98,9 @@ else
 fi
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
 log_folder="${XUI_LOG_FOLDER:=/var/log/x-ui}"
+# The database directory is independent from the binary tree. Track it during
+# uninstall so a custom XUI_DB_FOLDER cannot silently survive a full removal.
+db_folder="${XUI_DB_FOLDER:-/etc/x-ui}"
 mkdir -p "${log_folder}"
 iplimit_log_path="${log_folder}/3xipl.log"
 iplimit_banned_log_path="${log_folder}/3xipl-banned.log"
@@ -140,24 +143,28 @@ if [[ $EUID -eq 0 && -f "$0" && ! -f /usr/bin/phoenix ]]; then
     cp -f "$0" /usr/bin/phoenix 2> /dev/null && chmod +x /usr/bin/phoenix 2> /dev/null || true
 fi
 
+phoenix_valid_release_tag() {
+    [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]]
+}
+
 phoenix_latest_tag() {
     local repo="${PHOENIX_REPO}" tag
-    tag="${PHOENIX_TAG:-$(curl -4fsSL "https://api.github.com/repos/${repo}/releases/latest" 2> /dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')}"
-    [[ -n "${tag}" ]] || return 1
+    tag="${PHOENIX_TAG:-$(curl -4fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "https://api.github.com/repos/${repo}/releases/latest" 2> /dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')}"
+    phoenix_valid_release_tag "${tag}" || return 1
     printf '%s\n' "${tag}"
 }
 
 phoenix_run_installer() {
     local repo="${PHOENIX_REPO}" tag tmp rc
     tag="${1:-$(phoenix_latest_tag)}"
-    if [[ -z "${tag}" ]]; then
-        LOGE "Could not determine the latest PHOENIX release tag."
+    if ! phoenix_valid_release_tag "${tag}"; then
+        LOGE "Could not determine a valid PHOENIX release tag."
         return 1
     fi
     tmp="$(mktemp /tmp/phoenix-install.XXXXXX.sh)" || return 1
-    if ! curl -4fLRsS -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install-phoenix.sh"; then
+    if ! curl -4fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install-phoenix.sh"; then
         # Older tags shipped the installer as install.sh.
-        if ! curl -4fLRsS -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install.sh"; then
+        if ! curl -4fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/install.sh"; then
             rm -f "${tmp}"
             LOGE "Could not download the PHOENIX ${tag} installer."
             return 1
@@ -169,14 +176,37 @@ phoenix_run_installer() {
     return "${rc}"
 }
 
+# Updates must never use the legacy installer path: it removes the live panel
+# tree and can leave the old process with a deleted CWD. Fetch the updater and
+# all staged assets from one immutable release tag instead.
+phoenix_run_updater() {
+    local repo="${PHOENIX_REPO}" tag tmp rc
+    tag="${1:-$(phoenix_latest_tag)}"
+    if ! phoenix_valid_release_tag "${tag}"; then
+        LOGE "Could not determine a valid PHOENIX release tag."
+        return 1
+    fi
+    tmp="$(mktemp /tmp/phoenix-update.XXXXXX.sh)" || return 1
+    if ! curl -4fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp}" "https://raw.githubusercontent.com/${repo}/${tag}/update.sh"; then
+        rm -f "${tmp}"
+        LOGE "Could not download the transactional PHOENIX ${tag} updater."
+        return 1
+    fi
+    env PHOENIX_TAG="${tag}" bash "${tmp}"
+    rc=$?
+    rm -f "${tmp}"
+    return "${rc}"
+}
+
 # Download the release management script into /usr/bin/x-ui. Newer releases
 # ship it as phoenix.sh; older tags only have x-ui.sh.
 update_release_script() {
     local repo="$1" tag="$2"
-    if curl -fLRsS -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/phoenix.sh"; then
+    phoenix_valid_release_tag "$tag" || return 1
+    if curl -fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/phoenix.sh"; then
         return 0
     fi
-    curl -fLRsS -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/x-ui.sh"
+    curl -fLRsS --proto '=https' --proto-redir '=https' --tlsv1.2 -o /usr/bin/x-ui "https://raw.githubusercontent.com/${repo}/${tag}/x-ui.sh"
 }
 
 install() {
@@ -199,9 +229,8 @@ update() {
         fi
         return 0
     fi
-    phoenix_run_installer
-    if [[ $? == 0 ]]; then
-        LOGI "Update is complete, Panel has automatically restarted "
+    if phoenix_run_updater; then
+        LOGI "Update is complete and the Xray API passed stable runtime verification."
         before_show_menu
     fi
 }
@@ -260,39 +289,225 @@ xui_env_file_path() {
     esac
 }
 
+# load_uninstall_environment honors an installed panel's environment file
+# before deciding which tree/unit to remove. The launcher can be invoked later
+# without XUI_MAIN_FOLDER/XUI_SERVICE in its environment, so relying solely on
+# the shell defaults can otherwise leave a custom installation running.
+load_uninstall_environment() {
+    local env_file
+    env_file="$(xui_env_file_path)"
+    if [[ -r "${env_file}" ]]; then
+        set -a
+        # shellcheck disable=SC1090
+        source "${env_file}"
+        set +a
+    fi
+    if [[ -n "${XUI_MAIN_FOLDER:-}" ]]; then
+        xui_folder="${XUI_MAIN_FOLDER%/}"
+    fi
+    if [[ -n "${XUI_SERVICE:-}" ]]; then
+        xui_service="${XUI_SERVICE%/}"
+    fi
+	if [[ -n "${XUI_LOG_FOLDER:-}" ]]; then
+		log_folder="${XUI_LOG_FOLDER%/}"
+	fi
+	if [[ -n "${XUI_DB_FOLDER:-}" ]]; then
+		db_folder="${XUI_DB_FOLDER%/}"
+	fi
+}
+
+# Full removal is allowed only for an absolute, non-root panel-owned path. The
+# environment file is administrator-controlled, but rejecting relative paths,
+# parent traversals and broad system roots avoids turning a typo in a custom
+# XUI_* path into a destructive host-wide rm -rf.
+safe_panel_artifact_path() {
+	case "$1" in
+		""|[^/]*|/|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/sys|/tmp|/usr|/usr/bin|/usr/local|/usr/sbin|/var|/var/log|*/../*|*/..|*/./*|*/.)
+			return 1
+			;;
+	esac
+	return 0
+}
+
+# Print persistent files that make a later installer invocation restore an old
+# panel instead of creating a fresh one. Logs are intentionally omitted here:
+# the management script creates its log directory when it starts, so it is not
+# meaningful evidence of a previous installation.
+panel_residual_artifacts() {
+	local artifact dir
+	for artifact in /etc/x-ui "${db_folder}" "${xui_folder}" /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui; do
+		if [[ -e "${artifact}" || -L "${artifact}" ]]; then
+			printf '%s\n' "${artifact}"
+		fi
+	done
+	for dir in "${xui_service}" /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system /run/systemd/system; do
+		[[ -n "${dir}" && -d "${dir}" ]] || continue
+		for artifact in "${dir}/x-ui.service" "${dir}/x-ui.service.d"; do
+			if [[ -e "${artifact}" || -L "${artifact}" ]]; then
+				printf '%s\n' "${artifact}"
+			fi
+		done
+	done
+}
+
+panel_artifacts_removed() {
+	local remaining log_artifact
+	remaining="$(panel_residual_artifacts)"
+	for log_artifact in /var/log/x-ui "${log_folder}"; do
+		if [[ -e "${log_artifact}" || -L "${log_artifact}" ]]; then
+			remaining="${remaining}${remaining:+$'\n'}${log_artifact}"
+		fi
+	done
+	if [[ -n "${remaining}" ]]; then
+		LOGE "Uninstall is incomplete; these PHOENIX artifacts remain:"
+		printf '%s\n' "${remaining}" >&2
+		return 1
+	fi
+	return 0
+}
+
+panel_installation_pids() {
+    local proc exe
+    [[ -d /proc ]] || return 0
+    for proc in /proc/[0-9]*; do
+        [[ -e "${proc}/exe" ]] || continue
+        exe="$(readlink "${proc}/exe" 2> /dev/null || true)"
+        case "${exe}" in
+            "${xui_folder}"/x-ui|"${xui_folder}"/bin/xray-*|"${xui_folder}"/bin/mtg-*|"${xui_folder}"/bin/sing-box*)
+                printf '%s\n' "${proc##*/}"
+                ;;
+        esac
+    done
+}
+
+stop_panel_installation_processes() {
+    local pids pid attempt
+    pids="$(panel_installation_pids)"
+    [[ -n "${pids}" ]] || return 0
+    # These executable paths are inside THIS panel tree, so this cannot kill
+    # an independently installed Xray/MTProto instance elsewhere on the host.
+    for pid in ${pids}; do kill -TERM "${pid}" 2> /dev/null || true; done
+    for attempt in 1 2 3 4 5; do
+        sleep 1
+        [[ -z "$(panel_installation_pids)" ]] && return 0
+    done
+    for pid in $(panel_installation_pids); do kill -KILL "${pid}" 2> /dev/null || true; done
+    sleep 1
+    [[ -z "$(panel_installation_pids)" ]]
+}
+
+stop_systemd_panel_service() {
+    local state attempt
+    # --now first removes enablement and requests a clean shutdown. A unit
+    # with Restart=on-failure must be disabled before a failed child can spin
+    # a fresh panel back up during uninstall.
+    systemctl disable --now x-ui.service > /dev/null 2>&1 || true
+    systemctl stop x-ui.service > /dev/null 2>&1 || true
+    for attempt in 1 2 3 4 5; do
+        state="$(systemctl show --property=ActiveState --value x-ui.service 2> /dev/null || true)"
+        case "${state}" in
+            active|activating|deactivating) sleep 1 ;;
+            *) break ;;
+        esac
+    done
+    # Kill only the x-ui service cgroup, including its Xray child. This is
+    # safer than a host-wide pkill and covers detached children systemd still
+    # tracks for the panel service.
+    systemctl kill --kill-who=all --signal=SIGKILL x-ui.service > /dev/null 2>&1 || true
+    for attempt in 1 2 3; do
+        state="$(systemctl show --property=ActiveState --value x-ui.service 2> /dev/null || true)"
+        case "${state}" in
+            active|activating|deactivating) sleep 1 ;;
+            *) return 0 ;;
+        esac
+    done
+    LOGE "x-ui.service is still active; installation files were kept to avoid deleting a running panel."
+    return 1
+}
+
+remove_systemd_panel_units() {
+	local dir unit
+	# The installer normally uses xui_service, but older/custom installations
+	# may have placed the same x-ui unit in another standard systemd directory.
+	# `disable` above removes enablement symlinks; deleting these unit files and
+	# drop-ins removes stale Environment=/ExecStart= overrides too. Such a
+	# drop-in can otherwise make a newly installed default unit retain an old
+	# database or binary path.
+	for dir in "${xui_service}" /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system /run/systemd/system; do
+		[[ -n "${dir}" && -d "${dir}" ]] || continue
+		unit="${dir}/x-ui.service"
+		rm -f -- "${unit}"
+		rm -rf -- "${dir}/x-ui.service.d"
+	done
+	# In case the unit file disappeared before uninstall was invoked, remove the
+	# well-known enablement links too; systemctl disable normally handles these.
+	rm -f -- /etc/systemd/system/multi-user.target.wants/x-ui.service \
+		/etc/systemd/system/default.target.wants/x-ui.service \
+		/etc/systemd/system/graphical.target.wants/x-ui.service
+	systemctl daemon-reload > /dev/null 2>&1 || true
+	systemctl reset-failed x-ui.service > /dev/null 2>&1 || true
+}
+
 uninstall() {
-    confirm "Are you sure you want to uninstall the panel? xray will also uninstalled!" "n"
-    if [[ $? != 0 ]]; then
-        if [[ $# == 0 ]]; then
-            show_menu
-        fi
-        return 0
-    fi
+	confirm "Are you sure you want to permanently remove the panel and its local data? This also cleans a broken or partial installation." "n"
+	if [[ $? != 0 ]]; then
+		if [[ $# == 0 ]]; then
+			show_menu
+		fi
+		return 0
+	fi
 
-    if [[ $release == "alpine" ]]; then
-        rc-service x-ui stop
-        rc-update del x-ui
-        rm /etc/init.d/x-ui -f
-    else
-        systemctl stop x-ui
-        systemctl disable x-ui
-        rm ${xui_service}/x-ui.service -f
-        systemctl daemon-reload
-        systemctl reset-failed
-    fi
+	if [[ "${running_in_docker}" == "true" ]]; then
+		LOGE "Uninstall cannot remove a panel from inside its running container. Stop and remove the container from the Docker host instead."
+		return 1
+	fi
 
-    rm /etc/x-ui/ -rf
-    rm ${xui_folder}/ -rf
-    rm -f "$(xui_env_file_path)"
+	load_uninstall_environment
+	if ! safe_panel_artifact_path "${xui_folder}" || ! safe_panel_artifact_path "${log_folder}" || ! safe_panel_artifact_path "${db_folder}"; then
+		LOGE "Refusing to uninstall unsafe panel, database, or log paths."
+		return 1
+	fi
 
-    echo ""
-    echo -e "Uninstalled Successfully.\n"
-    echo "If you need to install this panel again, you can use below command:"
-    echo -e "${green}bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)${plain}"
-    echo ""
-    # Trap the SIGTERM signal
-    trap delete_script SIGTERM
-    delete_script
+	if [[ ${release} == "alpine" ]]; then
+		rc-update del x-ui default > /dev/null 2>&1 || true
+		rc-service x-ui stop > /dev/null 2>&1 || true
+	else
+		if ! stop_systemd_panel_service; then
+			return 1
+		fi
+	fi
+	if ! stop_panel_installation_processes; then
+		LOGE "A panel process from ${xui_folder} is still running; installation files were kept."
+		return 1
+	fi
+
+	if [[ ${release} == "alpine" ]]; then
+		rm -f -- /etc/init.d/x-ui /run/x-ui.pid
+		rc-service x-ui zap > /dev/null 2>&1 || true
+	else
+		remove_systemd_panel_units
+	fi
+
+	# /etc/x-ui is the default state root. db_folder is removed separately so a
+	# deliberately configured XUI_DB_FOLDER is also erased on a full uninstall.
+	rm -rf -- /etc/x-ui "${db_folder}" "${xui_folder}" /var/log/x-ui "${log_folder}"
+	# Remove every distribution-specific environment-file location. These are
+	# PHOENIX/x-ui-owned names and may remain after a distro family migration.
+	rm -f -- /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui
+	if ! panel_artifacts_removed; then
+		LOGE "The launchers were kept so you can inspect the paths above and retry cleanup."
+		return 1
+	fi
+	if [[ "${XUI_DB_TYPE:-}" == "postgres" || "${XUI_DB_TYPE:-}" == "postgresql" || "${XUI_DB_TYPE:-}" == "pg" ]]; then
+		LOGW "The configured PostgreSQL server was not deleted. Remove its database separately only if you intend to destroy that external data."
+	fi
+
+	echo ""
+	echo -e "${green}PHOENIX was removed successfully. The x-ui service, its managed child processes, unit files, data, logs, and launchers were removed.${plain}"
+	echo "If you need to install this panel again, you can use the following command:"
+	echo -e "${green}bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/install-phoenix.sh)${plain}"
+	echo ""
+	delete_script
 }
 
 reset_user() {
@@ -901,17 +1116,31 @@ check_enabled() {
 }
 
 check_uninstall() {
-    check_status
-    if [[ $? != 2 ]]; then
-        echo ""
-        LOGE "Panel installed, Please do not reinstall"
-        if [[ $# == 0 ]]; then
-            before_show_menu
-        fi
-        return 1
-    else
-        return 0
-    fi
+	# A missing unit does not prove a clean uninstall: a failed/manual removal
+	# may leave the database or service drop-ins behind, and a fresh installer
+	# would otherwise silently restore the old panel state.
+	load_uninstall_environment
+	check_status
+	if [[ $? != 2 ]]; then
+		echo ""
+		LOGE "Panel installed, Please do not reinstall"
+		if [[ $# == 0 ]]; then
+			before_show_menu
+		fi
+		return 1
+	fi
+	local residual
+	residual="$(panel_residual_artifacts)"
+	if [[ -n "${residual}" ]]; then
+		echo ""
+		LOGE "Residual PHOENIX data or service files were found. Run 'phoenix uninstall' to remove them before a clean install:"
+		printf '%s\n' "${residual}" >&2
+		if [[ $# == 0 ]]; then
+			before_show_menu
+		fi
+		return 1
+	fi
+	return 0
 }
 
 check_install() {
@@ -1196,33 +1425,63 @@ delete_ports() {
     fi
 }
 
+download_verified_geofile() {
+    local source_url="$1" destination="$2" expected_sha256="$3" temporary
+    temporary="$(mktemp "$(dirname "$destination")/.$(basename "$destination").XXXXXX")" || return 1
+    if ! curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$temporary" "$source_url" || \
+       ! printf '%s  %s\n' "$expected_sha256" "$temporary" | sha256sum -c --status -; then
+        rm -f "$temporary"
+        return 1
+    fi
+    chmod 0644 "$temporary" && mv -f "$temporary" "$destination"
+}
+
+# Rule data is parsed by Xray, so it is pinned to immutable release assets and
+# verified before it replaces the active file. Refreshing a pin is a reviewed
+# panel update, never a mutable `latest` download from the management menu.
 update_all_geofiles() {
-    update_geofiles "main"
-    update_geofiles "IR"
-    update_geofiles "RU"
+    local staging_dir result=0
+    staging_dir="$(mktemp -d "${xui_folder}/bin/.geofiles.XXXXXX")" || return 1
+
+    # Stage and verify every file before replacing any live rule data. A failed
+    # "All" update therefore preserves a consistent previous rule-data set.
+    download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geoip.dat" "${staging_dir}/geoip.dat" "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0" && \
+    download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat" "${staging_dir}/geosite.dat" "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784" && \
+    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geoip.dat" "${staging_dir}/geoip_IR.dat" "3576c9fcc8a87648db3a5696a720eb2ac0bb1ed7dd30d21f1b9e0859d29505eb" && \
+    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geosite.dat" "${staging_dir}/geosite_IR.dat" "f0d739d7c4f533aadb1348696523ab3ad04de802654a59ac4839bcf145db5b00" && \
+    download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat" "${staging_dir}/geoip_RU.dat" "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e" && \
+    download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geosite.dat" "${staging_dir}/geosite_RU.dat" "f3990c612876f94f79b58a0d08d73643a150909950f923046285fc68429f9ffc" || result=1
+
+    if [ "$result" -eq 0 ]; then
+        for file in geoip.dat geosite.dat geoip_IR.dat geosite_IR.dat geoip_RU.dat geosite_RU.dat; do
+            if ! mv -f "${staging_dir}/${file}" "${xui_folder}/bin/${file}"; then
+                result=1
+                break
+            fi
+        done
+    fi
+    rm -rf "$staging_dir"
+    return "$result"
 }
 
 update_geofiles() {
     case "${1}" in
         "main")
-            dat_files=(geoip geosite)
-            dat_source="Loyalsoldier/v2ray-rules-dat"
+            download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geoip.dat" "${xui_folder}/bin/geoip.dat" "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0" && \
+            download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat" "${xui_folder}/bin/geosite.dat" "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784"
             ;;
         "IR")
-            dat_files=(geoip_IR geosite_IR)
-            dat_source="chocolate4u/Iran-v2ray-rules"
+            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geoip.dat" "${xui_folder}/bin/geoip_IR.dat" "3576c9fcc8a87648db3a5696a720eb2ac0bb1ed7dd30d21f1b9e0859d29505eb" && \
+            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geosite.dat" "${xui_folder}/bin/geosite_IR.dat" "f0d739d7c4f533aadb1348696523ab3ad04de802654a59ac4839bcf145db5b00"
             ;;
         "RU")
-            dat_files=(geoip_RU geosite_RU)
-            dat_source="runetfreedom/russia-v2ray-rules-dat"
+            download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat" "${xui_folder}/bin/geoip_RU.dat" "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e" && \
+            download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geosite.dat" "${xui_folder}/bin/geosite_RU.dat" "f3990c612876f94f79b58a0d08d73643a150909950f923046285fc68429f9ffc"
+            ;;
+        *)
+            return 1
             ;;
     esac
-    for dat in "${dat_files[@]}"; do
-        # Remove suffix for remote filename (e.g., geoip_IR -> geoip)
-        remote_file="${dat%%_*}"
-        curl -fLRo ${xui_folder}/bin/${dat}.dat -z ${xui_folder}/bin/${dat}.dat \
-            https://github.com/${dat_source}/releases/latest/download/${remote_file}.dat
-    done
 }
 
 update_geo() {
@@ -1238,24 +1497,36 @@ update_geo() {
             show_menu
             ;;
         1)
-            update_geofiles "main"
-            echo -e "${green}Loyalsoldier datasets have been updated successfully!${plain}"
-            restart
+            if update_geofiles "main"; then
+                echo -e "${green}Loyalsoldier datasets have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}Loyalsoldier dataset verification failed; existing files were kept.${plain}" >&2
+            fi
             ;;
         2)
-            update_geofiles "IR"
-            echo -e "${green}chocolate4u datasets have been updated successfully!${plain}"
-            restart
+            if update_geofiles "IR"; then
+                echo -e "${green}chocolate4u datasets have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}chocolate4u dataset verification failed; existing files were kept.${plain}" >&2
+            fi
             ;;
         3)
-            update_geofiles "RU"
-            echo -e "${green}runetfreedom datasets have been updated successfully!${plain}"
-            restart
+            if update_geofiles "RU"; then
+                echo -e "${green}runetfreedom datasets have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}runetfreedom dataset verification failed; existing files were kept.${plain}" >&2
+            fi
             ;;
         4)
-            update_all_geofiles
-            echo -e "${green}All geo files have been updated successfully!${plain}"
-            restart
+            if update_all_geofiles; then
+                echo -e "${green}All geo files have been updated successfully!${plain}"
+                restart
+            else
+                echo -e "${red}One or more dataset verifications failed; Xray was not restarted.${plain}" >&2
+            fi
             ;;
         *)
             echo -e "${red}Invalid option. Please select a valid number.${plain}\n"
@@ -1264,6 +1535,44 @@ update_geo() {
     esac
 
     before_show_menu
+}
+
+# acme.sh runs with root privileges when issuing and renewing certificates.
+# Fetch a pinned, checksummed source archive rather than executing a mutable
+# network response. Automatic self-upgrades are disabled so renewals continue
+# to run the reviewed version until PHOENIX pins a new checksum.
+PHOENIX_ACME_VERSION="3.1.7"
+PHOENIX_ACME_SHA256="1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+
+install_pinned_acme() {
+    local work_dir archive source_dir
+    work_dir="$(mktemp -d "${TMPDIR:-/tmp}/phoenix-acme.XXXXXX")" || return 1
+    archive="${work_dir}/acme.sh.tar.gz"
+    source_dir="${work_dir}/source"
+
+    if ! curl -4fL --retry 3 --connect-timeout 15 --proto '=https' --tlsv1.2 \
+        -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}"; then
+        echo -e "${red}Failed to download the pinned acme.sh archive.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! printf '%s  %s\n' "${PHOENIX_ACME_SHA256}" "${archive}" | sha256sum -c - >/dev/null 2>&1; then
+        echo -e "${red}The acme.sh archive checksum did not match.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! mkdir -p "${source_dir}" || ! tar -xzf "${archive}" -C "${source_dir}" --strip-components=1 || [[ ! -s "${source_dir}/acme.sh" ]]; then
+        echo -e "${red}Failed to prepare the verified acme.sh source.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! "${source_dir}/acme.sh" --install --auto-upgrade 0; then
+        echo -e "${red}Installation of acme.sh failed.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    rm -rf "${work_dir}"
+    return 0
 }
 
 install_acme() {
@@ -1276,7 +1585,7 @@ install_acme() {
     LOGI "Installing acme.sh..."
     cd ~ || return 1 # Ensure you can change to the home directory
 
-    curl -s https://get.acme.sh | sh
+    install_pinned_acme
     if [ $? -ne 0 ]; then
         LOGE "Installation of acme.sh failed."
         return 1
@@ -2044,45 +2353,72 @@ ssl_cert_issue_CF() {
     fi
 }
 
-run_speedtest() {
-    # Check if Speedtest is already installed
-    if ! command -v speedtest &> /dev/null; then
-        # If not installed, determine installation method
-        if command -v snap &> /dev/null; then
-            # Use snap to install Speedtest
-            echo "Installing Speedtest using snap..."
-            snap install speedtest
-        else
-            # Fallback to using package managers
-            local pkg_manager=""
-            local speedtest_install_script=""
+# The older menu installed Ookla Speedtest through a packagecloud bootstrap
+# script. That repository has no Ubuntu Noble Release file and later prevents
+# APT from installing or updating PHOENIX. Keep this optional diagnostic fully
+# inside the supported operating-system package repositories instead.
+disable_legacy_ookla_speedtest_repo() {
+    local source
+    local ookla_repo_pattern='^[[:space:]]*deb(-src)?([[:space:]]+\[[^]]+\])?[[:space:]]+https?://packagecloud\.io/ookla/speedtest-cli([/[:space:]]|$)'
+    local sources=()
 
-            if command -v dnf &> /dev/null; then
-                pkg_manager="dnf"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.rpm.sh"
-            elif command -v yum &> /dev/null; then
-                pkg_manager="yum"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.rpm.sh"
-            elif command -v apt-get &> /dev/null; then
-                pkg_manager="apt-get"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh"
-            elif command -v apt &> /dev/null; then
-                pkg_manager="apt"
-                speedtest_install_script="https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh"
-            fi
+    [[ -f /etc/apt/sources.list ]] && sources+=(/etc/apt/sources.list)
+    if [[ -d /etc/apt/sources.list.d ]]; then
+        shopt -s nullglob
+        sources+=(/etc/apt/sources.list.d/*.list)
+        shopt -u nullglob
+    fi
 
-            if [[ -z $pkg_manager ]]; then
-                echo "Error: Package manager not found. You may need to install Speedtest manually."
+    for source in "${sources[@]}"; do
+        if grep -Eq "${ookla_repo_pattern}" "${source}"; then
+            if ! sed -i -E "\;${ookla_repo_pattern}; s;^;# Disabled by PHOENIX: obsolete Ookla speedtest repository: ;" "${source}"; then
+                LOGE "Could not disable the obsolete Ookla repository in ${source}."
                 return 1
-            else
-                echo "Installing Speedtest using $pkg_manager..."
-                curl -s $speedtest_install_script | bash
-                $pkg_manager install -y speedtest
             fi
+            LOGI "Disabled obsolete Ookla Speedtest repository in ${source}."
+        fi
+    done
+}
+
+run_speedtest() {
+    local speedtest_command=""
+
+    if command -v speedtest &> /dev/null; then
+        speedtest_command="speedtest"
+    elif command -v speedtest-cli &> /dev/null; then
+        speedtest_command="speedtest-cli"
+    else
+        echo "Installing Speedtest CLI from the supported OS package repository..."
+        if command -v apt-get &> /dev/null; then
+            disable_legacy_ookla_speedtest_repo || return 1
+            DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 update && \
+                DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y speedtest-cli
+        elif command -v dnf &> /dev/null; then
+            dnf install -y speedtest-cli
+        elif command -v yum &> /dev/null; then
+            yum install -y speedtest-cli
+        elif command -v pacman &> /dev/null; then
+            pacman -Sy --noconfirm speedtest-cli
+        elif command -v zypper &> /dev/null; then
+            zypper --non-interactive install speedtest-cli
+        elif command -v apk &> /dev/null; then
+            apk add --no-cache speedtest-cli
+        else
+            echo "Error: no supported package manager was found. Install speedtest-cli manually."
+            return 1
+        fi
+
+        if command -v speedtest &> /dev/null; then
+            speedtest_command="speedtest"
+        elif command -v speedtest-cli &> /dev/null; then
+            speedtest_command="speedtest-cli"
+        else
+            echo "Error: speedtest-cli was not available from this OS repository."
+            return 1
         fi
     fi
 
-    speedtest
+    "${speedtest_command}"
 }
 
 ip_validation() {
@@ -3184,7 +3520,9 @@ show_menu() {
             check_install && legacy_version
             ;;
         5)
-            check_install && uninstall
+            # Uninstall also cleans a partially removed panel whose systemd
+            # unit is already gone but whose database would survive reinstall.
+            uninstall
             ;;
         6)
             check_install && reset_user
@@ -3300,7 +3638,9 @@ if [[ $# > 0 ]]; then
             check_uninstall 0 && install 0
             ;;
         "uninstall")
-            check_install 0 && uninstall 0
+            # Do not gate cleanup on the unit: this command is the recovery
+            # path for stale data after a failed or manual service removal.
+            uninstall 0
             ;;
         "update-all-geofiles")
             check_install 0 && update_all_geofiles 0 && restart 0

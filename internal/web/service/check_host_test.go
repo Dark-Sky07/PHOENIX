@@ -24,6 +24,27 @@ func TestNormalizeCheckHostTarget(t *testing.T) {
 	}
 }
 
+func TestCheckHostPermanentLinkOnlyAllowsHTTPSCheckHost(t *testing.T) {
+	for _, raw := range []string{
+		"https://check-host.net/check-report/req-123",
+		"https://api.check-host.net/check-report/req-123",
+	} {
+		if !isCheckHostPermanentLink(raw) {
+			t.Errorf("valid Check-Host permanent link rejected: %q", raw)
+		}
+	}
+	for _, raw := range []string{
+		"http://check-host.net/check-report/req-123",
+		"https://check-host.net.attacker.invalid/check-report/req-123",
+		"javascript:alert(1)",
+		"https://user@check-host.net/check-report/req-123",
+	} {
+		if isCheckHostPermanentLink(raw) {
+			t.Errorf("unsafe permanent link accepted: %q", raw)
+		}
+	}
+}
+
 func TestCheckHostServiceRunCheck(t *testing.T) {
 	var polls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

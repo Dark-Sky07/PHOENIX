@@ -19,6 +19,9 @@ export const ProtocolSchema = z.enum([
   'pptp',
   'masque',
   'tuic',
+  'anytls',
+  'naive',
+  'shadowtls',
 ]);
 export type Protocol = z.infer<typeof ProtocolSchema>;
 
@@ -47,4 +50,7 @@ export const Protocols = Object.freeze({
   PPTP: 'pptp',
   MASQUE: 'masque',
   TUIC: 'tuic',
+  ANYTLS: 'anytls',
+  NAIVE: 'naive',
+  SHADOWTLS: 'shadowtls',
 });

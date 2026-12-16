@@ -15,6 +15,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/l2tp"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
 	"github.com/Dark-Sky07/phoenix/internal/openvpn"
+	"github.com/Dark-Sky07/phoenix/internal/pppvpn"
 	"github.com/Dark-Sky07/phoenix/internal/web/entity"
 	"github.com/Dark-Sky07/phoenix/internal/web/global"
 	"github.com/Dark-Sky07/phoenix/internal/web/job"
@@ -26,6 +27,10 @@ import (
 )
 
 var filenameRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-.]+$`)
+
+// Leave room for multipart headers and boundaries while keeping the uploaded
+// database payload itself bounded by service.MaxDatabaseImportBytes.
+const databaseImportMultipartOverhead int64 = 1 << 20
 
 // ServerController handles server management and status-related operations.
 type ServerController struct {
@@ -83,6 +88,10 @@ func (a *ServerController) initRouter(g *gin.RouterGroup) {
 	g.POST("/startL2TPService", a.startL2TPService)
 	g.POST("/restartL2TPService", a.restartL2TPService)
 	g.POST("/updateL2TPService", a.updateL2TPService)
+	g.POST("/stopPPPVPNService", a.stopPPPVPNService)
+	g.POST("/startPPPVPNService", a.startPPPVPNService)
+	g.POST("/restartPPPVPNService", a.restartPPPVPNService)
+	g.POST("/updatePPPVPNService", a.updatePPPVPNService)
 	g.POST("/installXray/:version", a.installXray)
 	g.POST("/updatePanel", a.updatePanel)
 	g.POST("/updateGeofile", a.updateGeofile)
@@ -277,9 +286,19 @@ func (a *ServerController) updateGeofile(c *gin.Context) {
 	jsonMsg(c, I18nWeb(c, "pages.index.geofileUpdatePopover"), err)
 }
 
+// flushBeforeXrayAction refuses a dashboard stop/restart if its final
+// best-effort poll cannot be persisted. It does not fence runtime traffic
+// arriving after the poll or other service-level restart paths.
+func flushBeforeXrayAction(flush, action func() error) error {
+	if err := flush(); err != nil {
+		return fmt.Errorf("Xray traffic could not be flushed before this action: %w", err)
+	}
+	return action()
+}
+
 // stopXrayService stops the Xray service.
 func (a *ServerController) stopXrayService(c *gin.Context) {
-	err := a.serverService.StopXrayService()
+	err := flushBeforeXrayAction(job.SharedXrayTrafficJob().FlushBeforeStop, a.serverService.StopXrayService)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.xray.stopError"), err)
 		websocket.BroadcastXrayState("error", err.Error())
@@ -296,7 +315,7 @@ func (a *ServerController) stopXrayService(c *gin.Context) {
 
 // restartXrayService restarts the Xray service.
 func (a *ServerController) restartXrayService(c *gin.Context) {
-	err := a.serverService.RestartXrayService()
+	err := flushBeforeXrayAction(job.SharedXrayTrafficJob().FlushBeforeStop, a.serverService.RestartXrayService)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.xray.restartError"), err)
 		websocket.BroadcastXrayState("error", err.Error())
@@ -315,30 +334,39 @@ func (a *ServerController) restartXrayService(c *gin.Context) {
 // controls. The reconcile job is explicitly paused on stop; otherwise its
 // normal ten-second loop would start OpenVPN again immediately.
 func (a *ServerController) stopOpenVPNService(c *gin.Context) {
-	openvpn.GetManager().StopManually()
-	jsonMsg(c, "OpenVPN service stopped", nil)
+	if err := openvpn.GetManager().StopManually(); err != nil {
+		jsonMsg(c, "OpenVPN service stop failed", err)
+		return
+	}
+	jsonMsg(c, "OpenVPN stop requested", nil)
 }
 
 func (a *ServerController) startOpenVPNService(c *gin.Context) {
 	openvpn.GetManager().Resume()
 	job.NewOpenvpnJob().Run()
-	jsonMsg(c, "OpenVPN service started", nil)
+	jsonMsg(c, "OpenVPN start requested", nil)
 }
 
 func (a *ServerController) restartOpenVPNService(c *gin.Context) {
-	openvpn.GetManager().Restart()
+	if err := openvpn.GetManager().Restart(); err != nil {
+		jsonMsg(c, "OpenVPN service restart failed", err)
+		return
+	}
 	job.NewOpenvpnJob().Run()
-	jsonMsg(c, "OpenVPN service restarted", nil)
+	jsonMsg(c, "OpenVPN restart requested", nil)
 }
 
 func (a *ServerController) updateOpenVPNService(c *gin.Context) {
 	openvpn.GetManager().Resume()
 	job.NewOpenvpnJob().Run()
-	jsonMsg(c, "OpenVPN service updated", nil)
+	jsonMsg(c, "OpenVPN update requested", nil)
 }
 
 func (a *ServerController) stopL2TPService(c *gin.Context) {
-	l2tp.GetManager().StopManually()
+	if err := l2tp.GetManager().StopManually(); err != nil {
+		jsonMsg(c, "L2TP service stop failed", err)
+		return
+	}
 	jsonMsg(c, "L2TP service stopped", nil)
 }
 
@@ -349,7 +377,10 @@ func (a *ServerController) startL2TPService(c *gin.Context) {
 }
 
 func (a *ServerController) restartL2TPService(c *gin.Context) {
-	l2tp.GetManager().Restart()
+	if err := l2tp.GetManager().Restart(); err != nil {
+		jsonMsg(c, "L2TP service restart failed", err)
+		return
+	}
 	job.NewL2TPJob().Run()
 	jsonMsg(c, "L2TP service restarted", nil)
 }
@@ -358,6 +389,37 @@ func (a *ServerController) updateL2TPService(c *gin.Context) {
 	l2tp.GetManager().Resume()
 	job.NewL2TPJob().Run()
 	jsonMsg(c, "L2TP service updated", nil)
+}
+
+// PPPVPN controls mirror OpenVPN/L2TP. The reconcile job is paused after a
+// manual stop so it cannot immediately recreate the SSTP/PPTP daemons.
+func (a *ServerController) stopPPPVPNService(c *gin.Context) {
+	if err := pppvpn.GetManager().StopManually(); err != nil {
+		jsonMsg(c, "SSTP/PPTP service stop failed", err)
+		return
+	}
+	jsonMsg(c, "SSTP/PPTP stop requested", nil)
+}
+
+func (a *ServerController) startPPPVPNService(c *gin.Context) {
+	pppvpn.GetManager().Resume()
+	job.NewPPPVPNJob().Run()
+	jsonMsg(c, "SSTP/PPTP start requested", nil)
+}
+
+func (a *ServerController) restartPPPVPNService(c *gin.Context) {
+	if err := pppvpn.GetManager().Restart(); err != nil {
+		jsonMsg(c, "SSTP/PPTP service restart failed", err)
+		return
+	}
+	job.NewPPPVPNJob().Run()
+	jsonMsg(c, "SSTP/PPTP restart requested", nil)
+}
+
+func (a *ServerController) updatePPPVPNService(c *gin.Context) {
+	pppvpn.GetManager().Resume()
+	job.NewPPPVPNJob().Run()
+	jsonMsg(c, "SSTP/PPTP update requested", nil)
 }
 
 // getLogs retrieves the application logs based on count, level, and syslog filters.
@@ -398,8 +460,12 @@ func (a *ServerController) getConfigJson(c *gin.Context) {
 	jsonObj(c, configJson, nil)
 }
 
-// getDb downloads the database file.
+// getDb downloads a complete panel backup, including material not exposed by
+// ordinary API resources. Keep it bound to an interactive superadmin session.
 func (a *ServerController) getDb(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
 	db, err := a.serverService.GetDb()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.index.getDatabaseError"), err)
@@ -423,6 +489,9 @@ func (a *ServerController) getDb(c *gin.Context) {
 // getMigration downloads a cross-engine migration file: a .dump on SQLite or a
 // .db SQLite database on PostgreSQL, so the data can seed the other backend.
 func (a *ServerController) getMigration(c *gin.Context) {
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
 	data, filename, err := a.serverService.GetMigration()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.index.getDatabaseError"), err)
@@ -438,11 +507,20 @@ func (a *ServerController) getMigration(c *gin.Context) {
 	c.Writer.Write(data)
 }
 
-// importDB imports a database file and restarts the Xray service.
+// importDB replaces panel data and restarts the Xray service, so it requires
+// an interactive superadmin session rather than a reusable API token.
 func (a *ServerController) importDB(c *gin.Context) {
-	file, _, err := c.Request.FormFile("db")
+	if !requireInteractiveSuperAdmin(c) {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxDatabaseImportBytes+databaseImportMultipartOverhead)
+	file, header, err := c.Request.FormFile("db")
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.index.readDatabaseError"), err)
+		return
+	}
+	if header.Size > service.MaxDatabaseImportBytes {
+		jsonMsg(c, I18nWeb(c, "pages.index.readDatabaseError"), fmt.Errorf("database import exceeds %d MiB limit", service.MaxDatabaseImportBytes>>20))
 		return
 	}
 	defer file.Close()

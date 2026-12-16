@@ -206,9 +206,14 @@ func (s *InboundService) MigrationRequirements() (err error) {
 			return err
 		}
 	}
-	if saveErr := tx.Save(inbounds).Error; saveErr != nil {
-		err = saveErr
-		return err
+	// GORM reports ErrEmptySlice for Save([]T{}). A fresh installation has no
+	// user inbounds yet, which is already the desired migrated state; do not
+	// turn that normal condition into a failed `x-ui migrate` command.
+	if len(inbounds) > 0 {
+		if saveErr := tx.Save(inbounds).Error; saveErr != nil {
+			err = saveErr
+			return err
+		}
 	}
 
 	// Remove orphaned traffics

@@ -15,7 +15,7 @@ export default function L2tpFields() {
       <Alert
         type="info"
         showIcon
-        message={t('pages.inbounds.form.l2tpDaemonHint')}
+        title={t('pages.inbounds.form.l2tpDaemonHint')}
         className="mb-12"
       />
       <Form.Item

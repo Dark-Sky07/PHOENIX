@@ -70,6 +70,74 @@ func TestStopKillsProcessThatIgnoresSIGTERM(t *testing.T) {
 	}
 }
 
+func TestGetAccessLogPathRejectsMalformedConfiguration(t *testing.T) {
+	binDir := t.TempDir()
+	t.Setenv("XUI_BIN_FOLDER", binDir)
+
+	writeConfig := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(binDir, "config.json"), []byte(body), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+	}
+
+	writeConfig(`{"log":"not-an-object"}`)
+	if _, err := GetAccessLogPath(); err == nil {
+		t.Fatal("GetAccessLogPath accepted a non-object log setting")
+	}
+
+	writeConfig(`{"log":{"access":123}}`)
+	if _, err := GetAccessLogPath(); err == nil {
+		t.Fatal("GetAccessLogPath accepted a non-string access path")
+	}
+
+	writeConfig(`{"log":{}}`)
+	path, err := GetAccessLogPath()
+	if err != nil || path != "" {
+		t.Fatalf("GetAccessLogPath absent access path = (%q, %v), want empty path and nil error", path, err)
+	}
+}
+
+func TestValidateBinary(t *testing.T) {
+	binDir := t.TempDir()
+	t.Setenv("XUI_BIN_FOLDER", binDir)
+	binaryPath := filepath.Join(binDir, GetBinaryName())
+	if err := os.WriteFile(binaryPath, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatalf("write test Xray binary: %v", err)
+	}
+
+	if err := ValidateBinary(); err != nil {
+		t.Fatalf("ValidateBinary valid executable: %v", err)
+	}
+
+	if err := os.Remove(binaryPath); err != nil {
+		t.Fatalf("remove test Xray binary: %v", err)
+	}
+	if err := ValidateBinary(); err == nil {
+		t.Fatal("ValidateBinary missing executable = nil, want an error")
+	}
+}
+
+func TestValidateBinaryTimesOut(t *testing.T) {
+	binDir := t.TempDir()
+	t.Setenv("XUI_BIN_FOLDER", binDir)
+	binaryPath := filepath.Join(binDir, GetBinaryName())
+	if err := os.WriteFile(binaryPath, []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil {
+		t.Fatalf("write blocking test Xray binary: %v", err)
+	}
+
+	previous := xrayVersionCommandTimeout
+	xrayVersionCommandTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { xrayVersionCommandTimeout = previous })
+	start := time.Now()
+	if err := ValidateBinary(); err == nil {
+		t.Fatal("ValidateBinary accepted a binary whose version command never returns")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("ValidateBinary timeout took %s, want less than one second", elapsed)
+	}
+}
+
 func initProcessTestLogger(t *testing.T) {
 	t.Helper()
 	t.Setenv("XUI_LOG_FOLDER", t.TempDir())
@@ -77,6 +145,10 @@ func initProcessTestLogger(t *testing.T) {
 }
 
 func startProcessHelper(t *testing.T, mode string) *process {
+	return startProcessHelperWithHook(t, mode, nil)
+}
+
+func startProcessHelperWithHook(t *testing.T, mode string, hook func()) *process {
 	t.Helper()
 
 	readyPath := filepath.Join(t.TempDir(), "ready")
@@ -87,6 +159,7 @@ func startProcessHelper(t *testing.T, mode string) *process {
 	)
 
 	p := newProcess(nil)
+	p.onUnexpectedExit = hook
 	if err := p.startCommand(cmd); err != nil {
 		t.Fatalf("start helper process: %v", err)
 	}
@@ -158,5 +231,38 @@ func markProcessHelperReady(t *testing.T) {
 	}
 	if err := os.WriteFile(readyPath, []byte("ready"), 0644); err != nil {
 		t.Fatalf("write helper ready file: %v", err)
+	}
+}
+
+func TestUnexpectedExitHookRunsBeforeDone(t *testing.T) {
+	initProcessTestLogger(t)
+	called := make(chan struct{}, 1)
+	p := startProcessHelperWithHook(t, "default-term", func() { called <- struct{}{} })
+	if err := p.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("child did not exit")
+	}
+	select {
+	case <-called:
+	default:
+		t.Fatal("unexpected-exit hook did not run before done")
+	}
+}
+
+func TestIntentionalStopSkipsUnexpectedExitHook(t *testing.T) {
+	initProcessTestLogger(t)
+	called := make(chan struct{}, 1)
+	p := startProcessHelperWithHook(t, "default-term", func() { called <- struct{}{} })
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+		t.Fatal("intentional stop called unexpected-exit hook")
+	default:
 	}
 }

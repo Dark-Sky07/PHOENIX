@@ -133,22 +133,40 @@ func (j *CheckClientIpJob) collectFromOnlineAPI() (map[string]map[string]int64, 
 }
 
 func (j *CheckClientIpJob) clearAccessLog() {
-	logAccessP, err := os.OpenFile(xray.GetAccessPersistentLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	j.checkError(err)
-	defer logAccessP.Close()
-
 	accessLogPath, err := xray.GetAccessLogPath()
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
+	if accessLogPath == "" || accessLogPath == "none" {
+		return
+	}
 
 	file, err := os.Open(accessLogPath)
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
 	defer file.Close()
 
-	_, err = io.Copy(logAccessP, file)
-	j.checkError(err)
+	// These durable records contain client IP addresses. Keep new files private
+	// to the panel account; existing files retain their administrator-chosen
+	// permissions when opened for append.
+	logAccessP, err := os.OpenFile(xray.GetAccessPersistentLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
+	defer logAccessP.Close()
 
-	err = os.Truncate(accessLogPath, 0)
-	j.checkError(err)
+	if _, err = io.Copy(logAccessP, file); err != nil {
+		j.checkError(err)
+		return
+	}
+	if err = os.Truncate(accessLogPath, 0); err != nil {
+		j.checkError(err)
+		return
+	}
 
 	j.lastClear = time.Now().Unix()
 }
@@ -188,8 +206,19 @@ func (j *CheckClientIpJob) processLogFile(enforce bool) bool {
 	emailRegex := regexp.MustCompile(`email: (.+)$`)
 	timestampRegex := regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})`)
 
-	accessLogPath, _ := xray.GetAccessLogPath()
-	file, _ := os.Open(accessLogPath)
+	accessLogPath, err := xray.GetAccessLogPath()
+	if err != nil {
+		j.checkError(err)
+		return false
+	}
+	if accessLogPath == "" || accessLogPath == "none" {
+		return false
+	}
+	file, err := os.Open(accessLogPath)
+	if err != nil {
+		j.checkError(err)
+		return false
+	}
 	defer file.Close()
 
 	// Track IPs with their last seen timestamp
@@ -496,7 +525,8 @@ func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.Inboun
 			ipLogger.Printf("[LIMIT_IP] Email = %s || Disconnecting OLD IP = %s || Timestamp = %d", clientEmail, ipTime.IP, ipTime.Timestamp)
 		}
 
-		// force xray to drop existing connections from banned ips
+		// Best-effort authentication refresh; Xray RemoveUser does not
+		// guarantee that already established connections are closed.
 		j.disconnectClientTemporarily(inbound, clientEmail, clients)
 	}
 
@@ -523,7 +553,9 @@ func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.Inboun
 	return shouldCleanLog
 }
 
-// disconnectClientTemporarily removes and re-adds a client to force disconnect banned connections
+// disconnectClientTemporarily briefly removes and re-adds authentication.
+// This is best effort and does not prove existing connections are terminated;
+// it must not be used as evidence for traffic reconciliation or quota release.
 func (j *CheckClientIpJob) disconnectClientTemporarily(inbound *model.Inbound, clientEmail string, clients []model.Client) {
 	var xrayAPI xray.XrayAPI
 	apiPort := j.resolveXrayAPIPort()
@@ -573,14 +605,15 @@ func (j *CheckClientIpJob) disconnectClientTemporarily(inbound *model.Inbound, c
 		}
 	}
 
-	// Remove user to disconnect all connections
+	// Temporarily remove the user from authentication. Existing sessions may
+	// continue; no accounting or quota decision can rely on this call alone.
 	err = xrayAPI.RemoveUser(inbound.Tag, clientEmail)
 	if err != nil {
 		logger.Warningf("[LIMIT_IP] Failed to remove user %s: %v", clientEmail, err)
 		return
 	}
 
-	// Wait a moment for disconnection to take effect
+	// Give the authentication refresh a moment; this is not a drain barrier.
 	time.Sleep(100 * time.Millisecond)
 
 	// Re-add user to allow new connections

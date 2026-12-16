@@ -69,7 +69,19 @@ func (s *CheckHostService) client() *http.Client {
 	if s.HTTPClient != nil {
 		return s.HTTPClient
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	// Production requests have fixed public endpoints. Revalidate at dial time
+	// so a poisoned DNS answer cannot turn a filtering check into an internal
+	// network request.
+	return NewSafePublicHTTPClient(15 * time.Second)
+}
+
+func isCheckHostPermanentLink(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u == nil || u.Scheme != "https" || u.User != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	return host == "check-host.net" || strings.HasSuffix(host, ".check-host.net")
 }
 
 func normalizeCheckHostTarget(rawTarget, mode string) string {
@@ -135,6 +147,11 @@ func (s *CheckHostService) resolvePublicIP(ctx context.Context) string {
 			cancel()
 			continue
 		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			cancel()
+			continue
+		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 128))
 		resp.Body.Close()
 		cancel()
@@ -192,8 +209,18 @@ func (s *CheckHostService) RunCheck(ctx context.Context, target string, mode str
 	if err != nil {
 		return nil, err
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("check-host returned HTTP %d", resp.StatusCode)
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
 	resp.Body.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if len(body) > 256*1024 {
+		return nil, errors.New("check-host response exceeds 256 KiB limit")
+	}
 
 	var initPayload struct {
 		Ok            int                 `json:"ok"`
@@ -287,8 +314,15 @@ func (s *CheckHostService) RunCheck(ctx context.Context, target string, mode str
 		if err != nil {
 			continue
 		}
-		rBody, _ := io.ReadAll(io.LimitReader(rResp.Body, 512*1024))
+		if rResp.StatusCode != http.StatusOK {
+			rResp.Body.Close()
+			continue
+		}
+		rBody, readErr := io.ReadAll(io.LimitReader(rResp.Body, 512*1024+1))
 		rResp.Body.Close()
+		if readErr != nil || len(rBody) > 512*1024 {
+			continue
+		}
 
 		var pollMap map[string]any
 		if err := json.Unmarshal(rBody, &pollMap); err != nil {
@@ -312,10 +346,14 @@ func (s *CheckHostService) RunCheck(ctx context.Context, target string, mode str
 		}
 	}
 
+	permanentLink := ""
+	if isCheckHostPermanentLink(initPayload.PermanentLink) {
+		permanentLink = initPayload.PermanentLink
+	}
 	report := &CheckHostReport{
 		Target:        target,
 		Mode:          mode,
-		PermanentLink: initPayload.PermanentLink,
+		PermanentLink: permanentLink,
 		CheckedAt:     time.Now().UnixMilli(),
 		Nodes:         make([]CheckHostNodeResult, 0, len(activeNodes)),
 	}

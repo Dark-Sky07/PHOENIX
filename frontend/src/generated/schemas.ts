@@ -770,6 +770,15 @@ export const SCHEMAS: Record<string, unknown> = {
       "hasApiToken": {
         "type": "boolean"
       },
+      "hasCloudBackupAccessKey": {
+        "type": "boolean"
+      },
+      "hasCloudBackupEndpointSecret": {
+        "type": "boolean"
+      },
+      "hasCloudBackupSecretKey": {
+        "type": "boolean"
+      },
       "hasDiscordBotToken": {
         "type": "boolean"
       },
@@ -1238,6 +1247,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "externalTrafficInformEnable",
       "externalTrafficInformURI",
       "hasApiToken",
+      "hasCloudBackupAccessKey",
+      "hasCloudBackupEndpointSecret",
+      "hasCloudBackupSecretKey",
       "hasDiscordBotToken",
       "hasDiscordWebhookURL",
       "hasLdapPassword",
@@ -1461,6 +1473,15 @@ export const SCHEMAS: Record<string, unknown> = {
       "scope": {
         "example": "read",
         "type": "string"
+      },
+      "scopes": {
+        "example": [
+          "clients:read"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "token": {
         "example": "new-token-string",
@@ -1969,7 +1990,10 @@ export const SCHEMAS: Record<string, unknown> = {
           "openvpn",
           "l2tp",
           "masque",
-          "tuic"
+          "tuic",
+          "shadowtls",
+          "anytls",
+          "naive"
         ],
         "example": "vless",
         "type": "string"
@@ -2417,6 +2441,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 86400,
         "type": "integer"
       },
+      "verifiedGlobalPush": {
+        "description": "Experimental rollout mode; ordinary node edits do not alter it. When\nenabled the sender never falls back to unversioned global traffic.",
+        "type": "boolean"
+      },
       "xrayError": {
         "type": "string"
       },
@@ -2461,6 +2489,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "tlsVerifyMode",
       "updatedAt",
       "uptimeSecs",
+      "verifiedGlobalPush",
       "xrayError",
       "xrayState",
       "xrayVersion"

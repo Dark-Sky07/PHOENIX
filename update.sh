@@ -8,6 +8,15 @@ plain='\033[0m'
 
 xui_folder="${XUI_MAIN_FOLDER:=/usr/local/x-ui}"
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
+# Production paths are deliberately fixed. The opt-in updater harness can
+# substitute them so the complete swap/rollback boundary is testable without
+# ever writing a host's real management commands.
+xui_command_path="/usr/bin/x-ui"
+phoenix_command_path="/usr/bin/phoenix"
+if [[ "${PHOENIX_UPDATE_TEST_LIB:-0}" == "1" ]]; then
+    xui_command_path="${PHOENIX_UPDATE_TEST_XUI_COMMAND_PATH:-$xui_command_path}"
+    phoenix_command_path="${PHOENIX_UPDATE_TEST_PHOENIX_COMMAND_PATH:-$phoenix_command_path}"
+fi
 
 # PHOENIX repository. Override PHOENIX_REPO to update from a different
 # fork/mirror.
@@ -28,6 +37,54 @@ _command_exists() {
     type "$1" &> /dev/null
 }
 
+# APT can be held by another administrator or unattended-upgrades. Wait for
+# the dpkg frontend lock instead of aborting the whole panel update on a
+# transient lock. Five minutes is long enough for a normal apt run and short
+# enough to surface a stuck holder without touching its lock files.
+apt_get_locked() {
+    apt-get -o DPkg::Lock::Timeout=300 "$@"
+}
+
+# Remove the obsolete repository left by older PHOENIX speed-test menu
+# versions before refreshing APT metadata. Ookla's packagecloud repository no
+# longer publishes a Release file for current Ubuntu versions (including
+# Noble), so a single stale entry makes every otherwise-valid APT install fail.
+# Only that exact legacy repository is commented out; unrelated administrator
+# sources remain untouched. The optional test root makes this recovery routine
+# directly testable without ever editing a host's /etc/apt.
+disable_legacy_ookla_speedtest_repo() {
+    local apt_sources_root="/etc/apt"
+    local source
+    local ookla_repo_pattern='^[[:space:]]*deb(-src)?([[:space:]]+\[[^]]+\])?[[:space:]]+https?://packagecloud\.io/ookla/speedtest-cli([/[:space:]]|$)'
+    local sources=()
+
+    if [[ "${PHOENIX_APT_SOURCE_TEST:-0}" == "1" && -n "${PHOENIX_APT_SOURCES_ROOT:-}" ]]; then
+        apt_sources_root="${PHOENIX_APT_SOURCES_ROOT}"
+    fi
+
+    [[ -f "${apt_sources_root}/sources.list" ]] && sources+=("${apt_sources_root}/sources.list")
+    if [[ -d "${apt_sources_root}/sources.list.d" ]]; then
+        shopt -s nullglob
+        sources+=("${apt_sources_root}/sources.list.d/"*.list)
+        shopt -u nullglob
+    fi
+
+    for source in "${sources[@]}"; do
+        if grep -Eq "${ookla_repo_pattern}" "${source}"; then
+            if ! sed -i -E "\;${ookla_repo_pattern}; s;^;# Disabled by PHOENIX: obsolete Ookla speedtest repository: ;" "${source}"; then
+                echo -e "${red}Failed to disable the obsolete Ookla speedtest repository in ${source}.${plain}" >&2
+                return 1
+            fi
+            echo -e "${yellow}Disabled obsolete Ookla speedtest repository in ${source}; continuing with supported OS repositories.${plain}"
+        fi
+    done
+}
+
+apt_refresh() {
+    disable_legacy_ookla_speedtest_repo || return 1
+    apt_get_locked update
+}
+
 # Fail, log and exit script function
 _fail() {
     local msg=${1}
@@ -35,8 +92,10 @@ _fail() {
     exit 2
 }
 
-# check root
-[[ $EUID -ne 0 ]] && _fail "FATAL ERROR: Please run this script with root privilege."
+# check root (the opt-in function harness never executes an update).
+if [[ $EUID -ne 0 && "${PHOENIX_UPDATE_TEST_LIB:-0}" != "1" ]]; then
+    _fail "FATAL ERROR: Please run this script with root privilege."
+fi
 
 if _command_exists curl; then
     curl_bin=$(which curl)
@@ -75,6 +134,7 @@ echo "Arch: $(arch)"
 # This keeps failures observable and prevents a broken download from replacing
 # the currently installed core.
 xray_update_archive=""
+xray_update_digest=""
 xray_update_version=""
 panel_update_archive=""
 update_stage_root=""
@@ -96,6 +156,10 @@ update_db_snapshot=""
 update_db_snapshot_dir=""
 update_db_snapshot_ready=0
 update_defer_service_start=0
+update_lock_dir=""
+update_maintenance_dir=""
+update_maintenance_marker=""
+update_maintenance_active=0
 resolve_latest_xray_version() {
     local releases version
     releases="$(curl -4fsSL --retry 3 --connect-timeout 10 "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=20")" || return 1
@@ -108,8 +172,28 @@ resolve_latest_xray_version() {
     printf '%s\n' "$version"
 }
 
+verify_sha256_file() {
+    local expected="$1" file="$2"
+    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 1
+    printf '%s  %s\n' "$expected" "$file" | sha256sum -c --status -
+}
+
+extract_xray_sha256() {
+    local digest_file="$1"
+    # Xray publishes OpenSSL's `SHA2-256= <digest>` output in .dgst assets.
+    # Accept exactly one valid SHA-256 line, not a merely present or malformed
+    # digest file, before allowing a privileged archive to be unpacked.
+    awk -F '= ' '
+        tolower($1) == "sha2-256" || tolower($1) == "sha256" {
+            if (length($2) == 64 && $2 ~ /^[[:xdigit:]]+$/) {
+                print tolower($2)
+            }
+        }
+    ' "$digest_file"
+}
+
 stage_latest_xray() {
-    local xray_arch archive_url
+    local xray_arch archive_url digest_url expected_hash hashes
     xray_update_version="${PHOENIX_XRAY_VERSION:-$(resolve_latest_xray_version)}" || _fail "ERROR: Failed to resolve the latest Xray-core release."
     case "$(arch)" in
         amd64) xray_arch="64" ;;
@@ -122,12 +206,35 @@ stage_latest_xray() {
         *) _fail "ERROR: Unsupported architecture for Xray-core: $(arch)" ;;
     esac
     archive_url="https://github.com/XTLS/Xray-core/releases/download/${xray_update_version}/Xray-linux-${xray_arch}.zip"
-    xray_update_archive=$(mktemp "/tmp/xray-${xray_update_version#v}.XXXXXX.zip")
-    if ! ${curl_bin} -fsSL --retry 3 -o "$xray_update_archive" "$archive_url"; then
+    digest_url="${archive_url}.dgst"
+    xray_update_archive=$(mktemp "/tmp/xray-${xray_update_version#v}.XXXXXX.zip") || _fail "ERROR: Could not create an Xray-core staging file."
+    xray_update_digest=$(mktemp "/tmp/xray-${xray_update_version#v}.XXXXXX.dgst") || {
         rm -f "$xray_update_archive"
         xray_update_archive=""
-        _fail "ERROR: Failed to download Xray-core ${xray_update_version}; panel update aborted safely."
+        _fail "ERROR: Could not create an Xray-core digest staging file."
+    }
+    if ! download_update_file "$xray_update_archive" "$archive_url" || ! download_update_file "$xray_update_digest" "$digest_url"; then
+        rm -f "$xray_update_archive" "$xray_update_digest"
+        xray_update_archive=""
+        xray_update_digest=""
+        _fail "ERROR: Failed to download Xray-core ${xray_update_version} and its SHA-256 digest; panel update aborted safely."
     fi
+    hashes="$(extract_xray_sha256 "$xray_update_digest")"
+    if [[ "$(printf '%s\n' "$hashes" | sed '/^$/d' | wc -l)" -ne 1 ]]; then
+        rm -f "$xray_update_archive" "$xray_update_digest"
+        xray_update_archive=""
+        xray_update_digest=""
+        _fail "ERROR: Xray-core ${xray_update_version} did not publish one valid SHA-256 digest; panel update aborted safely."
+    fi
+    expected_hash="${hashes//$'\n'/}"
+    if ! verify_sha256_file "$expected_hash" "$xray_update_archive"; then
+        rm -f "$xray_update_archive" "$xray_update_digest"
+        xray_update_archive=""
+        xray_update_digest=""
+        _fail "ERROR: Xray-core ${xray_update_version} SHA-256 verification failed; panel update aborted safely."
+    fi
+    rm -f "$xray_update_digest"
+    xray_update_digest=""
     if ! unzip -tq "$xray_update_archive" >/dev/null 2>&1; then
         rm -f "$xray_update_archive"
         xray_update_archive=""
@@ -237,31 +344,91 @@ install_base() {
     echo -e "${green}Updating and install dependency packages...${plain}"
     case "${release}" in
         ubuntu | debian | armbian)
-            apt-get update > /dev/null 2>&1 && apt-get install -y -q cron curl tar unzip tzdata socat openssl > /dev/null 2>&1
+            apt_refresh > /dev/null 2>&1 && apt_get_locked install -y -q cron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo > /dev/null 2>&1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl > /dev/null 2>&1
+            dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps-ng kmod psmisc gawk python3 sudo > /dev/null 2>&1
             ;;
         centos)
             if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum -y update > /dev/null 2>&1 && yum install -y -q cronie curl tar unzip tzdata socat openssl > /dev/null 2>&1
+                yum -y update > /dev/null 2>&1 && yum install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps kmod psmisc gawk python3 sudo > /dev/null 2>&1
             else
-                dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl > /dev/null 2>&1
+                dnf -y update > /dev/null 2>&1 && dnf install -y -q cronie curl tar unzip tzdata socat openssl ca-certificates iproute procps-ng kmod psmisc gawk python3 sudo > /dev/null 2>&1
             fi
             ;;
         arch | manjaro | parch)
-            pacman -Syu > /dev/null 2>&1 && pacman -Syu --noconfirm cronie curl tar unzip tzdata socat openssl > /dev/null 2>&1
+            pacman -Syu > /dev/null 2>&1 && pacman -Syu --noconfirm cronie curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc gawk python sudo > /dev/null 2>&1
             ;;
         opensuse-tumbleweed | opensuse-leap)
-            zypper refresh > /dev/null 2>&1 && zypper -q install -y cron curl tar unzip timezone socat openssl > /dev/null 2>&1
+            zypper refresh > /dev/null 2>&1 && zypper -q install -y cron curl tar unzip timezone socat openssl ca-certificates iproute2 procps kmod psmisc gawk python3 sudo > /dev/null 2>&1
             ;;
         alpine)
-            apk update > /dev/null 2>&1 && apk add dcron curl tar unzip tzdata socat openssl > /dev/null 2>&1
+            apk update > /dev/null 2>&1 && apk add dcron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc gawk python3 sudo > /dev/null 2>&1
             ;;
         *)
-            apt-get update > /dev/null 2>&1 && apt install -y -q cron curl tar unzip tzdata socat openssl > /dev/null 2>&1
+            apt_refresh > /dev/null 2>&1 && apt_get_locked install -y -q cron curl tar unzip tzdata socat openssl ca-certificates iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo > /dev/null 2>&1
             ;;
     esac
+}
+
+ensure_pg_client() {
+    if command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1 && command -v psql > /dev/null 2>&1; then
+        return 0
+    fi
+    echo -e "${yellow}Installing PostgreSQL client tools (psql/pg_dump/pg_restore) for database backup and rollback...${plain}" >&2
+    case "${release}" in
+        ubuntu | debian | armbian)
+            apt_refresh > /dev/null 2>&1 && apt_get_locked install -y -q postgresql-client > /dev/null 2>&1 || return 1
+            ;;
+        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
+            dnf install -y -q postgresql > /dev/null 2>&1 || return 1
+            ;;
+        centos)
+            if [[ "${VERSION_ID}" =~ ^7 ]]; then
+                yum install -y postgresql > /dev/null 2>&1 || return 1
+            else
+                dnf install -y -q postgresql > /dev/null 2>&1 || return 1
+            fi
+            ;;
+        arch | manjaro | parch)
+            pacman -Sy --noconfirm postgresql > /dev/null 2>&1 || return 1
+            ;;
+        opensuse-tumbleweed | opensuse-leap)
+            zypper -q install -y postgresql > /dev/null 2>&1 || return 1
+            ;;
+        alpine)
+            apk add --no-cache postgresql-client > /dev/null 2>&1 || return 1
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    command -v psql > /dev/null 2>&1 && command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
+}
+
+verify_runtime_prerequisites() {
+    local required_commands=(bash curl tar unzip openssl crontab ip ss sysctl sha256sum mktemp find grep sed awk python3 sudo)
+    local missing=() command_name
+    for command_name in "${required_commands[@]}"; do
+        command -v "$command_name" > /dev/null 2>&1 || missing+=("$command_name")
+    done
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        echo -e "${yellow}Installing missing runtime prerequisites: ${missing[*]}${plain}"
+        install_base || return 1
+        missing=()
+        for command_name in "${required_commands[@]}"; do
+            command -v "$command_name" > /dev/null 2>&1 || missing+=("$command_name")
+        done
+        if [[ ${#missing[@]} -gt 0 ]]; then
+            echo -e "${red}These required commands are still unavailable: ${missing[*]}${plain}"
+            return 1
+        fi
+    fi
+    ensure_pg_client || {
+        echo -e "${red}PostgreSQL client tools (psql/pg_dump/pg_restore) could not be installed.${plain}"
+        return 1
+    }
+    echo -e "${green}Runtime prerequisites checked.${plain}"
 }
 
 build_pptpd_from_source() {
@@ -302,7 +469,7 @@ install_pppvpn() {
     case "${release}" in
         ubuntu | debian | armbian | linuxmint)
             packages="pptpd ppp iptables iproute2 python3 python3-venv python3-dev build-essential"
-            apt-get update && apt-get install -y -q $packages || return 1
+            apt_refresh && apt_get_locked install -y -q $packages || return 1
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
             packages="pptpd ppp iptables iproute python3 python3-pip python3-devel gcc"
@@ -413,10 +580,48 @@ install_pppvpn() {
     echo -e "${green}SSTP/PPTP prerequisites are ready (sstp-server ${sstp_version}; pptpd: $(command -v pptpd)).${plain}"
 }
 
+# acme.sh runs with root privileges when issuing and renewing certificates.
+# Fetch a pinned, checksummed source archive rather than executing a mutable
+# network response. Automatic self-upgrades are disabled so renewals continue
+# to run the reviewed version until PHOENIX pins a new checksum.
+PHOENIX_ACME_VERSION="3.1.7"
+PHOENIX_ACME_SHA256="1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+
+install_pinned_acme() {
+    local work_dir archive source_dir
+    work_dir="$(mktemp -d "${TMPDIR:-/tmp}/phoenix-acme.XXXXXX")" || return 1
+    archive="${work_dir}/acme.sh.tar.gz"
+    source_dir="${work_dir}/source"
+
+    if ! curl -4fL --retry 3 --connect-timeout 15 --proto '=https' --tlsv1.2 \
+        -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}"; then
+        echo -e "${red}Failed to download the pinned acme.sh archive.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! printf '%s  %s\n' "${PHOENIX_ACME_SHA256}" "${archive}" | sha256sum -c - >/dev/null 2>&1; then
+        echo -e "${red}The acme.sh archive checksum did not match.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! mkdir -p "${source_dir}" || ! tar -xzf "${archive}" -C "${source_dir}" --strip-components=1 || [[ ! -s "${source_dir}/acme.sh" ]]; then
+        echo -e "${red}Failed to prepare the verified acme.sh source.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! "${source_dir}/acme.sh" --install --auto-upgrade 0; then
+        echo -e "${red}Installation of acme.sh failed.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    rm -rf "${work_dir}"
+    return 0
+}
+
 install_acme() {
     echo -e "${green}Installing acme.sh for SSL certificate management...${plain}"
     cd ~ || return 1
-    curl -s https://get.acme.sh | sh > /dev/null 2>&1
+    install_pinned_acme
     if [ $? -ne 0 ]; then
         echo -e "${red}Failed to install acme.sh${plain}"
         return 1
@@ -651,7 +856,7 @@ ssl_cert_issue() {
     if ! command -v ~/.acme.sh/acme.sh &> /dev/null; then
         echo "acme.sh could not be found. Installing now..."
         cd ~ || return 1
-        curl -s https://get.acme.sh | sh
+        install_pinned_acme
         if [ $? -ne 0 ]; then
             echo -e "${red}Failed to install acme.sh${plain}"
             return 1
@@ -1101,11 +1306,11 @@ config_after_update() {
 
 download_update_file() {
     local destination="$1" url="$2"
-    if ${curl_bin} -fLRsS --retry 3 -o "$destination" "$url"; then
+    if ${curl_bin} -fLRsS --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$destination" "$url"; then
         return 0
     fi
     echo -e "${yellow}Retrying download over IPv4...${plain}"
-    ${curl_bin} -4fLRsS --retry 3 -o "$destination" "$url"
+    ${curl_bin} -4fLRsS --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$destination" "$url"
 }
 
 preserve_update_data() {
@@ -1126,6 +1331,16 @@ preserve_update_data() {
 configure_update_database() {
     local kind folder embedded_name candidate
     local -a candidates=()
+
+    # The panel process reads a maintenance marker from its database folder.
+    # Keep that marker outside the replaceable install tree, including when an
+    # operator configured a relative folder (which the panel resolves from its
+    # WorkingDirectory).
+    update_maintenance_dir="${XUI_DB_FOLDER:-/etc/x-ui}"
+    if [[ "$update_maintenance_dir" != /* ]]; then
+        update_maintenance_dir="${xui_folder}/${update_maintenance_dir}"
+    fi
+    update_maintenance_marker="${update_maintenance_dir}/panel-update-in-progress"
 
     kind="$(printf '%s' "${XUI_DB_TYPE:-sqlite}" | tr '[:upper:]' '[:lower:]')"
     case "$kind" in
@@ -1252,17 +1467,96 @@ restore_update_database() {
     return 0
 }
 
+# Serialize updaters before touching the service. In particular, a web-triggered
+# updater must not race a CLI invocation through two independent directory
+# swaps. mkdir is portable across supported distributions and leaves an
+# intentionally visible lock if the updater is killed before its EXIT trap.
+acquire_update_lock() {
+    local parent
+    parent="$(dirname "$xui_folder")"
+    update_lock_dir="${parent}/.x-ui-update.lock"
+    if ! mkdir "$update_lock_dir" 2>/dev/null; then
+        echo -e "${red}Another x-ui update is already running or was interrupted (${update_lock_dir}). The live installation was not touched.${plain}"
+        return 1
+    fi
+    printf '%s\n' "pid=$$ started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${update_lock_dir}/owner" || {
+        rmdir "$update_lock_dir" 2>/dev/null || true
+        update_lock_dir=""
+        return 1
+    }
+}
+
+# Prevent a planned, bounded service replacement from being mistaken for an
+# Xray failure by the old or newly started panel. The marker is deliberately
+# outside /usr/local/x-ui, is created before shutdown, and is removed only
+# after a stable API listener has been verified. If the updater is killed, it
+# remains as a fail-closed maintenance signal rather than inventing traffic or
+# silently clearing accounting evidence.
+begin_update_maintenance() {
+    local temporary
+    [[ -n "$update_maintenance_marker" ]] || return 1
+    if [[ -e "$update_maintenance_marker" || -L "$update_maintenance_marker" ]]; then
+        echo -e "${red}An interrupted panel update is still marked at ${update_maintenance_marker}; refusing to overwrite its safety barrier.${plain}"
+        return 1
+    fi
+    mkdir -p -m 0700 "$update_maintenance_dir" || return 1
+    temporary="${update_maintenance_marker}.tmp.$$"
+    (umask 077; printf 'pid=%s\nstarted=%s\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$temporary") || return 1
+    mv -f "$temporary" "$update_maintenance_marker" || {
+        rm -f "$temporary"
+        return 1
+    }
+    update_maintenance_active=1
+    echo -e "${yellow}Accounting maintenance barrier enabled for the service replacement.${plain}"
+}
+
+end_update_maintenance() {
+    [[ "$update_maintenance_active" -eq 1 ]] || return 0
+    rm -f "$update_maintenance_marker" || return 1
+    update_maintenance_active=0
+    echo -e "${green}Accounting maintenance barrier cleared after stable runtime verification.${plain}"
+}
+
+valid_phoenix_release_tag() {
+    [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]]
+}
+
+release_archive_sha256() {
+    local checksum_file="$1" archive_name="$2" hashes
+    hashes="$(awk -v name="$archive_name" '
+        $2 == name && length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ {
+            print tolower($1)
+        }
+    ' "$checksum_file")"
+    if [[ "$(printf '%s\n' "$hashes" | sed '/^$/d' | wc -l)" -ne 1 ]]; then
+        return 1
+    fi
+    printf '%s' "${hashes//$'\n'/}"
+}
+
 stage_update_assets() {
-    local parent archive_name service_url
+    local parent archive_name checksum_name checksum_file expected_hash service_url
     parent="$(dirname "$xui_folder")"
     update_stage_root=$(mktemp -d "${parent}/.x-ui-update.XXXXXX") || return 1
     update_stage_dir="${update_stage_root}/x-ui"
     archive_name="x-ui-linux-$(arch).tar.gz"
+    checksum_name="${archive_name}.sha256"
     panel_update_archive="${update_stage_root}/${archive_name}"
+    checksum_file="${update_stage_root}/${checksum_name}"
 
-    if ! download_update_file "$panel_update_archive" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/${archive_name}"; then
+    if ! download_update_file "$panel_update_archive" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/${archive_name}" || \
+       ! download_update_file "$checksum_file" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/${checksum_name}"; then
         return 1
     fi
+    expected_hash="$(release_archive_sha256 "$checksum_file" "$archive_name")" || {
+        echo -e "${red}Release checksum file is invalid; the existing installation was not touched.${plain}"
+        return 1
+    }
+    if ! verify_sha256_file "$expected_hash" "$panel_update_archive"; then
+        echo -e "${red}Downloaded x-ui archive failed SHA-256 verification; the existing installation was not touched.${plain}"
+        return 1
+    fi
+    rm -f "$checksum_file"
     if ! tar tzf "$panel_update_archive" >/dev/null 2>&1; then
         echo -e "${red}Downloaded x-ui archive is invalid; the existing installation was not touched.${plain}"
         return 1
@@ -1329,6 +1623,7 @@ stage_update_assets() {
 
 cleanup_update_transaction() {
     [[ -n "$xray_update_archive" ]] && rm -f "$xray_update_archive"
+    [[ -n "$xray_update_digest" ]] && rm -f "$xray_update_digest"
     [[ -n "$panel_update_archive" ]] && rm -f "$panel_update_archive"
     [[ -n "$update_stage_root" && -d "$update_stage_root" ]] && rm -rf "$update_stage_root"
     update_stage_root=""
@@ -1337,6 +1632,11 @@ cleanup_update_transaction() {
     update_db_snapshot_dir=""
     update_db_snapshot_ready=0
     update_defer_service_start=0
+    if [[ -n "$update_lock_dir" && -d "$update_lock_dir" ]]; then
+        rm -f "${update_lock_dir}/owner" 2>/dev/null || true
+        rmdir "$update_lock_dir" 2>/dev/null || true
+    fi
+    update_lock_dir=""
 }
 
 service_is_active() {
@@ -1347,6 +1647,78 @@ service_is_active() {
     fi
 }
 
+# Read the API port only from a complete JSON configuration. A panel creates
+# this file during startup on first install, so its temporary absence is a
+# pending state, not proof that a successful replacement is broken.
+read_xray_api_port() {
+    local config_path="$1"
+    python3 - "$config_path" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        config = json.load(handle)
+    port = next(
+        inbound.get("port")
+        for inbound in config.get("inbounds", [])
+        if isinstance(inbound, dict) and inbound.get("tag") == "api"
+    )
+    if not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("invalid API port")
+except Exception:
+    raise SystemExit(1)
+print(port)
+PY
+}
+
+# A green service-manager state alone proves only that a panel process exists.
+# Require three consecutive successful loopback API connections after the
+# candidate owns its final live directory. This avoids the old false-negative
+# window where config.json was sampled during a stop/swap/start transition, and
+# keeps the rollback boundary until Xray is demonstrably stable.
+verify_xray_api_listener() {
+    local config_path port observed_port attempt stable_samples=0
+    config_path="${xui_folder}/bin/config.json"
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo -e "${red}Python 3 is required to validate the Xray API listener.${plain}"
+        return 1
+    fi
+    for attempt in {1..90}; do
+        if ! service_is_active; then
+            echo -e "${red}x-ui stopped while waiting for the Xray API listener.${plain}"
+            return 1
+        fi
+        port="$(read_xray_api_port "$config_path" 2>/dev/null || true)"
+        if [[ "$port" =~ ^[0-9]+$ ]] && (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+            if [[ "$observed_port" == "$port" ]]; then
+                stable_samples=$((stable_samples + 1))
+            else
+                observed_port="$port"
+                stable_samples=1
+            fi
+            if [[ "$stable_samples" -ge 3 ]]; then
+                echo -e "${green}Verified stable Xray API listener on 127.0.0.1:${port}.${plain}"
+                return 0
+            fi
+        else
+            observed_port=""
+            stable_samples=0
+        fi
+        sleep 1
+    done
+    echo -e "${red}Xray API/config did not become stably ready within 90 seconds (${config_path}).${plain}"
+    return 1
+}
+
+verify_post_update_runtime() {
+    if ! service_is_active; then
+        echo -e "${red}x-ui service is not active after update.${plain}"
+        return 1
+    fi
+    verify_xray_api_listener
+}
+
 service_is_enabled() {
     if [[ "$release" == "alpine" ]]; then
         rc-update show default 2>/dev/null | grep -Eq '(^|[[:space:]])x-ui([[:space:]]|$)'
@@ -1355,20 +1727,113 @@ service_is_enabled() {
     fi
 }
 
+# Print processes which would retain a reference to the install tree if it were
+# renamed. Renaming a directory while one of these processes still has it as a
+# CWD is exactly the condition that produced relative `bin/config.json` and
+# MTProto `mkdir bin` failures in production.
+live_install_processes() {
+    local proc pid cwd exe
+    for proc in /proc/[0-9]*; do
+        [[ -d "$proc" ]] || continue
+        pid="${proc##*/}"
+        [[ "$pid" != "$$" ]] || continue
+        cwd="$(readlink "$proc/cwd" 2>/dev/null || true)"
+        exe="$(readlink "$proc/exe" 2>/dev/null || true)"
+        if [[ "$cwd" == "$xui_folder" || "$cwd" == "$xui_folder/"* || "$cwd" == "$xui_folder (deleted)"* || "$exe" == "$xui_folder/"* || "$exe" == "$xui_folder (deleted)"* ]]; then
+            printf '%s|%s|%s\n' "$pid" "$cwd" "$exe"
+        fi
+    done
+}
+
+# A live process whose executable is in the panel tree is a managed panel or
+# sidecar and may be terminated after systemd/OpenRC has already requested a
+# graceful shutdown. Anything that merely has its CWD there (for example an
+# administrator shell) is never killed; the update aborts rather than moving
+# its working directory out from under it.
+quiesce_live_install_processes() {
+    local snapshot pid cwd exe attempt managed=1
+    for attempt in {1..8}; do
+        snapshot="$(live_install_processes)"
+        [[ -z "$snapshot" ]] && return 0
+        managed=1
+        while IFS='|' read -r pid cwd exe; do
+            [[ -n "$pid" ]] || continue
+            if [[ "$exe" == "$xui_folder/"* || "$exe" == "$xui_folder (deleted)"* ]]; then
+                kill -TERM "$pid" 2>/dev/null || true
+            else
+                echo -e "${red}Process ${pid} still has ${xui_folder} as its working directory (${exe:-unknown executable}); refusing to move the live tree.${plain}"
+                managed=0
+            fi
+        done <<< "$snapshot"
+        [[ "$managed" -eq 1 ]] || return 1
+        sleep 1
+    done
+
+    snapshot="$(live_install_processes)"
+    while IFS='|' read -r pid cwd exe; do
+        [[ -n "$pid" ]] || continue
+        if [[ "$exe" == "$xui_folder/"* || "$exe" == "$xui_folder (deleted)"* ]]; then
+            kill -KILL "$pid" 2>/dev/null || true
+        else
+            echo -e "${red}Process ${pid} still has ${xui_folder} as its working directory; refusing to move the live tree.${plain}"
+            return 1
+        fi
+    done <<< "$snapshot"
+    sleep 1
+    snapshot="$(live_install_processes)"
+    if [[ -n "$snapshot" ]]; then
+        echo -e "${red}Panel processes still reference ${xui_folder}; the installation was not moved.${plain}"
+        return 1
+    fi
+    return 0
+}
+
+wait_for_service_stop() {
+    local attempt
+    for attempt in {1..30}; do
+        if ! service_is_active; then
+            # quiesce performs its own bounded TERM/KILL wait and refuses
+            # unknown CWD holders immediately; do not keep looping once the
+            # service manager has confirmed the unit is inactive.
+            quiesce_live_install_processes
+            return $?
+        fi
+        sleep 1
+    done
+    echo -e "${red}x-ui did not fully stop and release ${xui_folder}; the installation was not replaced.${plain}"
+    return 1
+}
+
 service_stop_for_update() {
     if [[ "$release" == "alpine" ]]; then
-        rc-service x-ui stop >/dev/null 2>&1
+        if ! rc-service x-ui stop; then
+            echo -e "${red}Could not ask OpenRC to stop x-ui; the installation was not replaced.${plain}"
+            return 1
+        fi
     else
-        systemctl stop x-ui >/dev/null 2>&1
+        if ! systemctl stop x-ui; then
+            echo -e "${red}Could not ask systemd to stop x-ui; inspect: journalctl -u x-ui -n 100 --no-pager${plain}"
+            return 1
+        fi
     fi
+    wait_for_service_stop
 }
 
 service_start_after_update() {
     if [[ "$release" == "alpine" ]]; then
-        rc-service x-ui start >/dev/null 2>&1
+        if ! rc-service x-ui start; then
+            echo -e "${red}Could not ask OpenRC to start x-ui; inspect its service log before retrying.${plain}"
+            return 1
+        fi
     else
-        systemctl daemon-reload >/dev/null 2>&1 || return 1
-        systemctl start x-ui >/dev/null 2>&1
+        if ! systemctl daemon-reload; then
+            echo -e "${red}systemd could not reload unit definitions; inspect: systemctl status x-ui -l --no-pager${plain}"
+            return 1
+        fi
+        if ! systemctl start x-ui; then
+            echo -e "${red}Could not ask systemd to start x-ui; inspect: journalctl -u x-ui -n 100 --no-pager${plain}"
+            return 1
+        fi
     fi
 }
 
@@ -1393,7 +1858,10 @@ service_reload_after_update() {
     if [[ "$release" == "alpine" ]]; then
         return 0
     fi
-    systemctl daemon-reload >/dev/null 2>&1
+    if ! systemctl daemon-reload; then
+        echo -e "${red}systemd could not reload the staged x-ui unit; inspect: systemctl status x-ui -l --no-pager${plain}"
+        return 1
+    fi
 }
 
 restore_update_service() {
@@ -1417,22 +1885,26 @@ rollback_update() {
     echo -e "${red}Update failed; restoring the previous x-ui installation and service state.${plain}"
 
     if [[ "$update_commit_started" -eq 1 ]]; then
-        # Stop the candidate before moving it out of the live path. Never kill
-        # unrelated daemon processes: active VPN users must not be disconnected
-        # by rollback cleanup.
-        service_stop_for_update >/dev/null 2>&1 || true
+        # Never delete or rename the candidate while it can still be a process
+        # CWD. A failed stop is an explicit fail-closed condition: keep both
+        # trees and the maintenance barrier for operator recovery rather than
+        # recreating the deleted-CWD failure during rollback.
+        if ! service_stop_for_update; then
+            echo -e "${red}CRITICAL: candidate service did not release ${xui_folder}; rollback trees were retained and the accounting maintenance barrier remains active.${plain}"
+            return 1
+        fi
         if [[ -n "$update_backup_dir" && -d "$update_backup_dir" ]]; then
             if [[ -e "$xui_folder" || -L "$xui_folder" ]]; then
-                rm -rf "$xui_folder" || true
+                rm -rf "$xui_folder" || return 1
             fi
-            mv "$update_backup_dir" "$xui_folder" || true
+            mv "$update_backup_dir" "$xui_folder" || return 1
         fi
-        restore_update_service >/dev/null 2>&1 || true
+        restore_update_service || return 1
         if [[ -n "$update_wrapper_backup" && -e "$update_wrapper_backup" ]]; then
-            rm -f /usr/bin/x-ui
-            cp -a "$update_wrapper_backup" /usr/bin/x-ui || true
+            rm -f "$xui_command_path"
+            cp -a "$update_wrapper_backup" "$xui_command_path" || return 1
         elif [[ -n "$update_wrapper_backup" ]]; then
-            rm -f /usr/bin/x-ui
+            rm -f "$xui_command_path"
         fi
         if [[ "$update_db_snapshot_ready" -eq 1 ]]; then
             echo -e "${yellow}Restoring the pre-update database/migration state.${plain}"
@@ -1442,8 +1914,18 @@ rollback_update() {
             fi
         fi
         if [[ "$update_old_service_active" -eq 1 ]]; then
-            service_start_after_update >/dev/null 2>&1 || true
+            if ! service_start_after_update || ! verify_post_update_runtime; then
+                echo -e "${red}CRITICAL: restored service did not pass stable runtime verification; accounting maintenance remains active.${plain}"
+                return 1
+            fi
         fi
+    fi
+    # When the old service had intentionally been disabled, no panel worker can
+    # observe the replacement interval. Otherwise the barrier is cleared only
+    # after the restored API was proven stable above.
+    if ! end_update_maintenance; then
+        echo -e "${red}CRITICAL: could not clear the accounting maintenance marker after rollback.${plain}"
+        return 1
     fi
     update_transaction_active=0
     update_commit_started=0
@@ -1452,6 +1934,10 @@ rollback_update() {
 
 commit_update_transaction() {
     local parent service_path
+    [[ "$update_maintenance_active" -eq 1 ]] || {
+        echo -e "${red}Accounting maintenance barrier is not active; refusing to replace the live installation.${plain}"
+        return 1
+    }
     parent="$(dirname "$xui_folder")"
     update_backup_dir="${parent}/.x-ui-rollback.$$"
     [[ ! -e "$update_backup_dir" ]] || return 1
@@ -1471,8 +1957,8 @@ commit_update_transaction() {
     fi
 
     update_wrapper_backup="${update_stage_root}/old-wrapper"
-    if [[ -e /usr/bin/x-ui || -L /usr/bin/x-ui ]]; then
-        cp -a /usr/bin/x-ui "$update_wrapper_backup" || return 1
+    if [[ -e "$xui_command_path" || -L "$xui_command_path" ]]; then
+        cp -a "$xui_command_path" "$update_wrapper_backup" || return 1
     fi
 
     if service_is_active; then update_old_service_active=1; fi
@@ -1491,8 +1977,8 @@ commit_update_transaction() {
     if ! mv "$xui_folder" "$update_backup_dir"; then return 1; fi
     if ! mv "$update_stage_dir" "$xui_folder"; then return 1; fi
 
-    if ! install -m 0755 "$update_wrapper_stage" /usr/bin/x-ui; then return 1; fi
-    install -m 0755 "$update_wrapper_stage" /usr/bin/phoenix || true
+    if ! install -m 0755 "$update_wrapper_stage" "$xui_command_path"; then return 1; fi
+    install -m 0755 "$update_wrapper_stage" "$phoenix_command_path" || true
     rm -f "$service_path"
     if ! cp -a "$update_service_stage" "$service_path"; then return 1; fi
     if [[ "$release" == "alpine" ]]; then
@@ -1503,11 +1989,12 @@ commit_update_transaction() {
         chown root:root "$service_path" 2>/dev/null || true
         chmod 0644 "$service_path" || return 1
         service_reload_after_update || return 1
-        if [[ "$update_old_service_enabled" -eq 1 ]]; then
-            systemctl enable x-ui >/dev/null 2>&1 || return 1
-        else
-            systemctl disable x-ui >/dev/null 2>&1 || return 1
-        fi
+
+        # The enablement symlink points at this stable unit path, not the
+        # replaceable panel tree, so it survives the atomic unit replacement.
+        # Do not call `systemctl disable` for an intentionally disabled unit:
+        # systemd versions differ on whether that no-op is an error, which
+        # must not turn a valid replacement into a rollback.
     fi
 
     # Do not start the candidate here. Migration and post-update settings are
@@ -1517,6 +2004,10 @@ commit_update_transaction() {
 }
 
 finalize_update_transaction() {
+    # The candidate is still rollbackable until this succeeds. Do not announce
+    # success while the maintenance barrier remains in place, because that
+    # would leave accounting paused after an apparently successful update.
+    end_update_maintenance || return 1
     rm -rf "$update_backup_dir"
     update_backup_dir=""
     update_transaction_active=0
@@ -1543,22 +2034,34 @@ update_x-ui() {
     echo -e "${green}Current x-ui version: ${current_xui_version:-unknown}${plain}"
     echo -e "${green}Preparing a transactional x-ui update; the live installation will remain untouched until validation completes.${plain}"
 
-    tag_version=$(${curl_bin} -Ls "https://api.github.com/repos/${PHOENIX_REPO}/releases?per_page=10" 2>/dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+    tag_version="${PHOENIX_TAG:-}"
+    if [[ -z "$tag_version" ]]; then
+        tag_version=$(${curl_bin} -Ls "https://api.github.com/repos/${PHOENIX_REPO}/releases?per_page=10" 2>/dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+    fi
     if [[ -z "$tag_version" ]]; then
         echo -e "${yellow}Trying to fetch version with IPv4...${plain}"
         tag_version=$(${curl_bin} -4 -Ls "https://api.github.com/repos/${PHOENIX_REPO}/releases?per_page=10" 2>/dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
     fi
     [[ -n "$tag_version" ]] || _fail "ERROR: Failed to fetch x-ui version; the existing installation was not touched."
+    if ! valid_phoenix_release_tag "$tag_version"; then
+        _fail "ERROR: Refusing invalid PHOENIX release tag; the existing installation was not touched."
+    fi
     echo -e "Got x-ui latest version: ${tag_version}; staging the installation..."
 
     # From this point every failure cleans only temporary files, or restores the
     # old directory/service/wrapper after the single atomic commit point.
+    if ! acquire_update_lock; then
+        _fail "ERROR: Could not acquire the x-ui update lock; the existing installation was not touched."
+    fi
     update_transaction_active=1
     trap 'rollback_update' EXIT
 
     stage_latest_xray
     if ! stage_update_assets; then
         _fail "ERROR: Failed to stage x-ui ${tag_version}; the existing installation was not touched."
+    fi
+    if ! begin_update_maintenance; then
+        _fail "ERROR: Could not establish the accounting maintenance barrier; the existing installation was not touched."
     fi
     echo -e "${green}Validated panel archive and latest Xray-core ${xray_update_version}; committing the staged installation...${plain}"
 
@@ -1580,17 +2083,30 @@ update_x-ui() {
     fi
     update_defer_service_start=0
 
-    if ! service_start_after_update || ! service_is_active; then
-        _fail "ERROR: x-ui failed its post-configuration health check; rollback completed."
+    if ! service_start_after_update || ! verify_post_update_runtime; then
+        _fail "ERROR: x-ui failed its post-update runtime verification; rollback completed."
     fi
-    finalize_update_transaction
+    if ! finalize_update_transaction; then
+        _fail "ERROR: x-ui passed runtime verification but could not finalize accounting maintenance safely; rollback completed."
+    fi
 
     echo -e "${green}x-ui ${tag_version} and Xray-core ${xray_update_version} update finished; it is running now.${plain}"
     echo -e "${green}The prior installation was retained until the new service passed its health check, then removed.${plain}"
 }
 
+# Runtime harnesses source the functions above with this opt-in guard; production
+# execution always enters the transactional updater below.
+if [[ "${PHOENIX_UPDATE_TEST_LIB:-0}" == "1" ]]; then
+    return 0 2>/dev/null || exit 0
+fi
+
 echo -e "${green}Running...${plain}"
-install_base
+if ! install_base; then
+    _fail "ERROR: failed to refresh package metadata or install the base runtime prerequisites."
+fi
+if ! verify_runtime_prerequisites; then
+    _fail "ERROR: runtime prerequisite check failed; the installation was not touched."
+fi
 if ! install_pppvpn; then
     _fail "ERROR: SSTP/PPTP dependency setup failed. Fix the prerequisite above and rerun the update."
 fi

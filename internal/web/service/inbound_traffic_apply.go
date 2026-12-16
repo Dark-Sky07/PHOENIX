@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"strings"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
@@ -83,6 +82,10 @@ func (s *InboundService) applyTrafficMutationBatch(b *trafficMutationBatch) bool
 	needRestart := false
 	for i := range b.remotePlans {
 		plan := &b.remotePlans[i]
+		if isNativeProtocol(plan.oldInbound.Protocol) || isNativeProtocol(plan.newInbound.Protocol) {
+			// NativeSidecarJob reconciles the committed desired state locally.
+			continue
+		}
 		rt, err := s.runtimeFor(&plan.newInbound)
 		if err == nil {
 			err = rt.UpdateInbound(context.Background(), &plan.oldInbound, &plan.newInbound)
@@ -94,16 +97,24 @@ func (s *InboundService) applyTrafficMutationBatch(b *trafficMutationBatch) bool
 	}
 	for i := range b.localPlans {
 		plan := &b.localPlans[i]
+		if isNativeProtocol(plan.inbound.Protocol) {
+			// NativeSidecarJob observes the committed client/inbound transition.
+			continue
+		}
 		if plan.inbound.Protocol == model.MTProto {
 			s.applyLocalMtproto(plan.inbound.Id)
 			continue
 		}
 		if plan.inbound.Protocol == model.AmneziaWG {
-			s.applyLocalAmneziaWG(plan.inbound.Id)
+			if s.applyLocalAmneziaWG(plan.inbound.Id) != nil {
+				needRestart = true
+			}
 			continue
 		}
 		if plan.inbound.Protocol == model.TUIC {
-			s.applyLocalTuic(plan.inbound.Id)
+			if s.applyLocalTuic(plan.inbound.Id) != nil {
+				needRestart = true
+			}
 			continue
 		}
 		rt, err := s.runtimeFor(&plan.inbound)
@@ -113,9 +124,6 @@ func (s *InboundService) applyTrafficMutationBatch(b *trafficMutationBatch) bool
 				err = rt.AddUser(context.Background(), &plan.inbound, plan.client)
 			case trafficRemoveUser:
 				err = rt.RemoveUser(context.Background(), &plan.inbound, plan.email)
-				if err != nil && strings.Contains(err.Error(), "not found") {
-					err = nil
-				}
 			case trafficDisableInbound:
 				err = rt.DelInbound(context.Background(), &plan.inbound)
 				if xray.IsMissingHandlerErr(err) {

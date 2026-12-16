@@ -400,9 +400,12 @@ func (s *WarpService) doWarpRequest(req *http.Request) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > maxResponseSize {
+		return nil, common.NewError("WARP API response exceeds 10 MiB limit")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if msg := parseWarpError(body); msg != "" {

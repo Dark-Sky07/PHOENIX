@@ -78,7 +78,10 @@ export function canEnableSniffing(values: { protocol: string }): boolean {
     values.protocol !== 'sstp' &&
     values.protocol !== 'pptp' &&
     values.protocol !== 'amneziawg' &&
-    values.protocol !== 'tuic'
+    values.protocol !== 'tuic' &&
+    values.protocol !== 'anytls' &&
+    values.protocol !== 'naive' &&
+    values.protocol !== 'shadowtls'
   );
 }
 

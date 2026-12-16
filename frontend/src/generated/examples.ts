@@ -164,6 +164,9 @@ export const EXAMPLES: Record<string, unknown> = {
     "externalTrafficInformEnable": false,
     "externalTrafficInformURI": "",
     "hasApiToken": false,
+    "hasCloudBackupAccessKey": false,
+    "hasCloudBackupEndpointSecret": false,
+    "hasCloudBackupSecretKey": false,
     "hasDiscordBotToken": false,
     "hasDiscordWebhookURL": false,
     "hasLdapPassword": false,
@@ -314,6 +317,9 @@ export const EXAMPLES: Record<string, unknown> = {
     "name": "central-panel-a",
     "prefix": "a1b2c3d4",
     "scope": "read",
+    "scopes": [
+      "clients:read"
+    ],
     "token": "new-token-string"
   },
   "Client": {
@@ -547,6 +553,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "transitive": false,
     "updatedAt": 1700000000,
     "uptimeSecs": 86400,
+    "verifiedGlobalPush": false,
     "xrayError": "",
     "xrayState": "",
     "xrayVersion": "25.10.31"
