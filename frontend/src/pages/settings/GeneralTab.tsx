@@ -255,10 +255,22 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
   async function runCloudBackupNow() {
     setCloudBackingUp(true);
     try {
-      await HttpUtil.post('/panel/api/setting/update', allSetting, { silent: true });
-      const msg = await HttpUtil.post('/panel/api/setting/cloudBackup/run', {}) as ApiMsg<{ key?: string }>;
+      // Run against this unsaved draft. The server overlays blank redacted
+      // credentials from the persisted configuration for the same provider.
+      const msg = await HttpUtil.post('/panel/api/setting/cloudBackup/run', {
+        cloudBackupProvider: allSetting.cloudBackupProvider,
+        cloudBackupEndpoint: allSetting.cloudBackupEndpoint,
+        cloudBackupRegion: allSetting.cloudBackupRegion,
+        cloudBackupBucket: allSetting.cloudBackupBucket,
+        cloudBackupPrefix: allSetting.cloudBackupPrefix,
+        cloudBackupAccessKey: allSetting.cloudBackupAccessKey,
+        cloudBackupSecretKey: allSetting.cloudBackupSecretKey,
+        cloudBackupRetention: allSetting.cloudBackupRetention,
+      }, { silent: true }) as ApiMsg<{ key?: string }>;
       if (msg?.success) {
         messageApi.success(`${t('pages.settings.cloudBackupSuccess', 'Cloud backup uploaded')}: ${msg.obj?.key || ''}`);
+      } else {
+        messageApi.error(msg?.msg || t('somethingWentWrong'));
       }
     } finally {
       setCloudBackingUp(false);
@@ -417,7 +429,11 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
     [],
   );
 
-  const activeCloudProvider = (allSetting.cloudBackupProvider || 's3').toLowerCase();
+  const rawCloudProvider = (allSetting.cloudBackupProvider || 's3').toLowerCase();
+  const activeCloudProvider = ['gdrive', 'google_drive', 'googledrive'].includes(rawCloudProvider) ? 'gdrive' : rawCloudProvider;
+  const cloudCredentialHint = (configured: boolean) => configured
+    ? t('pages.settings.cloudBackupCredentialConfigured', 'A credential is configured. Leave this field empty to keep it, or enter a replacement.')
+    : undefined;
   const panelRestartSchedule = allSetting.panelAutoRestartCron || PANEL_RESTART_CUSTOM_DEFAULT;
   const panelRestartIsPreset = PANEL_RESTART_PRESETS.includes(panelRestartSchedule);
 
@@ -670,7 +686,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
               title={t('pages.settings.panelAutoRestartSchedule')}
               description={t('pages.settings.panelAutoRestartScheduleDesc')}
             >
-              <Space direction="vertical" size="small" style={{ width: '100%' }}>
+              <Space orientation="vertical" size="small" style={{ width: '100%' }}>
                 <Select
                   value={panelRestartIsPreset && !panelRestartCustomSelected ? panelRestartSchedule : 'custom'}
                   style={{ width: '100%' }}
@@ -835,7 +851,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
                   type="info"
                   showIcon
                   style={{ margin: '8px 0 12px' }}
-                  message={t(
+                  title={t(
                     'pages.settings.cloudBackupGdriveGuide',
                     'Google Drive Setup: (Method 1 - Recommended) Create a Google Cloud Service Account, enable Google Drive API, share your target Google Drive folder with the service account email, and paste the full JSON key below. (Method 2) Paste your OAuth2 Refresh Token below and enter your OAuth2 Client ID & Client Secret.',
                   )}
@@ -854,19 +870,19 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
                 <SettingListItem
                   paddings="small"
                   title={t('pages.settings.cloudBackupGdriveCredentials', 'Service Account JSON or OAuth2 Refresh Token')}
-                  description={t('pages.settings.cloudBackupGdriveCredentialsDesc', 'Paste the complete Google Cloud service_account JSON key file, or an OAuth2 Refresh Token (1//0g...).')}
+                  description={cloudCredentialHint(allSetting.hasCloudBackupSecretKey) || t('pages.settings.cloudBackupGdriveCredentialsDesc', 'Paste the complete Google Cloud service_account JSON key file, or an OAuth2 Refresh Token (1//0g...).')}
                 >
                   <Input.TextArea
                     rows={4}
                     value={allSetting.cloudBackupSecretKey}
-                    placeholder={'{\n  "type": "service_account",\n  "client_email": "...",\n  "private_key": "-----BEGIN PRIVATE KEY-----..."\n}'}
+                    placeholder={'{\n  "type": "service_account",\n  "client_email": "...",\n  "private_key": "<PEM private key>"\n}'}
                     onChange={(e) => updateSetting({ cloudBackupSecretKey: e.target.value })}
                   />
                 </SettingListItem>
                 <SettingListItem
                   paddings="small"
                   title={t('pages.settings.cloudBackupGdriveClientId', 'OAuth2 Client ID (Optional)')}
-                  description={t('pages.settings.cloudBackupGdriveClientIdDesc', 'Required only when using an OAuth2 Refresh Token instead of a Service Account JSON key.')}
+                  description={cloudCredentialHint(allSetting.hasCloudBackupAccessKey) || t('pages.settings.cloudBackupGdriveClientIdDesc', 'Required only when using an OAuth2 Refresh Token instead of a Service Account JSON key.')}
                 >
                   <Input
                     value={allSetting.cloudBackupAccessKey}
@@ -877,7 +893,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
                 <SettingListItem
                   paddings="small"
                   title={t('pages.settings.cloudBackupGdriveClientSecret', 'OAuth2 Client Secret (Optional)')}
-                  description={t('pages.settings.cloudBackupGdriveClientSecretDesc', 'Required only when using an OAuth2 Refresh Token instead of a Service Account JSON key.')}
+                  description={cloudCredentialHint(allSetting.hasCloudBackupEndpointSecret) || t('pages.settings.cloudBackupGdriveClientSecretDesc', 'Required only when using an OAuth2 Refresh Token instead of a Service Account JSON key.')}
                 >
                   <Input.Password
                     value={allSetting.cloudBackupEndpoint}
@@ -924,6 +940,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
                   title={activeCloudProvider === 'webdav'
                     ? t('pages.settings.cloudBackupWebdavUser', 'WebDAV Username')
                     : t('pages.settings.cloudBackupAccessKey', 'S3 Access Key ID')}
+                  description={cloudCredentialHint(allSetting.hasCloudBackupAccessKey)}
                 >
                   <Input
                     value={allSetting.cloudBackupAccessKey}
@@ -935,6 +952,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
                   title={activeCloudProvider === 'webdav'
                     ? t('pages.settings.cloudBackupWebdavPass', 'WebDAV Password')
                     : t('pages.settings.cloudBackupSecretKey', 'S3 Secret Access Key')}
+                  description={cloudCredentialHint(allSetting.hasCloudBackupSecretKey)}
                 >
                   <Input.Password
                     value={allSetting.cloudBackupSecretKey}

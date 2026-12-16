@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
+	"strings"
 
 	"github.com/Dark-Sky07/phoenix/internal/web/session"
 
@@ -24,6 +25,34 @@ func SecurityHeadersMiddleware(directHTTPS bool) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// MaxRequestBodyBytes bounds ordinary JSON/form request parsing. A database
+// restore has a dedicated 512 MiB limit in its controller and is the only
+// intentionally large request path.
+const MaxRequestBodyBytes int64 = 16 << 20
+
+// RequestBodyLimitMiddleware caps request bodies before Gin binders allocate
+// them. This protects both public endpoints and authenticated panel APIs from
+// oversized JSON or form requests; MaxBytesReader also covers chunked bodies
+// whose Content-Length cannot be checked up front.
+func RequestBodyLimitMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Body == nil || isLargeDatabaseImport(c.Request.URL.Path) {
+			c.Next()
+			return
+		}
+		if c.Request.ContentLength > MaxRequestBodyBytes {
+			c.AbortWithStatus(http.StatusRequestEntityTooLarge)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxRequestBodyBytes)
+		c.Next()
+	}
+}
+
+func isLargeDatabaseImport(path string) bool {
+	return strings.HasSuffix(path, "/panel/api/server/importDB")
 }
 
 func newCSPNonce() string {

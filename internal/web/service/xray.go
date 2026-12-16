@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/amneziawg"
 	"github.com/Dark-Sky07/phoenix/internal/amneziawgnet"
 	"github.com/Dark-Sky07/phoenix/internal/config"
+	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
 	"github.com/Dark-Sky07/phoenix/internal/tuic"
@@ -20,15 +23,60 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/xray"
 
 	"go.uber.org/atomic"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
-	p                 *xray.Process
-	lock              sync.Mutex
-	isNeedXrayRestart atomic.Bool // Indicates that restart was requested for Xray
-	isManuallyStopped atomic.Bool // Indicates that Xray was stopped manually from the panel
-	result            string
+	p                          *xray.Process
+	lock                       sync.Mutex
+	isNeedXrayRestart          atomic.Bool // Indicates that restart was requested for Xray
+	isManuallyStopped          atomic.Bool // Indicates that Xray was stopped manually from the panel
+	xrayCounterIncidentPending atomic.Bool // Local in-memory barrier until persistence succeeds.
+	xrayCoreExitPending        atomic.Bool // An unexpected core exit is not yet durable in the database.
+	xrayAPIOutagePending       atomic.Bool // An unreachable local API is not yet durable in the database.
+	result                     string
+	// One baseline per panel process, shared by every XrayService instance.
+	// The state is protected by lock, which also protects process changes.
+	trafficState xrayTrafficState
 )
+
+// Reaped cores are registered before the watcher waits for the process lock.
+// Quota/removal checks can therefore fail closed while that lock is busy.
+var pendingXrayExitObservations = struct {
+	sync.Mutex
+	processes map[*xray.Process]struct{}
+}{processes: make(map[*xray.Process]struct{})}
+
+func rememberXrayExitObservation(process *xray.Process) {
+	pendingXrayExitObservations.Lock()
+	pendingXrayExitObservations.processes[process] = struct{}{}
+	pendingXrayExitObservations.Unlock()
+}
+
+func hasPendingXrayExitObservation() bool {
+	pendingXrayExitObservations.Lock()
+	defer pendingXrayExitObservations.Unlock()
+	return len(pendingXrayExitObservations.processes) > 0
+}
+
+type xrayTrafficState struct {
+	api                    xray.XrayAPI
+	process                *xray.Process
+	pendingCounterDecrease *xray.UserTrafficCounterDecrease
+	pendingCounterMissing  *xray.UserTrafficCounterMissing
+}
+
+// observeProcess is called under lock. The only assignment to p starts a new
+// managed core; it never attaches to an existing process, so its counters begin
+// at zero. Sharing this state prevents a replacement job from counting the
+// same core's cumulative counters twice.
+func (t *xrayTrafficState) observeProcess(current *xray.Process) {
+	if t.process != current {
+		t.api.ResetTrafficBaseline(true)
+		t.process = current
+	}
+}
 
 // XrayService provides business logic for Xray process management.
 // It handles starting, stopping, restarting Xray, and managing its configuration.
@@ -41,6 +89,19 @@ type XrayService struct {
 // IsXrayRunning checks if the Xray process is currently running.
 func (s *XrayService) IsXrayRunning() bool {
 	return p != nil && p.IsRunning()
+}
+
+// XrayStartedAt returns the current managed-core epoch. A process can be alive
+// while it is still loading a large generated configuration and has not bound
+// its API listener yet; health monitoring uses this timestamp to avoid treating
+// that normal startup interval as an API outage.
+func (s *XrayService) XrayStartedAt() time.Time {
+	lock.Lock()
+	defer lock.Unlock()
+	if p == nil || !p.IsRunning() {
+		return time.Time{}
+	}
+	return p.StartedAt()
 }
 
 // XrayProcess returns the current Xray process instance (may be nil when Xray
@@ -123,7 +184,17 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	xrayConfig.API = ensureAPIServices(xrayConfig.API)
 	xrayConfig.Policy = ensureStatsPolicy(xrayConfig.Policy)
 
-	_, _, _ = s.inboundService.AddTraffic(nil, nil)
+	// Config generation runs on Xray startup and restart as well as ordinary
+	// admin reads. During a transactional panel replacement the updater keeps a
+	// durable marker until the replacement runtime is stable; traffic counters
+	// are intentionally unavailable in that interval. Do not turn this read-like
+	// path into renewal, expiry, or quota enforcement while that marker exists:
+	// doing so can persistently disable otherwise valid users before the first
+	// safe traffic poll. The configuration still reflects the existing durable
+	// enable state and is therefore safe to generate for the replacement core.
+	if !UpdateMaintenanceActive() {
+		_, _, _ = s.inboundService.AddTraffic(nil, nil)
+	}
 
 	inbounds, err := s.inboundService.GetAllInbounds()
 	if err != nil {
@@ -136,7 +207,8 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		if inbound.NodeID != nil {
 			continue
 		}
-		if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG || inbound.Protocol == model.TUIC {
+		if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG || inbound.Protocol == model.TUIC ||
+			inbound.Protocol == model.AnyTLS || inbound.Protocol == model.Naive || inbound.Protocol == model.ShadowTLS {
 			continue
 		}
 		// OpenVPN, L2TP/IPsec, SSTP, and PPTP use host daemons that own
@@ -917,26 +989,82 @@ func resolveXrayLogPaths(logCfg json_util.RawMessage) json_util.RawMessage {
 
 // GetXrayTraffic fetches the current traffic statistics from the running Xray process.
 func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, error) {
-	if !s.IsXrayRunning() {
+	// The process lock serializes polls across all service instances, as well
+	// as process replacement. The dedicated API shares its baseline globally.
+	lock.Lock()
+	defer lock.Unlock()
+	// Do not poll again or discard the evidence on a core replacement while
+	// an earlier incident could not be written to the database.
+	if trafficState.pendingCounterDecrease != nil {
+		return nil, nil, trafficState.persistPendingCounterDecrease(database.GetDB())
+	}
+	if trafficState.pendingCounterMissing != nil {
+		return nil, nil, trafficState.persistPendingCounterMissing(database.GetDB())
+	}
+	current := p
+	if current == nil || !current.IsRunning() {
 		err := errors.New("xray is not running")
 		logger.Debug("Attempted to fetch Xray traffic, but Xray is not running:", err)
 		return nil, nil, err
 	}
-	apiPort := p.GetAPIPort()
-	if err := s.xrayAPI.Init(apiPort); err != nil {
+	trafficState.observeProcess(current)
+	db := database.GetDB()
+	// A marker from an older managed core used to block every later poll after
+	// a panel/server restart. On a local SQLite panel we can safely take a new
+	// no-charge baseline from the replacement core, archive the older evidence,
+	// and resume forward-only accounting. Shared PostgreSQL deployments retain
+	// the explicit reconciliation barrier because this process cannot identify
+	// evidence written by another panel.
+	present, recoveryEligible, recoveryErr := localXrayCounterIncidentRecoveryEligible(db, current.StartedAt())
+	if recoveryErr != nil {
+		return nil, nil, recoveryErr
+	}
+	if present && !recoveryEligible {
+		if err := checkLocalXrayCounterIncidents(db); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := trafficState.api.Init(current.GetAPIPort()); err != nil {
 		logger.Debug("Failed to initialize Xray API:", err)
 		return nil, nil, err
 	}
-	defer s.xrayAPI.Close()
-
-	traffic, clientTraffic, err := s.xrayAPI.GetTraffic()
+	defer trafficState.api.Close()
+	if recoveryEligible {
+		// Do not charge the current cumulative counter values to the period
+		// before the replacement core was observed. The archived marker keeps
+		// that unknown interval auditable; the next poll starts fresh.
+		trafficState.api.ResetTrafficBaseline(false)
+		if _, _, err := trafficState.api.GetTraffic(); err != nil {
+			return nil, nil, fmt.Errorf("establish Xray recovery baseline: %w", err)
+		}
+		_, recovered, backupDir, recoveryErr := recoverLocalXrayCounterIncidentsAfterRestart(db, current.StartedAt())
+		if recoveryErr != nil {
+			return nil, nil, recoveryErr
+		}
+		if !recovered {
+			return nil, nil, errors.New("local Xray accounting evidence changed during restart recovery")
+		}
+		logger.Warning("archived local Xray accounting evidence after a fresh restart baseline:", backupDir)
+		return nil, nil, nil
+	}
+	traffic, clientTraffic, err := trafficState.api.GetTraffic()
 	if err != nil {
+		var decrease *xray.UserTrafficCounterDecrease
+		if errors.As(err, &decrease) {
+			trafficState.pendingCounterDecrease = decrease
+			xrayCounterIncidentPending.Store(true)
+			return nil, nil, trafficState.persistPendingCounterDecrease(database.GetDB())
+		}
+		var missing *xray.UserTrafficCounterMissing
+		if errors.As(err, &missing) {
+			trafficState.pendingCounterMissing = missing
+			xrayCounterIncidentPending.Store(true)
+			return nil, nil, trafficState.persistPendingCounterMissing(database.GetDB())
+		}
 		logger.Debug("Failed to fetch Xray traffic:", err)
 		return nil, nil, err
 	}
-	// OpenVPN/L2TP relay listeners carry traffic the daemons already account
-	// for; drop the core's copy so nothing is counted twice.
-	traffic = dropDaemonRelayTraffic(p.GetConfig(), traffic)
+	traffic = dropDaemonRelayTraffic(current.GetConfig(), traffic)
 	return traffic, clientTraffic, nil
 }
 
@@ -1059,7 +1187,16 @@ func (s *XrayService) RestartXray(isForce bool) error {
 	logger.Debug("restart Xray, force:", isForce)
 	// Evaluate the relay crash-loop guard before the config is regenerated so
 	// a suspension decided here already shapes this very config.
-	crashed := p != nil && !p.IsRunning() && !isManuallyStopped.Load()
+	wasManuallyStopped := isManuallyStopped.Load()
+	crashed := p != nil && !p.IsRunning() && !wasManuallyStopped
+	if crashed {
+		// The dead core can no longer provide its final counters. Keep a
+		// durable uncertainty marker rather than assuming its last poll was
+		// complete. No traffic quantity is inferred from the exit.
+		if err := recordUnexpectedXrayExit(database.GetDB()); err != nil {
+			return err
+		}
+	}
 	noteDaemonRelayCrash(isForce, crashed)
 	isManuallyStopped.Store(false)
 
@@ -1078,18 +1215,65 @@ func (s *XrayService) RestartXray(isForce bool) error {
 			logger.Info("Xray config changes applied through the core API, no restart needed")
 			return nil
 		}
-		p.Stop()
+		if stopErr := p.Stop(); stopErr != nil {
+			// A failed stop leaves the core's final accounting uncertain even
+			// when it still reports running.
+			if !wasManuallyStopped {
+				if markErr := recordUnexpectedXrayExit(database.GetDB()); markErr != nil {
+					return fmt.Errorf("stop Xray: %v; record exit: %w", stopErr, markErr)
+				}
+			}
+			return fmt.Errorf("stop Xray before restart: %w", stopErr)
+		}
+	} else if p != nil && !crashed && !wasManuallyStopped {
+		// Config generation may have outlived a core that was running at
+		// the first check. Preserve the uncertainty before replacing it.
+		if err := recordUnexpectedXrayExit(database.GetDB()); err != nil {
+			return err
+		}
 	}
 
 	p = xray.NewProcess(xrayConfig)
+	started := p
+	started.SetOnUnexpectedExit(func() { rememberXrayExitObservation(started) })
 	result = ""
 	s.xrayAPI.StatsLastValues = nil
 	err = p.Start()
 	if err != nil {
 		return err
 	}
+	go watchManagedXrayExit(started, started.Done())
 
 	return nil
+}
+
+// watchManagedXrayExit notices a reaped managed core without waiting for the
+// periodic watchdog. Stop/replacement is serialized with this check and must
+// not be misclassified. A marker write failure leaves the in-memory barrier;
+// the watchdog and restart path retry persistence.
+func watchManagedXrayExit(started *xray.Process, done <-chan struct{}) {
+	<-done
+	defer func() {
+		pendingXrayExitObservations.Lock()
+		delete(pendingXrayExitObservations.processes, started)
+		pendingXrayExitObservations.Unlock()
+	}()
+	if started.WasStoppedIntentionally() {
+		return
+	}
+	// The process wait callback normally registered this before Done closed;
+	// this also covers callers that do not install a callback.
+	rememberXrayExitObservation(started)
+	lock.Lock()
+	defer lock.Unlock()
+	if p != started || started.WasStoppedIntentionally() {
+		return
+	}
+	// A manual-stop flag set after this core already exited does not prove
+	// that its exit was intentional; rely on the process's own stop flag.
+	if err := recordUnexpectedXrayExit(database.GetDB()); err != nil {
+		logger.Error("Record unexpected Xray exit failed:", err)
+	}
 }
 
 // tryHotApply attempts to reconcile the running Xray instance with newCfg
@@ -1202,11 +1386,26 @@ func addOutboundReconciling(api *xray.XrayAPI, outbound []byte) error {
 func (s *XrayService) StopXray() error {
 	lock.Lock()
 	defer lock.Unlock()
-	isManuallyStopped.Store(true)
+	wasManuallyStopped := isManuallyStopped.Load()
 	logger.Debug("Attempting to stop Xray...")
 	if s.IsXrayRunning() {
-		return p.Stop()
+		isManuallyStopped.Store(true)
+		err := p.Stop()
+		if err != nil && !wasManuallyStopped {
+			if markErr := recordUnexpectedXrayExit(database.GetDB()); markErr != nil {
+				return fmt.Errorf("stop Xray: %v; record exit: %w", err, markErr)
+			}
+		}
+		return err
 	}
+	// A stop request after an unexpected exit must not suppress the watcher
+	// or let a subsequent restart erase the unresolved accounting interval.
+	if p != nil && !wasManuallyStopped {
+		if err := recordUnexpectedXrayExit(database.GetDB()); err != nil {
+			return err
+		}
+	}
+	isManuallyStopped.Store(true)
 	return errors.New("xray is not running")
 }
 
@@ -1227,12 +1426,223 @@ func (s *XrayService) GetXrayAPIPort() int {
 	return p.GetAPIPort()
 }
 
+// checkXrayAPIWhileLocked probes the managed process with a dedicated API
+// client. It must be called while lock is held so a process replacement cannot
+// make a successful response look like proof for a different core.
+func checkXrayAPIWhileLocked(ctx context.Context, current *xray.Process) error {
+	if current == nil || !current.IsRunning() {
+		return errors.New("xray is not running")
+	}
+	port := current.GetAPIPort()
+	if port <= 0 {
+		return errors.New("xray API port is unavailable")
+	}
+	api := xray.XrayAPI{}
+	if err := api.Init(port); err != nil {
+		return err
+	}
+	defer api.Close()
+	return api.HealthCheck(ctx)
+}
+
+// CheckXrayAPI verifies that the live core answers a bounded, read-only API
+// request. It does not poll counters and therefore never changes accounting
+// baselines. The watchdog uses this to detect the "process exists but API port
+// is refusing connections" failure mode.
+func (s *XrayService) CheckXrayAPI(ctx context.Context) error {
+	lock.Lock()
+	defer lock.Unlock()
+	return checkXrayAPIWhileLocked(ctx, p)
+}
+
+// RecordUnreachableXrayAPI confirms an API outage while holding the process
+// lock, then persists an uncertainty marker before the watchdog restarts the
+// core. A response that recovers between watchdog ticks is deliberately not
+// marked. The caller may only restart after this returns recorded=true.
+func (s *XrayService) RecordUnreachableXrayAPI() (recorded bool, err error) {
+	lock.Lock()
+	defer lock.Unlock()
+	if p == nil || !p.IsRunning() || isManuallyStopped.Load() {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := checkXrayAPIWhileLocked(ctx, p); err == nil {
+		return false, nil
+	}
+	if err := recordUnreachableXrayAPI(database.GetDB()); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // IsNeedRestartAndSetFalse checks if restart is needed and resets the flag to false.
 func (s *XrayService) IsNeedRestartAndSetFalse() bool {
 	return isNeedXrayRestart.CompareAndSwap(true, false)
 }
 
+// ObserveUnexpectedXrayExit lets the watchdog persist the uncertainty marker
+// on its first observation, rather than waiting for its restart threshold.
+// A nil process means the panel has not yet started a managed core; preserve
+// the watchdog's existing startup behavior without inventing an exit.
+func (s *XrayService) ObserveUnexpectedXrayExit() (bool, error) {
+	lock.Lock()
+	defer lock.Unlock()
+	if isManuallyStopped.Load() || (p != nil && p.IsRunning()) {
+		return false, nil
+	}
+	if p == nil {
+		return true, nil
+	}
+	if err := recordUnexpectedXrayExit(database.GetDB()); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
 // DidXrayCrash checks if Xray crashed by verifying it's not running and wasn't manually stopped.
 func (s *XrayService) DidXrayCrash() bool {
 	return !s.IsXrayRunning() && !isManuallyStopped.Load()
+}
+
+// persistPendingCounterDecrease runs under the process lock. Keep the original
+// observation until the database confirms it is durable; never replace it with
+// a later, possibly higher reading. A process crash can still lose this memory.
+func (t *xrayTrafficState) persistPendingCounterDecrease(db *gorm.DB) error {
+	decrease := t.pendingCounterDecrease
+	if decrease == nil {
+		return nil
+	}
+	diskErr := storeCounterIncidentFallback(localXrayIncidentEvidence(decrease))
+	if err := recordLocalXrayCounterIncident(db, decrease); err != nil {
+		if diskErr != nil {
+			return fmt.Errorf("%w; database incident write failed: %v; fallback failed: %v", decrease, err, diskErr)
+		}
+		return fmt.Errorf("%w; database incident write failed: %v; fallback retained for manual review", decrease, err)
+	}
+	t.pendingCounterDecrease = nil
+	if t == &trafficState {
+		xrayCounterIncidentPending.Store(false)
+	}
+	if diskErr != nil {
+		return fmt.Errorf("%w; fallback failed: %v; database incident retained", decrease, diskErr)
+	}
+	return decrease
+}
+
+// A missing counter has no observed value. Direction distinguishes this from
+// an actual zero; fields named Observed* are not evidence for missing values.
+func (t *xrayTrafficState) persistPendingCounterMissing(db *gorm.DB) error {
+	missing := t.pendingCounterMissing
+	if missing == nil {
+		return nil
+	}
+	if transferEmailKey(missing.Email) == "" || missing.Previous < 0 || (missing.Direction != "uplink" && missing.Direction != "downlink") {
+		return fmt.Errorf("%w; invalid missing Xray counter evidence", missing)
+	}
+	incident := model.ResellerNodeCounterIncident{NodeId: 0, Email: transferEmailKey(missing.Email), Direction: "missing-" + missing.Direction}
+	if missing.Direction == "uplink" {
+		incident.PreviousUp = missing.Previous
+	} else {
+		incident.PreviousDown = missing.Previous
+	}
+	diskErr := storeCounterIncidentFallback(incident)
+	if db == nil {
+		return fmt.Errorf("%w; database unavailable; fallback error: %v", missing, diskErr)
+	}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&incident).Error; err != nil {
+		return fmt.Errorf("%w; database incident write failed: %v; fallback error: %v", missing, err, diskErr)
+	}
+	t.pendingCounterMissing = nil
+	if t == &trafficState {
+		xrayCounterIncidentPending.Store(false)
+	}
+	if diskErr != nil {
+		return fmt.Errorf("%w; fallback failed: %v; database incident retained", missing, diskErr)
+	}
+	return missing
+}
+
+// These markers persist until evidence-based reconciliation. An unobserved
+// direction is not zero usage: Direction identifies the only measured pair.
+func recordLocalXrayCounterIncident(db *gorm.DB, decrease *xray.UserTrafficCounterDecrease) error {
+	if db == nil || decrease == nil || transferEmailKey(decrease.Email) == "" || decrease.Previous < 0 || decrease.Observed < 0 || decrease.Observed >= decrease.Previous {
+		return errors.New("invalid local Xray counter incident")
+	}
+	incident := localXrayIncidentEvidence(decrease)
+	switch decrease.Direction {
+	case "uplink":
+		incident.PreviousUp, incident.ObservedUp = decrease.Previous, decrease.Observed
+	case "downlink":
+		incident.PreviousDown, incident.ObservedDown = decrease.Previous, decrease.Observed
+	default:
+		return errors.New("invalid local Xray counter direction")
+	}
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&incident).Error
+}
+
+func localXrayIncidentEvidence(decrease *xray.UserTrafficCounterDecrease) model.ResellerNodeCounterIncident {
+	incident := model.ResellerNodeCounterIncident{NodeId: 0, Email: transferEmailKey(decrease.Email), Direction: decrease.Direction}
+	if decrease.Direction == "uplink" {
+		incident.PreviousUp, incident.ObservedUp = decrease.Previous, decrease.Observed
+	}
+	if decrease.Direction == "downlink" {
+		incident.PreviousDown, incident.ObservedDown = decrease.Previous, decrease.Observed
+	}
+	return incident
+}
+
+func checkLocalXrayCounterIncidents(db *gorm.DB) error {
+	present, err := localXrayCounterIncidentPresent(db)
+	if err != nil {
+		return err
+	}
+	if present {
+		return errors.New("local Xray counter incident requires manual reconciliation")
+	}
+	return nil
+}
+
+// An unexpected managed-core exit may have lost traffic since the last poll.
+// The marker is global because the affected users and missing bytes are not
+// knowable from the process exit. NodeId 0 denotes local Xray, empty Email is
+// deliberately not a client identity, and Direction identifies this incident.
+func recordUnexpectedXrayExit(db *gorm.DB) error {
+	xrayCoreExitPending.Store(true)
+	incident := model.ResellerNodeCounterIncident{NodeId: 0, Email: "", Direction: "core-exited"}
+	diskErr := storeCounterIncidentFallback(incident)
+	if db == nil {
+		return errors.New("cannot persist unexpected Xray exit: database unavailable")
+	}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&incident).Error; err != nil {
+		return fmt.Errorf("cannot persist unexpected Xray exit: %w; fallback error: %v", err, diskErr)
+	}
+	xrayCoreExitPending.Store(false)
+	if diskErr != nil {
+		logger.Warning("unexpected Xray exit: local fallback failed; database incident retained:", diskErr)
+	}
+	return nil
+}
+
+// recordUnreachableXrayAPI preserves the fact that the panel could not read
+// the core counters before automated recovery stops the process. A listening
+// process alone is not accounting evidence: without its API, bytes since the
+// last successful poll are unknowable. The marker therefore fails quota
+// changes closed until the existing backup-first reconciliation flow reviews
+// it, rather than inventing a zero or silently continuing.
+func recordUnreachableXrayAPI(db *gorm.DB) error {
+	xrayAPIOutagePending.Store(true)
+	incident := model.ResellerNodeCounterIncident{NodeId: 0, Email: "", Direction: "api-unreachable"}
+	diskErr := storeCounterIncidentFallback(incident)
+	if db == nil {
+		return errors.New("cannot persist unreachable Xray API: database unavailable")
+	}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&incident).Error; err != nil {
+		return fmt.Errorf("cannot persist unreachable Xray API: %w; fallback error: %v", err, diskErr)
+	}
+	xrayAPIOutagePending.Store(false)
+	if diskErr != nil {
+		logger.Warning("unreachable Xray API: local fallback failed; database incident retained:", diskErr)
+	}
+	return nil
 }

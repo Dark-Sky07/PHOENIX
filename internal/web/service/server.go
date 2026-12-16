@@ -5,13 +5,16 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -32,6 +35,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/l2tp"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
 	"github.com/Dark-Sky07/phoenix/internal/openvpn"
+	"github.com/Dark-Sky07/phoenix/internal/pppvpn"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	"github.com/Dark-Sky07/phoenix/internal/util/sys"
 	"github.com/Dark-Sky07/phoenix/internal/xray"
@@ -53,7 +57,82 @@ const (
 	Running ProcessState = "running" // Process is running normally
 	Stop    ProcessState = "stop"    // Process is stopped
 	Error   ProcessState = "error"   // Process is in error state
+	Unknown ProcessState = "unknown" // Process has not yet been observed
 )
+
+// MaxDatabaseImportBytes bounds both multipart uploads and the subsequent
+// temporary-file copy. A full panel database can be substantial, so the limit
+// remains generous while preventing an authenticated request from filling disk.
+const MaxDatabaseImportBytes int64 = 512 << 20
+
+const (
+	xrayToolTimeout   = 10 * time.Second
+	xrayToolMaxOutput = 64 << 10
+)
+
+// runXrayTool executes a bundled key-generation helper with a short deadline
+// and a strict output cap. These helpers run on interactive API requests, so a
+// broken/corrupt binary must not leave a handler blocked or grow its buffers.
+func runXrayTool(arguments ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), xrayToolTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, xray.GetBinaryPath(), arguments...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	output, readErr := io.ReadAll(io.LimitReader(stdout, xrayToolMaxOutput+1))
+	if len(output) > xrayToolMaxOutput {
+		_ = cmd.Process.Kill()
+	}
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("Xray helper timed out: %w", ctx.Err())
+	}
+	if readErr != nil {
+		return "", readErr
+	}
+	if len(output) > xrayToolMaxOutput {
+		return "", common.NewError("Xray helper output exceeds 64 KiB limit")
+	}
+	if waitErr != nil {
+		return "", waitErr
+	}
+	return string(output), nil
+}
+
+func normalizeXrayToolLabel(label string) string {
+	return strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(label)))
+}
+
+func parseXrayToolFields(output string, fields ...string) (map[string]string, error) {
+	wanted := make(map[string]string, len(fields))
+	for _, field := range fields {
+		wanted[normalizeXrayToolLabel(field)] = field
+	}
+	values := make(map[string]string, len(fields))
+	for _, line := range strings.Split(output, "\n") {
+		label, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		key := normalizeXrayToolLabel(label)
+		if _, needed := wanted[key]; needed {
+			if value = strings.TrimSpace(value); value != "" {
+				values[key] = value
+			}
+		}
+	}
+	for key, field := range wanted {
+		if values[key] == "" {
+			return nil, common.NewErrorf("Xray helper output is missing %s", field)
+		}
+	}
+	return values, nil
+}
 
 // DaemonStatus represents a host-managed VPN daemon group. Unlike Xray,
 // OpenVPN and L2TP are reconciled by their own jobs, so the dashboard needs
@@ -70,12 +149,14 @@ type DaemonStatus struct {
 // Status represents comprehensive system and application status information.
 // It includes CPU, memory, disk, network statistics, and managed process status.
 type Status struct {
-	T           time.Time `json:"-"`
-	Cpu         float64   `json:"cpu"`
-	CpuCores    int       `json:"cpuCores"`
-	LogicalPro  int       `json:"logicalPro"`
-	CpuSpeedMhz float64   `json:"cpuSpeedMhz"`
-	Mem         struct {
+	CounterIncidents   CounterIncidentStatus    `json:"counterIncidents"`
+	NodeSnapshotSafety NodeSnapshotSafetyStatus `json:"nodeSnapshotSafety"`
+	T                  time.Time                `json:"-"`
+	Cpu                float64                  `json:"cpu"`
+	CpuCores           int                      `json:"cpuCores"`
+	LogicalPro         int                      `json:"logicalPro"`
+	CpuSpeedMhz        float64                  `json:"cpuSpeedMhz"`
+	Mem                struct {
 		Current uint64 `json:"current"`
 		Total   uint64 `json:"total"`
 	} `json:"mem"`
@@ -100,9 +181,11 @@ type Status struct {
 		ErrorMsg string       `json:"errorMsg"`
 		Version  string       `json:"version"`
 	} `json:"xray"`
-	OpenVPN   DaemonStatus `json:"openvpn"`
-	L2TP      DaemonStatus `json:"l2tp"`
-	AmneziaWG struct {
+	NativeSidecar NativeSidecarStatus `json:"nativeSidecar"`
+	OpenVPN       DaemonStatus        `json:"openvpn"`
+	L2TP          DaemonStatus        `json:"l2tp"`
+	PPPVPN        DaemonStatus        `json:"pppvpn"`
+	AmneziaWG     struct {
 		Configured bool `json:"configured"`
 		Running    bool `json:"running"`
 	} `json:"amneziawg"`
@@ -332,36 +415,54 @@ type LogEntry struct {
 	Event       int
 }
 
-func getPublicIP(url string) string {
-	client := &http.Client{
-		Timeout: 3 * time.Second,
-	}
+const publicIPResponseMaxBytes = 256
 
-	resp, err := client.Get(url)
+// publicIPHTTPClient reaches the fixed public-address discovery endpoints
+// directly. It deliberately has no ambient proxy configuration and shares the
+// public-host DNS-rebinding, response-header, and redirect protections used by
+// other panel egress clients.
+var publicIPHTTPClient = NewSafePublicHTTPClient(3 * time.Second)
+
+func getPublicIP(endpoint string) string {
+	return getPublicIPWithClient(publicIPHTTPClient, endpoint)
+}
+
+// getPublicIPWithClient is split out for deterministic response validation
+// tests. Production always calls it with publicIPHTTPClient above.
+func getPublicIPWithClient(client *http.Client, endpoint string) string {
+	if client == nil {
+		return "N/A"
+	}
+	target, err := url.ParseRequestURI(endpoint)
+	if err != nil || target == nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil {
+		return "N/A"
+	}
+	req, err := http.NewRequest(http.MethodGet, target.String(), nil)
+	if err != nil {
+		return "N/A"
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "N/A"
 	}
 	defer resp.Body.Close()
 
-	// Don't retry if access is blocked or region-restricted
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnavailableForLegalReasons {
-		return "N/A"
-	}
+	// Do not accept redirects, blocked responses, or non-success status codes.
+	// A redirect from an otherwise trusted provider could otherwise bypass the
+	// fixed-endpoint assumption used for this low-priority status lookup.
 	if resp.StatusCode != http.StatusOK {
 		return "N/A"
 	}
 
-	ip, err := io.ReadAll(resp.Body)
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, publicIPResponseMaxBytes+1))
+	if err != nil || len(body) > publicIPResponseMaxBytes {
 		return "N/A"
 	}
-
-	ipString := strings.TrimSpace(string(ip))
-	if ipString == "" {
+	addr, err := netip.ParseAddr(strings.TrimSpace(string(body)))
+	if err != nil || !isPublicWebhookIP(addr) {
 		return "N/A"
 	}
-
-	return ipString
+	return addr.Unmap().String()
 }
 
 func daemonStatus(running bool, errMsg string, inboundCount, onlineClients int, manualStop bool) DaemonStatus {
@@ -383,7 +484,9 @@ func daemonStatus(running bool, errMsg string, inboundCount, onlineClients int, 
 func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 	now := time.Now()
 	status := &Status{
-		T: now,
+		T:                  now,
+		CounterIncidents:   readCounterIncidentStatus(database.GetDB()),
+		NodeSnapshotSafety: readNodeSnapshotSafetyStatus(database.GetDB()),
 	}
 
 	// CPU stats
@@ -628,6 +731,7 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 		status.Xray.ErrorMsg = s.xrayService.GetXrayResult()
 	}
 	status.Xray.Version = s.xrayService.GetXrayVersion()
+	status.NativeSidecar = NativeSidecarRuntimeStatus()
 
 	var amneziawgCount int64
 	if err := database.GetDB().Model(model.Inbound{}).
@@ -653,6 +757,22 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 		l2tpStatus.InboundCount,
 		l2tpStatus.OnlineClients,
 		l2tpStatus.ManualStop,
+	)
+	pppStatus := pppvpn.GetManager().Status()
+	var pppInbounds int64
+	if err := database.GetDB().Model(model.Inbound{}).
+		Where("protocol IN ? AND enable = ? AND node_id IS NULL", []model.Protocol{model.SSTP, model.PPTP}, true).
+		Count(&pppInbounds).Error; err != nil {
+		logger.Warning("count SSTP/PPTP inbounds failed:", err)
+	}
+	// PPP session counters are durable checkpoints, not live presence; the
+	// panel does not claim an online number it cannot verify from this table.
+	status.PPPVPN = daemonStatus(
+		pppStatus.Running,
+		pppStatus.Error,
+		int(pppInbounds),
+		0,
+		pppStatus.ManualStop,
 	)
 	status.PanelVersion = config.GetVersion()
 	if guid, err := s.settingService.GetPanelGuid(); err == nil {
@@ -1227,20 +1347,27 @@ func (s *ServerService) UpdateXray(version string) error {
 	return nil
 }
 
+const maxLogRequestEntries = 10_000
+
+func normalizeLogCount(raw string) (int, error) {
+	count, err := strconv.Atoi(raw)
+	if err != nil || count < 1 || count > maxLogRequestEntries {
+		return 0, fmt.Errorf("count must be a number between 1 and %d", maxLogRequestEntries)
+	}
+	return count, nil
+}
+
 func (s *ServerService) GetLogs(count string, level string, syslog string) []string {
-	c, _ := strconv.Atoi(count)
+	countInt, err := normalizeLogCount(count)
+	if err != nil {
+		return []string{"Invalid count parameter - must be a number between 1 and 10000"}
+	}
 	var lines []string
 
 	if syslog == "true" {
 		// Check if running on Windows - journalctl is not available
 		if runtime.GOOS == "windows" {
 			return []string{"Syslog is not supported on Windows. Please use application logs instead by unchecking the 'Syslog' option."}
-		}
-
-		// Validate and sanitize count parameter
-		countInt, err := strconv.Atoi(count)
-		if err != nil || countInt < 1 || countInt > 10000 {
-			return []string{"Invalid count parameter - must be a number between 1 and 10000"}
 		}
 
 		// Validate level parameter - only allow valid syslog levels
@@ -1268,7 +1395,7 @@ func (s *ServerService) GetLogs(count string, level string, syslog string) []str
 		}
 		lines = strings.Split(out.String(), "\n")
 	} else {
-		lines = logger.GetLogs(c, level)
+		lines = logger.GetLogs(countInt, level)
 	}
 
 	return lines
@@ -1416,6 +1543,52 @@ func (s *ServerService) GetAmneziaWGLogs(count string, filter string) *AmneziaWG
 	return logs
 }
 
+const (
+	// The viewer only returns the newest requested records, so scanning an
+	// unbounded Xray access log wastes memory and lets a noisy inbound turn a
+	// log-view request into a panel-wide resource spike.
+	xrayLogViewerMaxReadBytes = int64(64 << 20)
+	xrayLogViewerMaxLineBytes = 1 << 20
+)
+
+// newXrayLogScanner seeks to the recent portion of an access log and discards
+// a possible partial first line. maxBytes is an argument to keep this boundary
+// directly testable without constructing a production-sized fixture.
+func newXrayLogScanner(file *os.File, maxBytes int64) (*bufio.Scanner, error) {
+	if maxBytes <= 0 {
+		return nil, fmt.Errorf("xray log scan size must be positive")
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > maxBytes {
+		if _, err := file.Seek(info.Size()-maxBytes, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+
+	reader := bufio.NewReaderSize(file, 64<<10)
+	if info.Size() > maxBytes {
+		// ReadSlice deliberately returns ErrBufferFull for a long partial line;
+		// continue discarding fixed-size chunks instead of allocating that line.
+		for {
+			_, err := reader.ReadSlice('\n')
+			if errors.Is(err, bufio.ErrBufferFull) {
+				continue
+			}
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			break
+		}
+	}
+
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 64<<10), xrayLogViewerMaxLineBytes)
+	return scanner, nil
+}
+
 func (s *ServerService) GetXrayLogs(
 	count string,
 	filter string,
@@ -1431,7 +1604,13 @@ func (s *ServerService) GetXrayLogs(
 		Proxied
 	)
 
-	countInt, _ := strconv.Atoi(count)
+	countInt, err := normalizeLogCount(count)
+	if err != nil {
+		// Keep this legacy no-error return API predictable and, most
+		// importantly, never let a negative route parameter reach the slice
+		// arithmetic below.
+		countInt = 100
+	}
 	var entries []LogEntry
 
 	pathToAccessLog, err := xray.GetAccessLogPath()
@@ -1445,7 +1624,10 @@ func (s *ServerService) GetXrayLogs(
 	}
 	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
+	scanner, err := newXrayLogScanner(file, xrayLogViewerMaxReadBytes)
+	if err != nil {
+		return nil
+	}
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -1513,15 +1695,18 @@ func (s *ServerService) GetXrayLogs(
 			entry.Event = Proxied
 		}
 
-		entries = append(entries, entry)
+		if len(entries) < countInt {
+			entries = append(entries, entry)
+		} else {
+			// Retain only the requested newest records while scanning. The
+			// underlying file can legitimately contain millions of entries.
+			copy(entries, entries[1:])
+			entries[len(entries)-1] = entry
+		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil
-	}
-
-	if len(entries) > countInt {
-		entries = entries[len(entries)-countInt:]
 	}
 
 	return entries
@@ -1643,6 +1828,17 @@ func (s *ServerService) GetMigration() ([]byte, string, error) {
 	return data, "x-ui.dump", nil
 }
 
+func copyDatabaseImport(dst io.Writer, src io.Reader, limit int64) error {
+	written, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	if err != nil {
+		return err
+	}
+	if written > limit {
+		return fmt.Errorf("database import exceeds %d MiB limit", limit>>20)
+	}
+	return nil
+}
+
 func (s *ServerService) ImportDB(file multipart.File) error {
 	if database.IsPostgres() {
 		return s.importPostgresDB(file)
@@ -1692,8 +1888,9 @@ func (s *ServerService) ImportDB(file multipart.File) error {
 		}
 	}()
 
-	// Save uploaded file to temporary file
-	if _, err = io.Copy(tempFile, file); err != nil {
+	// Save uploaded file to a temporary file with a second, service-layer size
+	// limit. This remains effective for non-HTTP callers as well.
+	if err = copyDatabaseImport(tempFile, file, MaxDatabaseImportBytes); err != nil {
 		return common.NewErrorf("Error saving db: %v", err)
 	}
 
@@ -1859,7 +2056,7 @@ func (s *ServerService) importPostgresDB(file multipart.File) error {
 	}
 	tempPath := tempFile.Name()
 	defer os.Remove(tempPath)
-	if _, err := io.Copy(tempFile, file); err != nil {
+	if err := copyDatabaseImport(tempFile, file, MaxDatabaseImportBytes); err != nil {
 		tempFile.Close()
 		return common.NewErrorf("Error saving dump: %v", err)
 	}
@@ -1939,212 +2136,168 @@ func (s *ServerService) IsValidGeofileName(filename string) bool {
 	return matched
 }
 
-func (s *ServerService) UpdateGeofile(fileName string) error {
-	type geofileEntry struct {
-		URL      string
-		FileName string
-	}
-	geofileAllowlist := map[string]geofileEntry{
-		"geoip.dat":      {"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat", "geoip.dat"},
-		"geosite.dat":    {"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat", "geosite.dat"},
-		"geoip_IR.dat":   {"https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat", "geoip_IR.dat"},
-		"geosite_IR.dat": {"https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat", "geosite_IR.dat"},
-		"geoip_RU.dat":   {"https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat", "geoip_RU.dat"},
-		"geosite_RU.dat": {"https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat", "geosite_RU.dat"},
-	}
+// maxGeofileBytes is intentionally generous for current country and domain
+// databases while ensuring an update cannot exhaust the panel host's disk.
+const maxGeofileBytes int64 = 64 << 20
 
-	// Strict allowlist check to avoid writing uncontrolled files
+type geofileEntry struct {
+	URL      string
+	FileName string
+	SHA256   string
+}
+
+// pinnedGeofileAllowlist is intentionally versioned with the panel. Rule data
+// is consumed by the privileged Xray process, so every release asset and
+// digest is pinned rather than fetched from a mutable `latest` URL. A
+// deliberate update is a reviewable source change that refreshes these values
+// in both runtime and release packaging.
+var pinnedGeofileAllowlist = map[string]geofileEntry{
+	"geoip.dat":      {"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geoip.dat", "geoip.dat", "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0"},
+	"geosite.dat":    {"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat", "geosite.dat", "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784"},
+	"geoip_IR.dat":   {"https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geoip.dat", "geoip_IR.dat", "3576c9fcc8a87648db3a5696a720eb2ac0bb1ed7dd30d21f1b9e0859d29505eb"},
+	"geosite_IR.dat": {"https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geosite.dat", "geosite_IR.dat", "f0d739d7c4f533aadb1348696523ab3ad04de802654a59ac4839bcf145db5b00"},
+	"geoip_RU.dat":   {"https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat", "geoip_RU.dat", "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e"},
+	"geosite_RU.dat": {"https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geosite.dat", "geosite_RU.dat", "f3990c612876f94f79b58a0d08d73643a150909950f923046285fc68429f9ffc"},
+}
+
+func (s *ServerService) UpdateGeofile(fileName string) error {
 	if fileName != "" {
-		if _, ok := geofileAllowlist[fileName]; !ok {
+		if _, ok := pinnedGeofileAllowlist[fileName]; !ok {
 			return common.NewErrorf("Invalid geofile name: %q not in allowlist", fileName)
 		}
 	}
 
-	client := s.settingService.NewProxiedHTTPClient(0)
-
-	downloadFile := func(url, destPath string) error {
-		var req *http.Request
-		req, err := http.NewRequest("GET", url, nil)
+	client := s.settingService.NewProxiedHTTPClient(2 * time.Minute)
+	downloadFile := func(entry geofileEntry, destPath string) error {
+		req, err := http.NewRequest(http.MethodGet, entry.URL, nil)
 		if err != nil {
-			return common.NewErrorf("Failed to create HTTP request for %s: %v", url, err)
+			return common.NewErrorf("create geofile request: %v", err)
 		}
-
-		var localFileModTime time.Time
-		if fileInfo, err := os.Stat(destPath); err == nil {
-			localFileModTime = fileInfo.ModTime()
-			if !localFileModTime.IsZero() {
-				req.Header.Set("If-Modified-Since", localFileModTime.UTC().Format(http.TimeFormat))
-			}
-		}
-
 		resp, err := client.Do(req)
 		if err != nil {
-			return common.NewErrorf("Failed to download Geofile from %s: %v", url, err)
+			return common.NewErrorf("download geofile: %v", err)
 		}
 		defer resp.Body.Close()
-
-		// Parse Last-Modified header from server
-		var serverModTime time.Time
-		serverModTimeStr := resp.Header.Get("Last-Modified")
-		if serverModTimeStr != "" {
-			parsedTime, err := time.Parse(http.TimeFormat, serverModTimeStr)
-			if err != nil {
-				logger.Warningf("Failed to parse Last-Modified header for %s: %v", url, err)
-			} else {
-				serverModTime = parsedTime
-			}
-		}
-
-		// Function to update local file's modification time
-		updateFileModTime := func() {
-			if !serverModTime.IsZero() {
-				if err := os.Chtimes(destPath, serverModTime, serverModTime); err != nil {
-					logger.Warningf("Failed to update modification time for %s: %v", destPath, err)
-				}
-			}
-		}
-
-		// Handle 304 Not Modified
-		if resp.StatusCode == http.StatusNotModified {
-			updateFileModTime()
-			return nil
-		}
-
 		if resp.StatusCode != http.StatusOK {
-			return common.NewErrorf("Failed to download Geofile from %s: received status code %d", url, resp.StatusCode)
+			return common.NewErrorf("download geofile returned HTTP %d", resp.StatusCode)
+		}
+		if resp.ContentLength > maxGeofileBytes {
+			return common.NewErrorf("geofile exceeds %d byte limit", maxGeofileBytes)
 		}
 
-		file, err := os.Create(destPath)
+		temporary, err := os.CreateTemp(filepath.Dir(destPath), "."+entry.FileName+"-*")
 		if err != nil {
-			return common.NewErrorf("Failed to create Geofile %s: %v", destPath, err)
+			return common.NewErrorf("create temporary geofile: %v", err)
 		}
-		defer file.Close()
-
-		_, err = io.Copy(file, resp.Body)
-		if err != nil {
-			return common.NewErrorf("Failed to save Geofile %s: %v", destPath, err)
+		temporaryPath := temporary.Name()
+		defer os.Remove(temporaryPath)
+		if err := temporary.Chmod(0o600); err != nil {
+			_ = temporary.Close()
+			return common.NewErrorf("secure temporary geofile: %v", err)
 		}
-
-		updateFileModTime()
+		hash := sha256.New()
+		written, copyErr := io.Copy(io.MultiWriter(temporary, hash), io.LimitReader(resp.Body, maxGeofileBytes+1))
+		closeErr := temporary.Close()
+		if copyErr != nil {
+			return common.NewErrorf("save geofile: %v", copyErr)
+		}
+		if closeErr != nil {
+			return common.NewErrorf("finalize geofile: %v", closeErr)
+		}
+		if written > maxGeofileBytes {
+			return common.NewErrorf("geofile exceeds %d byte limit", maxGeofileBytes)
+		}
+		if actual := fmt.Sprintf("%x", hash.Sum(nil)); actual != entry.SHA256 {
+			return common.NewError("geofile SHA-256 verification failed")
+		}
+		if err := os.Rename(temporaryPath, destPath); err != nil {
+			return common.NewErrorf("install verified geofile: %v", err)
+		}
 		return nil
 	}
 
 	var errorMessages []string
-
 	if fileName == "" {
-		// Download all geofiles
-		for _, entry := range geofileAllowlist {
+		for _, entry := range pinnedGeofileAllowlist {
 			destPath := filepath.Join(config.GetBinFolderPath(), entry.FileName)
-			if err := downloadFile(entry.URL, destPath); err != nil {
+			if err := downloadFile(entry, destPath); err != nil {
 				errorMessages = append(errorMessages, fmt.Sprintf("Error downloading Geofile '%s': %v", entry.FileName, err))
 			}
 		}
 	} else {
-		entry := geofileAllowlist[fileName]
+		entry := pinnedGeofileAllowlist[fileName]
 		destPath := filepath.Join(config.GetBinFolderPath(), entry.FileName)
-		if err := downloadFile(entry.URL, destPath); err != nil {
+		if err := downloadFile(entry, destPath); err != nil {
 			errorMessages = append(errorMessages, fmt.Sprintf("Error downloading Geofile '%s': %v", entry.FileName, err))
 		}
-	}
-
-	err := s.RestartXrayService()
-	if err != nil {
-		errorMessages = append(errorMessages, fmt.Sprintf("Updated Geofile '%s' but Failed to start Xray: %v", fileName, err))
 	}
 
 	if len(errorMessages) > 0 {
 		return common.NewErrorf("%s", strings.Join(errorMessages, "\r\n"))
 	}
-
+	if err := s.RestartXrayService(); err != nil {
+		return common.NewErrorf("updated geofile '%s' but failed to start Xray: %v", fileName, err)
+	}
 	return nil
 }
 
 func (s *ServerService) GetNewX25519Cert() (any, error) {
-	// Run the command
-	cmd := exec.Command(xray.GetBinaryPath(), "x25519")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
+	output, err := runXrayTool("x25519")
 	if err != nil {
 		return nil, err
 	}
-
-	lines := strings.Split(out.String(), "\n")
-
-	privateKeyLine := strings.Split(lines[0], ":")
-	publicKeyLine := strings.Split(lines[1], ":")
-
-	privateKey := strings.TrimSpace(privateKeyLine[1])
-	publicKey := strings.TrimSpace(publicKeyLine[1])
-
-	keyPair := map[string]any{
-		"privateKey": privateKey,
-		"publicKey":  publicKey,
+	values, err := parseXrayToolFields(output, "Private key", "Public key")
+	if err != nil {
+		return nil, err
 	}
-
-	return keyPair, nil
+	return map[string]any{
+		"privateKey": values[normalizeXrayToolLabel("Private key")],
+		"publicKey":  values[normalizeXrayToolLabel("Public key")],
+	}, nil
 }
 
 func (s *ServerService) GetNewmldsa65() (any, error) {
-	// Run the command
-	cmd := exec.Command(xray.GetBinaryPath(), "mldsa65")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
+	output, err := runXrayTool("mldsa65")
 	if err != nil {
 		return nil, err
 	}
-
-	lines := strings.Split(out.String(), "\n")
-
-	SeedLine := strings.Split(lines[0], ":")
-	VerifyLine := strings.Split(lines[1], ":")
-
-	seed := strings.TrimSpace(SeedLine[1])
-	verify := strings.TrimSpace(VerifyLine[1])
-
-	keyPair := map[string]any{
-		"seed":   seed,
-		"verify": verify,
+	values, err := parseXrayToolFields(output, "Seed", "Verify")
+	if err != nil {
+		return nil, err
 	}
-
-	return keyPair, nil
+	return map[string]any{
+		"seed":   values[normalizeXrayToolLabel("Seed")],
+		"verify": values[normalizeXrayToolLabel("Verify")],
+	}, nil
 }
 
 func (s *ServerService) GetNewEchCert(sni string) (any, error) {
-	// Run the command
-	cmd := exec.Command(xray.GetBinaryPath(), "tls", "ech", "--serverName", sni)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
+	output, err := runXrayTool("tls", "ech", "--serverName", sni)
 	if err != nil {
 		return nil, err
 	}
-
-	lines := strings.Split(out.String(), "\n")
-	if len(lines) < 4 {
-		return nil, common.NewError("invalid ech cert")
+	lines := make([]string, 0, 4)
+	for _, line := range strings.Split(output, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
 	}
-
-	configList := lines[1]
-	serverKeys := lines[3]
-
+	if len(lines) < 4 || lines[1] == "" || lines[3] == "" {
+		return nil, common.NewError("invalid ech cert output")
+	}
 	return map[string]any{
-		"echServerKeys": serverKeys,
-		"echConfigList": configList,
+		"echServerKeys": lines[3],
+		"echConfigList": lines[1],
 	}, nil
 }
 
 func (s *ServerService) GetNewVlessEnc() (any, error) {
-	cmd := exec.Command(xray.GetBinaryPath(), "vlessenc")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
+	output, err := runXrayTool("vlessenc")
+	if err != nil {
 		return nil, err
 	}
-
 	return map[string]any{
-		"auths": parseVlessEncAuths(out.String()),
+		"auths": parseVlessEncAuths(output),
 	}, nil
 }
 
@@ -2207,27 +2360,16 @@ func (s *ServerService) GetNewUUID() (map[string]string, error) {
 }
 
 func (s *ServerService) GetNewmlkem768() (any, error) {
-	// Run the command
-	cmd := exec.Command(xray.GetBinaryPath(), "mlkem768")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
+	output, err := runXrayTool("mlkem768")
 	if err != nil {
 		return nil, err
 	}
-
-	lines := strings.Split(out.String(), "\n")
-
-	SeedLine := strings.Split(lines[0], ":")
-	ClientLine := strings.Split(lines[1], ":")
-
-	seed := strings.TrimSpace(SeedLine[1])
-	client := strings.TrimSpace(ClientLine[1])
-
-	keyPair := map[string]any{
-		"seed":   seed,
-		"client": client,
+	values, err := parseXrayToolFields(output, "Seed", "Client")
+	if err != nil {
+		return nil, err
 	}
-
-	return keyPair, nil
+	return map[string]any{
+		"seed":   values[normalizeXrayToolLabel("Seed")],
+		"client": values[normalizeXrayToolLabel("Client")],
+	}, nil
 }

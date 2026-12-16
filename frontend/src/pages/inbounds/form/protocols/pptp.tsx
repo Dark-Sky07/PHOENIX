@@ -9,7 +9,7 @@ export default function PptpFields() {
   const { data: outboundTags } = useOutboundTags();
   return (
     <>
-      <Alert type="warning" showIcon message={t('pages.inbounds.form.pptpSecurityWarning')} className="mb-12" />
+      <Alert type="warning" showIcon title={t('pages.inbounds.form.pptpSecurityWarning')} className="mb-12" />
       <Form.Item name={['settings', 'localIP']} label={t('pages.inbounds.form.pptpLocalIP')}><Input placeholder="10.253.0.1" /></Form.Item>
       <Form.Item name={['settings', 'poolCIDR']} label={t('pages.inbounds.form.pptpPoolCIDR')}><Input placeholder="10.253.0.0/24" /></Form.Item>
       <Form.Item name={['settings', 'dns1']} label={t('pages.inbounds.form.pptpDns1')}><Input placeholder="1.1.1.1" /></Form.Item>

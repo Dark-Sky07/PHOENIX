@@ -141,7 +141,7 @@ export default function CheckoutPage() {
       const created = msg.obj as CheckoutOrderView;
       setOrder(created);
       if (created.gatewayUrl) {
-        window.open(created.gatewayUrl, '_blank', 'noopener');
+        window.open(created.gatewayUrl, '_blank', 'noopener,noreferrer');
       }
     } finally {
       setSubmitting(false);
@@ -224,13 +224,13 @@ export default function CheckoutPage() {
             }
           />
         ) : order ? (
-          <Space direction="vertical" size={16} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={16} style={{ width: '100%' }}>
             <Alert
               type="info"
               showIcon
-              message={t('pages.checkout.waitingPayment')}
+              title={t('pages.checkout.waitingPayment')}
               description={
-                <Space direction="vertical" size={4}>
+                <Space orientation="vertical" size={4}>
                   <Typography.Text>
                     {t('pages.checkout.orderId')}: <Typography.Text copyable code>{order.orderId}</Typography.Text>
                   </Typography.Text>
@@ -264,7 +264,7 @@ export default function CheckoutPage() {
             </Space>
           </Space>
         ) : (
-          <Space direction="vertical" size={20} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={20} style={{ width: '100%' }}>
             <Descriptions size="small" column={1} bordered>
               <Descriptions.Item label={t('pages.checkout.client')}>{info.email}</Descriptions.Item>
               <Descriptions.Item label={t('pages.checkout.status')}>
@@ -276,7 +276,7 @@ export default function CheckoutPage() {
               </Descriptions.Item>
               <Descriptions.Item label={t('pages.checkout.expiry')}>{expiryLabel}</Descriptions.Item>
               <Descriptions.Item label={t('pages.checkout.traffic')}>
-                <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                <Space orientation="vertical" size={2} style={{ width: '100%' }}>
                   <span>
                     {formatBytes(usedBytes)} / {totalLabel}
                   </span>
@@ -291,9 +291,10 @@ export default function CheckoutPage() {
                 <InputNumber
                   min={0}
                   max={10000}
+                  disabled={info.pricePerGb <= 0 || info.totalBytes <= 0}
                   value={gb}
                   onChange={(v) => setGb(Math.max(0, Math.floor(Number(v) || 0)))}
-                  addonAfter="GB"
+                  suffix="GB"
                   style={{ width: '100%', marginTop: 6 }}
                   placeholder="0"
                 />
@@ -308,9 +309,10 @@ export default function CheckoutPage() {
                 <InputNumber
                   min={0}
                   max={36}
+                  disabled={info.pricePerMonth <= 0}
                   value={months}
                   onChange={(v) => setMonths(Math.max(0, Math.floor(Number(v) || 0)))}
-                  addonAfter={t('pages.checkout.months')}
+                  suffix={t('pages.checkout.months')}
                   style={{ width: '100%', marginTop: 6 }}
                   placeholder="0"
                 />
@@ -328,7 +330,7 @@ export default function CheckoutPage() {
               icon={<PlusSquareOutlined />}
               block
               loading={submitting}
-              disabled={total <= 0}
+              disabled={total <= 0 || (gb > 0 && (info.pricePerGb <= 0 || info.totalBytes <= 0)) || (months > 0 && info.pricePerMonth <= 0)}
               onClick={placeOrder}
             >
               {t('pages.checkout.pay')} — {formatAmount(total, currency)}

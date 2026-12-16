@@ -15,10 +15,40 @@ type NordService struct {
 	service.SettingService
 }
 
-var nordHTTPClient = &http.Client{Timeout: 15 * time.Second}
-
 // maxResponseSize limits the maximum size of NordVPN API responses (10 MB).
 const maxResponseSize = 10 << 20
+
+func newNordHTTPClient() *http.Client {
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
+	// Nord credentials are sent with Basic authentication. Ambient process
+	// proxy variables are not an operator-approved egress path and must never
+	// receive that credential.
+	transport.Proxy = nil
+	transport.MaxResponseHeaderBytes = 64 << 10
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+var nordHTTPClient = newNordHTTPClient()
+
+func readNordResponse(body io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, maxResponseSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxResponseSize {
+		return nil, common.NewError("NordVPN API response exceeds 10 MiB limit")
+	}
+	return data, nil
+}
 
 func (s *NordService) GetCountries() (string, error) {
 	resp, err := nordHTTPClient.Get("https://api.nordvpn.com/v1/countries")
@@ -29,7 +59,7 @@ func (s *NordService) GetCountries() (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", common.NewErrorf("NordVPN API error: %s", resp.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	body, err := readNordResponse(resp.Body)
 	if err != nil {
 		return "", err
 	}
@@ -52,7 +82,7 @@ func (s *NordService) GetServers(countryId string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", common.NewErrorf("NordVPN API error: %s", resp.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	body, err := readNordResponse(resp.Body)
 	if err != nil {
 		return "", err
 	}
@@ -114,7 +144,7 @@ func (s *NordService) GetCredentials(token string) (string, error) {
 		return "", common.NewErrorf("NordVPN API error: %s", resp.Status)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	body, err := readNordResponse(resp.Body)
 	if err != nil {
 		return "", err
 	}

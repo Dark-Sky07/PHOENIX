@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
+	"github.com/Dark-Sky07/phoenix/internal/singbox"
 	"github.com/Dark-Sky07/phoenix/internal/tuic"
 	"github.com/Dark-Sky07/phoenix/internal/util/random"
 )
@@ -139,14 +140,54 @@ func (s *SubSingboxService) getOutbounds(inbound *model.Inbound, client model.Cl
 			}
 		}
 
+		label := s.SubService.genRemark(inbound, client.Email, remark)
+		if inbound.Protocol == model.ShadowTLS {
+			// ShadowTLS is not a standalone proxy. Its authenticated payload is
+			// the sidecar's injected Shadowsocks handler, so emit an atomic
+			// Shadowsocks-over-ShadowTLS pair for sing-box consumers rather
+			// than a deceptively importable but unusable shadowtls-only node.
+			result = append(result, s.genShadowTLSOutbounds(client, dest, port, label)...)
+			continue
+		}
+
 		ob := s.genOutbound(inbound, client, newStream, dest, port)
 		if ob == nil {
 			continue
 		}
-		ob["tag"] = s.SubService.genRemark(inbound, client.Email, remark)
+		ob["tag"] = label
 		result = append(result, ob)
 	}
 	return result
+}
+
+// genShadowTLSOutbounds produces the client half of the exact chaining used by
+// RenderConfig: an encrypted Shadowsocks payload dials a ShadowTLS transport.
+// The server and port intentionally live on the ShadowTLS detour; sing-box's
+// dialer contract ignores destination fields on the Shadowsocks outbound when
+// detour is set (the same shape exercised by upstream's shadowtls test).
+func (s *SubSingboxService) genShadowTLSOutbounds(client model.Client, server string, port int, remark string) []map[string]any {
+	if client.Email == "" || client.Password == "" || server == "" || port < 1 || port > 65535 {
+		return nil
+	}
+	detourTag := remark + " ShadowTLS"
+	return []map[string]any{
+		{
+			"type":     "shadowsocks",
+			"tag":      remark,
+			"method":   singbox.ShadowTLSInnerShadowsocksMethod,
+			"password": client.Password,
+			"detour":   detourTag,
+		},
+		{
+			"type":        "shadowtls",
+			"tag":         detourTag,
+			"server":      server,
+			"server_port": port,
+			"version":     3,
+			"password":    client.Password,
+			"tls":         map[string]any{"enabled": true},
+		},
+	}
 }
 
 // genOutbound maps one (protocol, client, stream) to a sing-box outbound.
@@ -204,6 +245,27 @@ func (s *SubSingboxService) genOutbound(inbound *model.Inbound, client model.Cli
 				}
 			}
 		}
+	case model.AnyTLS:
+		if _, err := singbox.ParseSettings(inbound.Protocol, inbound.Settings); err != nil || client.Password == "" {
+			return nil
+		}
+		out["type"] = "anytls"
+		out["password"] = client.Password
+		out["tls"] = map[string]any{"enabled": true}
+		return out
+	case model.Naive:
+		settings, err := singbox.ParseSettings(inbound.Protocol, inbound.Settings)
+		if err != nil || client.Email == "" || client.Password == "" {
+			return nil
+		}
+		out["type"] = "naive"
+		out["username"] = client.Email
+		out["password"] = client.Password
+		if settings.Network == "udp" {
+			out["quic"] = true
+		}
+		out["tls"] = map[string]any{"enabled": true}
+		return out
 	case model.TUIC:
 		inst, ok := tuic.InstanceFromInbound(inbound)
 		if !ok {

@@ -31,6 +31,8 @@ interface FilterDrawerProps {
   protocols: string[];
   groups: string[];
   nodes: NodeRecord[];
+  // Admin-only explicit reseller ownership options.
+  resellers: { id: number; label: string }[];
 }
 
 const BUCKET_KEYS = ['active', 'expiring', 'depleted', 'deactive', 'online'] as const;
@@ -44,6 +46,7 @@ export default function FilterDrawer({
   protocols,
   groups,
   nodes,
+  resellers,
 }: FilterDrawerProps) {
   const { t } = useTranslation();
 
@@ -69,6 +72,11 @@ export default function FilterDrawer({
     [groups],
   );
 
+  const resellerOptions = useMemo(
+    () => resellers.map((reseller) => ({ value: reseller.id, label: reseller.label })),
+    [resellers],
+  );
+
   // 0 is the "local panel" sentinel (inbounds without a nodeId) — see
   // ClientFilters.nodeIds (#4997).
   const nodeOptions = useMemo(
@@ -89,7 +97,7 @@ export default function FilterDrawer({
       title={t('pages.clients.filterTitle')}
       open={open}
       onClose={() => onOpenChange(false)}
-      width={420}
+      size={420}
       destroyOnHidden
       footer={
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -176,6 +184,23 @@ export default function FilterDrawer({
             listHeight={220}
           />
         </Form.Item>
+
+        {resellerOptions.length > 0 && (
+          <Form.Item label={t('resellers.reseller')}>
+            <Select
+              mode="multiple"
+              value={filters.resellerIds}
+              onChange={(v) => patch('resellerIds', v as number[])}
+              options={resellerOptions}
+              placeholder={t('resellers.reseller')}
+              maxTagCount="responsive"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              listHeight={220}
+            />
+          </Form.Item>
+        )}
 
         <Form.Item label={t('pages.clients.expiryTime')}>
           <DatePicker.RangePicker
