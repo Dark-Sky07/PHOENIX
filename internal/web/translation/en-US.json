@@ -108,6 +108,7 @@
     "clients": "Clients",
     "groups": "Groups",
     "nodes": "Nodes",
+    "vpsOptimizer": "VPS Optimizer",
     "settings": "Panel Settings",
     "xray": "Xray Configs",
     "apiDocs": "API Docs",
