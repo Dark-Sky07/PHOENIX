@@ -1,0 +1,196 @@
+.vps-optimizer-page .optimizer-kernel-notice,
+.vps-optimizer-page .optimizer-privilege-notice,
+.vps-optimizer-page .optimizer-reauth-notice,
+.vps-optimizer-page .optimizer-warning {
+  margin-bottom: 12px;
+}
+
+.optimizer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.optimizer-card {
+  height: 100%;
+  min-width: 0;
+}
+
+.optimizer-card .ant-card-head-title {
+  min-width: 0;
+}
+
+.optimizer-card-intro {
+  margin-bottom: 16px;
+  color: var(--phoenix-text-2);
+}
+
+.optimizer-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(170px, 0.7fr);
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--phoenix-border);
+  border-radius: var(--phoenix-radius-sm);
+  background: color-mix(in srgb, var(--phoenix-primary) 5%, transparent);
+}
+
+.optimizer-meter-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.optimizer-descriptions {
+  margin: 16px 0;
+}
+
+.optimizer-descriptions .ant-descriptions-item-label {
+  width: 142px;
+  color: var(--phoenix-text-3);
+}
+
+.optimizer-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.optimizer-action-row .ant-select,
+.optimizer-action-row .ant-input-number {
+  min-width: 112px;
+}
+
+.optimizer-swappiness-controls .ant-select {
+  min-width: 220px;
+  flex: 1 1 220px;
+}
+
+.optimizer-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.optimizer-maintenance-card {
+  grid-column: 1 / -1;
+}
+
+.optimizer-maintenance-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.optimizer-maintenance-action {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--phoenix-border);
+  border-radius: var(--phoenix-radius-sm);
+  background: color-mix(in srgb, var(--phoenix-surface) 90%, transparent);
+}
+
+.optimizer-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--phoenix-primary) 12%, transparent);
+  color: var(--phoenix-primary);
+  font-size: 16px;
+}
+
+.optimizer-action-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.optimizer-action-copy strong {
+  color: var(--phoenix-text);
+}
+
+.optimizer-action-copy small {
+  color: var(--phoenix-text-3);
+  line-height: 1.4;
+}
+
+.optimizer-result {
+  margin-top: 16px;
+}
+
+.optimizer-result pre {
+  max-height: 300px;
+  margin: 12px 0 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--phoenix-border);
+  border-radius: var(--phoenix-radius-sm);
+  background: color-mix(in srgb, #000 5%, var(--phoenix-surface));
+  color: var(--phoenix-text);
+  font-family: var(--phoenix-font-mono, 'JetBrains Mono', monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1120px) {
+  .optimizer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .optimizer-maintenance-card {
+    grid-column: auto;
+  }
+
+  .optimizer-maintenance-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .optimizer-meter {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .optimizer-descriptions .ant-descriptions-item-label {
+    width: 118px;
+  }
+
+  .optimizer-action-row,
+  .optimizer-swappiness-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .optimizer-action-row .ant-select,
+  .optimizer-action-row .ant-input-number,
+  .optimizer-swappiness-controls .ant-select,
+  .optimizer-action-row .ant-btn {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .optimizer-maintenance-action {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .optimizer-maintenance-action .ant-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}

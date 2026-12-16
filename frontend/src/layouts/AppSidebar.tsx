@@ -30,6 +30,7 @@ import {
   SwapOutlined,
   TagsOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   ToolOutlined,
   TranslationOutlined,
   UploadOutlined,
@@ -60,6 +61,7 @@ type IconName =
   | 'apidocs'
   | 'outbound'
   | 'reseller'
+  | 'optimizer'
   | 'profile';
 
 const iconByName: Record<IconName, ComponentType> = {
@@ -74,6 +76,7 @@ const iconByName: Record<IconName, ComponentType> = {
   apidocs: ApiOutlined,
   outbound: UploadOutlined,
   reseller: ShopOutlined,
+  optimizer: ThunderboltOutlined,
   profile: IdcardOutlined,
 };
 
@@ -255,6 +258,7 @@ export default function AppSidebar() {
       { key: '/nodes', icon: 'cluster', title: t('menu.nodes'), group: 'manage' },
       { key: '/xray#outbound', icon: 'outbound', title: t('pages.xray.Outbounds'), group: 'manage' },
       { key: '/settings', icon: 'setting', title: t('menu.settings'), group: 'system' },
+      { key: '/vps-optimizer', icon: 'optimizer', title: t('menu.vpsOptimizer', 'VPS Optimizer'), group: 'system' },
       { key: '/xray', icon: 'tool', title: t('menu.xray'), group: 'system' },
       { key: '/api-docs', icon: 'apidocs', title: t('menu.apiDocs'), group: 'system' },
       { key: LOGOUT_KEY, icon: 'logout', title: t('logout') },

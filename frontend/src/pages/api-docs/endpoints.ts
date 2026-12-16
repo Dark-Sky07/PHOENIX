@@ -255,6 +255,22 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/server/optimizer/status',
+        summary: 'Read the Linux VPS Optimizer capability snapshot: memory and swap use, vm.swappiness, PHOENIX-managed swap state, supported package manager, and which fixed maintenance actions are available. No host change occurs.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/optimizer/actions',
+        summary: 'Run exactly one allowlisted VPS Optimizer action. Requires a recently reauthenticated interactive superadmin browser session; Bearer tokens are refused. The action accepts no shell command, package name, URL, repository, script, path, or custom arguments. Linux vm.swappiness is a reclaim preference and cannot guarantee a 50% RAM trigger or 50/50 RAM/swap use.',
+        params: [
+          { name: 'action', in: 'body (json)', type: 'string', desc: 'One of update_system, install_operational_tools, clean_package_cache, trim_filesystems, set_swappiness, create_managed_swap, or remove_managed_swap.' },
+          { name: 'swappiness', in: 'body (json)', type: 'integer', optional: true, desc: 'Required only for set_swappiness. Integer 1 through 100.' },
+          { name: 'swapSizeGiB', in: 'body (json)', type: 'integer', optional: true, desc: 'Required only for create_managed_swap. One of 1, 2, 4, or 8.' },
+        ],
+        body: '{\n  "action": "set_swappiness",\n  "swappiness": 50\n}',
+      },
+      {
+        method: 'GET',
         path: '/panel/api/server/cpuHistory/:bucket',
         summary: 'Legacy: aggregated CPU history. Use /history/cpu/:bucket instead — same data with a uniform {t, v} shape.',
         params: [

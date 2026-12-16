@@ -4135,6 +4135,97 @@
         }
       }
     },
+    "/panel/api/server/optimizer/status": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Read the Linux VPS Optimizer capability snapshot: memory and swap use, vm.swappiness, PHOENIX-managed swap state, supported package manager, and which fixed maintenance actions are available. No host change occurs.",
+        "operationId": "get_panel_api_server_optimizer_status",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/server/optimizer/actions": {
+      "post": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Run exactly one allowlisted VPS Optimizer action. Requires a recently reauthenticated interactive superadmin browser session; Bearer tokens are refused. The action accepts no shell command, package name, URL, repository, script, path, or custom arguments. Linux vm.swappiness is a reclaim preference and cannot guarantee a 50% RAM trigger or 50/50 RAM/swap use.",
+        "operationId": "post_panel_api_server_optimizer_actions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "description": "One of update_system, install_operational_tools, clean_package_cache, trim_filesystems, set_swappiness, create_managed_swap, or remove_managed_swap."
+                  },
+                  "swappiness": {
+                    "type": "integer",
+                    "description": "Required only for set_swappiness. Integer 1 through 100."
+                  },
+                  "swapSizeGiB": {
+                    "type": "integer",
+                    "description": "Required only for create_managed_swap. One of 1, 2, 4, or 8."
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              },
+              "example": {
+                "action": "set_swappiness",
+                "swappiness": 50
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/server/cpuHistory/{bucket}": {
       "get": {
         "tags": [

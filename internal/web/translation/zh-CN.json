@@ -108,6 +108,7 @@
     "clients": "客户端",
     "groups": "分组",
     "nodes": "节点",
+    "vpsOptimizer": "VPS 优化器",
     "settings": "面板设置",
     "xray": "Xray 配置",
     "apiDocs": "API 文档",
