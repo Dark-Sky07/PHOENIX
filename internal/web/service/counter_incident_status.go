@@ -10,18 +10,36 @@ import (
 	"gorm.io/gorm"
 )
 
+// activeXrayPollWindow is deliberately much longer than the scheduler's
+// five-second cadence. A marker in this window can belong to a slow but still
+// live poll, journal fsync, or database transaction; presenting it as a
+// completed accounting incident creates needless operator alarms. Markers are
+// never discarded merely because they age past this window — they become
+// persistent evidence for review instead.
+const activeXrayPollWindow = time.Minute
+
 // CounterIncidentStatus is a panel-wide operational summary, not proof that
 // traffic is complete. It contains no client identities or counter values.
 type CounterIncidentStatus struct {
-	Available           bool  `json:"available"`
-	DatabaseCount       int64 `json:"databaseCount"`
-	FallbackPresent     bool  `json:"fallbackPresent"`
+	Available     bool  `json:"available"`
+	DatabaseCount int64 `json:"databaseCount"`
+	// ActivePollCount is the subset of DatabaseCount that consists of recent
+	// in-flight Xray polls. It lets clients distinguish normal short-lived work
+	// from an orphaned poll marker without treating either as proof of complete
+	// traffic accounting.
+	ActivePollCount int64 `json:"activePollCount"`
+	FallbackPresent bool  `json:"fallbackPresent"`
+	// MaintenanceActive identifies the updater's fail-closed barrier. It is
+	// kept separate from other in-process evidence so the reconciliation view
+	// can expose and archive a stale post-update marker explicitly.
+	MaintenanceActive   bool  `json:"maintenanceActive"`
 	PendingInProcess    bool  `json:"pendingInProcess"`
 	DaemonIdentityCount int64 `json:"daemonIdentityCount"`
 }
 
 func readCounterIncidentStatus(db *gorm.DB) CounterIncidentStatus {
-	status := CounterIncidentStatus{PendingInProcess: UpdateMaintenanceActive() || xrayCounterIncidentPending.Load() || xrayCoreExitPending.Load() || xrayAPIOutagePending.Load() || hasPendingXrayExitObservation() || hasPendingNodeCounterIncidents() || hasPendingGlobalCounterIncident()}
+	status := CounterIncidentStatus{MaintenanceActive: UpdateMaintenanceActive()}
+	status.PendingInProcess = status.MaintenanceActive || xrayCounterIncidentPending.Load() || xrayCoreExitPending.Load() || xrayAPIOutagePending.Load() || hasPendingXrayExitObservation() || hasPendingNodeCounterIncidents() || hasPendingGlobalCounterIncident()
 	entries, err := os.ReadDir(counterIncidentDir())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return status
@@ -51,11 +69,21 @@ func readCounterIncidentStatus(db *gorm.DB) CounterIncidentStatus {
 	if err := db.WithContext(ctx).Model(&model.ResellerNodeCounterIncident{}).Count(&status.DatabaseCount).Error; err != nil {
 		return status
 	}
-	var polls int64
-	if err := db.WithContext(ctx).Model(&model.XrayTrafficInFlight{}).Count(&polls).Error; err != nil {
+	// Fetch marker timestamps in the same bounded read rather than counting
+	// them in two independent queries. A new poll beginning between those
+	// queries must not make the short-lived subset larger than the total shown
+	// to the dashboard.
+	var polls []model.XrayTrafficInFlight
+	if err := db.WithContext(ctx).Select("id", "created_at").Find(&polls).Error; err != nil {
 		return status
 	}
-	status.DatabaseCount += polls
+	status.DatabaseCount += int64(len(polls))
+	activeAfter := time.Now().Add(-activeXrayPollWindow).UnixMilli()
+	for _, poll := range polls {
+		if poll.CreatedAt >= activeAfter {
+			status.ActivePollCount++
+		}
+	}
 	status.DaemonIdentityCount, err = countDaemonIdentityProblems(db.WithContext(ctx))
 	if err != nil {
 		return status

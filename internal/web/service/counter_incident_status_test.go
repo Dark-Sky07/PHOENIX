@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
@@ -90,15 +91,18 @@ func TestCounterIncidentStatusStorageErrorsAreUnavailable(t *testing.T) {
 	}
 }
 
-func TestCounterIncidentStatusIncludesXrayPollMarkers(t *testing.T) {
+func TestCounterIncidentStatusClassifiesRecentAndPersistentXrayPollMarkers(t *testing.T) {
 	setupConflictDB(t)
 	db := database.GetDB()
-	if err := db.Create(&model.XrayTrafficInFlight{ID: "interrupted-poll"}).Error; err != nil {
+	if err := db.Create(&model.XrayTrafficInFlight{ID: "recent-poll", CreatedAt: time.Now().UnixMilli()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.XrayTrafficInFlight{ID: "persistent-poll", CreatedAt: time.Now().Add(-activeXrayPollWindow - time.Second).UnixMilli()}).Error; err != nil {
 		t.Fatal(err)
 	}
 	got := readCounterIncidentStatus(db)
-	if !got.Available || got.DatabaseCount != 1 {
-		t.Fatalf("poll marker not visible: %+v", got)
+	if !got.Available || got.DatabaseCount != 2 || got.ActivePollCount != 1 {
+		t.Fatalf("poll markers were not classified: %+v", got)
 	}
 	if err := db.Migrator().DropTable(&model.XrayTrafficInFlight{}); err != nil {
 		t.Fatal(err)

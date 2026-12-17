@@ -25,6 +25,10 @@
   background: var(--phoenix-accent);
 }
 
+.accounting-safety-panel.is-polling::before {
+  background: #1677ff;
+}
+
 .accounting-safety-panel.is-review::before {
   background: #ff7a45;
 }
@@ -50,6 +54,11 @@
   background: color-mix(in srgb, var(--phoenix-accent) 14%, transparent);
   color: var(--phoenix-accent);
   font-size: 20px;
+}
+
+.accounting-safety-panel.is-polling .accounting-safety-icon {
+  background: rgba(22, 119, 255, .12);
+  color: #1677ff;
 }
 
 .accounting-safety-panel.is-review .accounting-safety-icon {

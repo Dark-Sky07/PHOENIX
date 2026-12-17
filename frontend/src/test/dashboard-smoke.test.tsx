@@ -301,12 +301,34 @@ describe('smoke: redesigned pages', () => {
     expect(container.querySelector('.ant-alert-error')).toBeNull();
   });
 
+  it('distinguishes a recent in-flight poll from persistent accounting evidence', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.counterIncidents = {
+      available: true,
+      databaseCount: 1,
+      activePollCount: 1,
+      fallbackPresent: false,
+      pendingInProcess: false,
+      daemonIdentityCount: 0,
+    };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.reseller-traffic-warning')).toBeNull();
+    expect(container.querySelector('.reseller-traffic-polling')).toBeTruthy();
+    expect(container.querySelector('.accounting-safety-panel.is-polling')).toBeTruthy();
+    expect(screen.getByText('Traffic accounting poll in progress')).toBeTruthy();
+  });
+
   it('opens the non-destructive reconciliation review from the accounting safety card', async () => {
     const { default: IndexPage } = await import('@/pages/index/IndexPage');
     statusObj.counterIncidents = { available: true, databaseCount: 2, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 };
     const { container } = wrap(<><IndexPage /><CurrentPath /></>);
 
     expect(container.querySelector('.accounting-safety-panel.is-review')).toBeTruthy();
+    // i18next is configured for {count}, not its default {{count}} syntax.
+    // The operator must see the actual evidence count in this safety alert.
+    expect(container.querySelector('.reseller-traffic-warning')?.textContent).toContain('Detected 2 database incident');
+    expect(container.querySelector('.reseller-traffic-warning')?.textContent).not.toContain('{{count}}');
     expect(screen.getByText('Accounting review required')).toBeTruthy();
     expect(container.querySelector('.accounting-safety-metric b')?.textContent).toBe('2');
     fireEvent.click(screen.getByRole('button', { name: 'Open reconciliation' }));

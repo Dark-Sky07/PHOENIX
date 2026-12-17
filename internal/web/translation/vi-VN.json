@@ -890,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Sao chép liên kết thanh toán",
@@ -969,7 +969,7 @@
       "inboundTagsHint": "Lựa chọn được đối chiếu theo tag inbound. Lựa chọn trống sẽ không nhập gì.",
       "inboundTagsPlaceholder": "Tải và chọn inbound",
       "loadInbounds": "Tải inbound từ nút",
-      "inboundsLoaded": "Đã tải {{count}} inbound",
+      "inboundsLoaded": "Đã tải {count} inbound",
       "inboundsLoadFailed": "Không thể tải inbound",
       "enable": "Kích hoạt",
       "status": "Trạng thái",
@@ -2043,22 +2043,22 @@
         "expiry": "Hết hạn"
       },
       "quota80": {
-        "title": "Đã phân bổ {{pct}}% hạn mức lưu lượng"
+        "title": "Đã phân bổ {pct}% hạn mức lưu lượng"
       },
       "quota95": {
-        "title": "Đã phân bổ {{pct}}% hạn mức lưu lượng — nghiêm trọng"
+        "title": "Đã phân bổ {pct}% hạn mức lưu lượng — nghiêm trọng"
       },
       "quota_out": {
         "title": "Hạn mức lưu lượng đã hết"
       },
       "climit80": {
-        "title": "Đã dùng {{pct}}% giới hạn khách hàng"
+        "title": "Đã dùng {pct}% giới hạn khách hàng"
       },
       "climit_max": {
-        "title": "Đã đạt giới hạn khách hàng ({{count}}/{{limit}})"
+        "title": "Đã đạt giới hạn khách hàng ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "Tài khoản đại lý hết hạn sau {{days}} ngày"
+        "title": "Tài khoản đại lý hết hạn sau {days} ngày"
       },
       "expired": {
         "title": "Tài khoản đại lý đã hết hạn"

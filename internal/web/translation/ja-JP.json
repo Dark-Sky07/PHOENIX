@@ -890,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "支払いリンクをコピー",
@@ -969,7 +969,7 @@
       "inboundTagsHint": "インバウンドタグで照合します。何も選択しない場合はインポートされません。",
       "inboundTagsPlaceholder": "インバウンドを読み込んで選択",
       "loadInbounds": "ノードからインバウンドを読み込む",
-      "inboundsLoaded": "{{count}}件のインバウンドを読み込みました",
+      "inboundsLoaded": "{count}件のインバウンドを読み込みました",
       "inboundsLoadFailed": "インバウンドを読み込めませんでした",
       "enable": "有効",
       "status": "ステータス",
@@ -2043,22 +2043,22 @@
         "expiry": "有効期限"
       },
       "quota80": {
-        "title": "トラフィック枠の {{pct}}% を割り当て済み"
+        "title": "トラフィック枠の {pct}% を割り当て済み"
       },
       "quota95": {
-        "title": "トラフィック枠の {{pct}}% を割り当て済み — 危険"
+        "title": "トラフィック枠の {pct}% を割り当て済み — 危険"
       },
       "quota_out": {
         "title": "トラフィック枠を使い切りました"
       },
       "climit80": {
-        "title": "クライアント上限の {{pct}}% を使用中"
+        "title": "クライアント上限の {pct}% を使用中"
       },
       "climit_max": {
-        "title": "クライアント上限に達しました（{{count}}/{{limit}}）"
+        "title": "クライアント上限に達しました（{count}/{limit}）"
       },
       "expiry_soon": {
-        "title": "リセラーアカウントはあと {{days}} 日で期限切れです"
+        "title": "リセラーアカウントはあと {days} 日で期限切れです"
       },
       "expired": {
         "title": "リセラーアカウントの期限が切れました"

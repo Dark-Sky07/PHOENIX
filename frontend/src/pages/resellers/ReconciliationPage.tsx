@@ -42,7 +42,9 @@ interface ReconciliationReport {
   counterIncident: {
     available: boolean;
     databaseCount: number;
+    activePollCount?: number;
     fallbackPresent: boolean;
+    maintenanceActive?: boolean;
     pendingInProcess: boolean;
     daemonIdentityCount: number;
   };
@@ -56,6 +58,7 @@ interface ReconciliationReport {
   }[];
   inFlightPolls: string[];
   fallbackFiles: string[];
+  updateMaintenanceMarkerPresent: boolean;
   l2tpMarkerPresent: boolean;
   l2tpEvidenceFiles: string[];
   xrayJournals: string[];
@@ -71,6 +74,7 @@ interface ReconcileResult {
   clearedIncidents: number;
   clearedPolls: number;
   movedFallbackFiles: number;
+  movedUpdateMaintenanceMarker: boolean;
   movedL2tpMarker: boolean;
   movedL2tpEvidenceFiles: number;
   warnings: string[];
@@ -112,7 +116,9 @@ export function normalizeReconciliationReport(value: unknown): ReconciliationRep
     counterIncident: {
       available: counterIncident.available === true,
       databaseCount: numberOr(counterIncident.databaseCount),
+      ...(typeof counterIncident.activePollCount === 'number' ? { activePollCount: numberOr(counterIncident.activePollCount) } : {}),
       fallbackPresent: counterIncident.fallbackPresent === true,
+      ...(typeof counterIncident.maintenanceActive === 'boolean' ? { maintenanceActive: counterIncident.maintenanceActive } : {}),
       pendingInProcess: counterIncident.pendingInProcess === true,
       daemonIdentityCount: numberOr(counterIncident.daemonIdentityCount),
     },
@@ -120,6 +126,7 @@ export function normalizeReconciliationReport(value: unknown): ReconciliationRep
     dbIncidents: arrayOrEmpty<ReconciliationReport['dbIncidents'][number]>(raw.dbIncidents),
     inFlightPolls: stringArrayOrEmpty(raw.inFlightPolls),
     fallbackFiles: stringArrayOrEmpty(raw.fallbackFiles),
+    updateMaintenanceMarkerPresent: raw.updateMaintenanceMarkerPresent === true,
     l2tpMarkerPresent: raw.l2tpMarkerPresent === true,
     l2tpEvidenceFiles: stringArrayOrEmpty(raw.l2tpEvidenceFiles),
     xrayJournals: stringArrayOrEmpty(raw.xrayJournals),
@@ -144,6 +151,7 @@ function normalizeReconcileResult(value: unknown): ReconcileResult | null {
     clearedIncidents: numberOr(raw.clearedIncidents),
     clearedPolls: numberOr(raw.clearedPolls),
     movedFallbackFiles: numberOr(raw.movedFallbackFiles),
+    movedUpdateMaintenanceMarker: raw.movedUpdateMaintenanceMarker === true,
     movedL2tpMarker: raw.movedL2tpMarker === true,
     movedL2tpEvidenceFiles: numberOr(raw.movedL2tpEvidenceFiles),
     warnings: stringArrayOrEmpty(raw.warnings),
@@ -198,6 +206,7 @@ export default function ReconciliationPage() {
       (report?.dbIncidents.length || 0) +
       (report?.inFlightPolls.length || 0) +
       (report?.fallbackFiles.length || 0) +
+      (report?.updateMaintenanceMarkerPresent ? 1 : 0) +
       (report?.l2tpMarkerPresent ? 1 : 0) +
       (report?.l2tpEvidenceFiles.length || 0) +
       (report?.xrayJournals.length || 0) +
@@ -298,7 +307,7 @@ export default function ReconciliationPage() {
                 description={
                   <Space orientation="vertical" size={2}>
                     <span>
-                      {`Dry run: ${String(lastResult.dryRun)}; mappings archived: ${lastResult.archivedMappings}; incidents: ${lastResult.clearedIncidents}; polls: ${lastResult.clearedPolls}; fallback files moved: ${lastResult.movedFallbackFiles}; L2TP marker moved: ${String(lastResult.movedL2tpMarker)}; L2TP evidence files moved: ${lastResult.movedL2tpEvidenceFiles}`}
+                      {`Dry run: ${String(lastResult.dryRun)}; mappings archived: ${lastResult.archivedMappings}; incidents: ${lastResult.clearedIncidents}; polls: ${lastResult.clearedPolls}; fallback files moved: ${lastResult.movedFallbackFiles}; update marker moved: ${String(lastResult.movedUpdateMaintenanceMarker)}; L2TP marker moved: ${String(lastResult.movedL2tpMarker)}; L2TP evidence files moved: ${lastResult.movedL2tpEvidenceFiles}`}
                     </span>
                     {lastResult.backupDir && <Typography.Text code>{lastResult.backupDir}</Typography.Text>}
                     {lastResult.warnings.map((warning) => (
@@ -320,6 +329,9 @@ export default function ReconciliationPage() {
                 </Descriptions.Item>
                 <Descriptions.Item label={t('resellers.reconciliationDbIncidents', 'Counter incidents')}>
                   {report?.counterIncident.databaseCount ?? '-'}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('resellers.reconciliationActivePolls', 'Recent active Xray polls')}>
+                  {report?.counterIncident.activePollCount ?? '-'}
                 </Descriptions.Item>
                 <Descriptions.Item label={t('resellers.reconciliationPending', 'Pending in process')}>
                   {report?.counterIncident.pendingInProcess ? t('yes', 'Yes') : t('no', 'No')}
@@ -347,6 +359,12 @@ export default function ReconciliationPage() {
                 <div>
                   <Typography.Text strong>{t('resellers.reconciliationFallback', 'Fallback files')}</Typography.Text>
                   {nameList(report?.fallbackFiles || [])}
+                </div>
+                <div>
+                  <Typography.Text strong>{t('resellers.reconciliationUpdateMaintenance', 'Update maintenance marker')}</Typography.Text>
+                  {report?.updateMaintenanceMarkerPresent
+                    ? <Typography.Text code style={{ display: 'block' }}>panel-update-in-progress</Typography.Text>
+                    : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />}
                 </div>
                 <div>
                   <Typography.Text strong>{t('resellers.reconciliationL2tp', 'L2TP accounting evidence')}</Typography.Text>
