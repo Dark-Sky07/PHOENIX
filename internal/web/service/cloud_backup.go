@@ -78,6 +78,14 @@ func safeCloudBackupHTTPClient() *http.Client {
 	return &http.Client{Timeout: 90 * time.Second, Transport: transport}
 }
 
+// isValidRedirectURL verifies that a configurable backup endpoint is a public
+// HTTP(S) URL before a request is made. The guarded transport below repeats the
+// private-address check at dial time, closing DNS-rebinding windows.
+func isValidRedirectURL(raw string) bool {
+	_, err := SanitizePublicHTTPURL(raw, false)
+	return err == nil
+}
+
 // RunScheduledIfDue is called by the periodic cron job and triggers a backup
 // when the configured interval has elapsed.
 func (s *CloudBackupService) RunScheduledIfDue() {
@@ -196,9 +204,14 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 		if !strings.Contains(rawEndpoint, "://") {
 			rawEndpoint = "https://" + rawEndpoint
 		}
-		cleanEndpoint, err := SanitizePublicHTTPURL(rawEndpoint, false)
+		if !isValidRedirectURL(rawEndpoint) {
+			return "", fmt.Errorf("cloud backup endpoint is invalid or blocked")
+		}
+		// Normalize the endpoint after validation. The guarded transport performs
+		// the authoritative address check again when it opens the connection.
+		cleanEndpoint, err := SanitizeHTTPURL(rawEndpoint)
 		if err != nil {
-			return "", fmt.Errorf("cloud backup endpoint is invalid or blocked: %w", err)
+			return "", fmt.Errorf("cloud backup endpoint is invalid: %w", err)
 		}
 		endpoint = cleanEndpoint
 	}
@@ -582,7 +595,7 @@ func uploadWebDAV(ctx context.Context, client *http.Client, endpoint, objectKey,
 	if user != "" || pass != "" {
 		req.SetBasicAuth(user, pass)
 	}
-	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -613,7 +626,7 @@ func pruneWebDAVBackups(ctx context.Context, client *http.Client, endpoint, pref
 	if user != "" || pass != "" {
 		req.SetBasicAuth(user, pass)
 	}
-	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -650,7 +663,7 @@ func pruneWebDAVBackups(ctx context.Context, client *http.Client, endpoint, pref
 		if user != "" || pass != "" {
 			delReq.SetBasicAuth(user, pass)
 		}
-		if delResp, err := client.Do(delReq); err == nil { // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
+		if delResp, err := client.Do(delReq); err == nil {
 			delResp.Body.Close()
 		}
 	}
@@ -676,7 +689,7 @@ func uploadS3(ctx context.Context, client *http.Client, endpoint, region, bucket
 	req.Header.Set("Content-Type", "application/octet-stream")
 	signS3Request(req, payload, region, accessKey, secretKey, time.Now().UTC())
 
-	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -715,7 +728,7 @@ func pruneS3Backups(ctx context.Context, client *http.Client, endpoint, region, 
 		return err
 	}
 	signS3Request(req, nil, region, accessKey, secretKey, time.Now().UTC())
-	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -750,7 +763,7 @@ func pruneS3Backups(ctx context.Context, client *http.Client, endpoint, region, 
 			continue
 		}
 		signS3Request(delReq, nil, region, accessKey, secretKey, time.Now().UTC())
-		if delResp, err := client.Do(delReq); err == nil { // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
+		if delResp, err := client.Do(delReq); err == nil {
 			delResp.Body.Close()
 		}
 	}
