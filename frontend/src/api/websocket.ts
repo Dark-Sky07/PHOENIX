@@ -1,4 +1,4 @@
-type WebSocketListener = (...args: unknown[]) => void;
+export type WebSocketListener = (...args: unknown[]) => void;
 
 interface WebSocketMessage {
   type: string;
@@ -189,4 +189,18 @@ export class WebSocketClient {
       this.reconnectTimer = null;
     }
   }
+}
+
+let sharedClient: WebSocketClient | null = null;
+
+/**
+ * Returns the panel-wide WebSocket client. Route-specific consumers subscribe
+ * to this one connection instead of creating parallel sockets for status,
+ * traffic, and client-stat events on the same browser tab.
+ */
+export function getSharedWebSocketClient(): WebSocketClient {
+  if (sharedClient) return sharedClient;
+  const basePath = (typeof window !== 'undefined' && window.X_UI_BASE_PATH) || '';
+  sharedClient = new WebSocketClient(basePath);
+  return sharedClient;
 }

@@ -156,44 +156,34 @@ func (s *ClientService) List() ([]ClientWithAttachments, error) {
 	if err := db.Order("id ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	return clientRowsWithAttachmentsAndTraffic(db, rows)
+}
+
+// clientRowsWithAttachmentsAndTraffic builds the shared list representation
+// for a known record set. Paging calls it only after SQL has selected a small
+// page; List keeps using it for the legacy endpoints that intentionally return
+// every full record.
+func clientRowsWithAttachmentsAndTraffic(db *gorm.DB, rows []model.ClientRecord) ([]ClientWithAttachments, error) {
 	if len(rows) == 0 {
 		return []ClientWithAttachments{}, nil
 	}
 
-	clientIds := make([]int, 0, len(rows))
+	clientIDs := make([]int, 0, len(rows))
 	emails := make([]string, 0, len(rows))
 	for i := range rows {
-		clientIds = append(clientIds, rows[i].Id)
+		clientIDs = append(clientIDs, rows[i].Id)
 		if key := transferEmailKey(rows[i].Email); key != "" {
 			emails = append(emails, key)
 		}
 	}
 
-	attachments := make(map[int][]int, len(rows))
-	for _, batch := range chunkInts(clientIds, sqlInChunk) {
-		var links []model.ClientInbound
-		if err := db.Where("client_id IN ?", batch).Find(&links).Error; err != nil {
-			return nil, err
-		}
-		for _, l := range links {
-			attachments[l.ClientId] = append(attachments[l.ClientId], l.InboundId)
-		}
+	attachments, err := clientInboundIDsByRecord(db, clientIDs)
+	if err != nil {
+		return nil, err
 	}
-
-	trafficByEmail := make(map[string]*xray.ClientTraffic, len(emails))
-	if len(emails) > 0 {
-		var stats []xray.ClientTraffic
-		for _, batch := range chunkStrings(emails, sqlInChunk) {
-			var batchStats []xray.ClientTraffic
-			if err := db.Where("LOWER(TRIM(email)) IN ?", batch).Find(&batchStats).Error; err != nil {
-				return nil, err
-			}
-			stats = append(stats, batchStats...)
-		}
-		overlayGlobalTrafficValues(db, stats)
-		for i := range stats {
-			trafficByEmail[strings.ToLower(strings.TrimSpace(stats[i].Email))] = &stats[i]
-		}
+	trafficByEmail, err := clientTrafficByEmail(db, emails)
+	if err != nil {
+		return nil, err
 	}
 
 	out := make([]ClientWithAttachments, 0, len(rows))
@@ -201,10 +191,44 @@ func (s *ClientService) List() ([]ClientWithAttachments, error) {
 		out = append(out, ClientWithAttachments{
 			ClientRecord: rows[i],
 			InboundIds:   attachments[rows[i].Id],
-			Traffic:      trafficByEmail[strings.ToLower(strings.TrimSpace(rows[i].Email))],
+			Traffic:      trafficByEmail[transferEmailKey(rows[i].Email)],
 		})
 	}
 	return out, nil
+}
+
+func clientInboundIDsByRecord(db *gorm.DB, clientIDs []int) (map[int][]int, error) {
+	attachments := make(map[int][]int, len(clientIDs))
+	for _, batch := range chunkInts(clientIDs, sqlInChunk) {
+		var links []model.ClientInbound
+		if err := db.Where("client_id IN ?", batch).Find(&links).Error; err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			attachments[link.ClientId] = append(attachments[link.ClientId], link.InboundId)
+		}
+	}
+	return attachments, nil
+}
+
+func clientTrafficByEmail(db *gorm.DB, emails []string) (map[string]*xray.ClientTraffic, error) {
+	trafficByEmail := make(map[string]*xray.ClientTraffic, len(emails))
+	if len(emails) == 0 {
+		return trafficByEmail, nil
+	}
+	var stats []xray.ClientTraffic
+	for _, batch := range chunkStrings(emails, sqlInChunk) {
+		var batchStats []xray.ClientTraffic
+		if err := db.Where("LOWER(TRIM(email)) IN ?", batch).Find(&batchStats).Error; err != nil {
+			return nil, err
+		}
+		stats = append(stats, batchStats...)
+	}
+	overlayGlobalTrafficValues(db, stats)
+	for i := range stats {
+		trafficByEmail[transferEmailKey(stats[i].Email)] = &stats[i]
+	}
+	return trafficByEmail, nil
 }
 
 func (s *ClientService) HasPendingNode(inboundSvc *InboundService, email string) bool {

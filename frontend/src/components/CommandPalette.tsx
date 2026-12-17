@@ -75,10 +75,14 @@ export default function CommandPalette() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { toggleTheme, isDark } = useTheme();
-  const { isReseller } = useSession();
-  const { data: inboundOptions = [] } = useInboundOptions();
-
+  const { isReseller, loading: sessionLoading } = useSession();
   const [open, setOpen] = useState(false);
+  // The palette is mounted globally with the panel layout. Inbound shortcuts
+  // are useful only after it opens (and are never shown to resellers), so do
+  // not make every page view load its picker data.
+  const { data: inboundOptions = [] } = useInboundOptions({
+    enabled: open && !sessionLoading && !isReseller,
+  });
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const [clientHits, setClientHits] = useState<PagedClientHit[]>([]);

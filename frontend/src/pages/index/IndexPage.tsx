@@ -47,6 +47,7 @@ import AppSidebar from '@/layouts/AppSidebar';
 import { LazyMount } from '@/components/utility';
 import { setMessageInstance } from '@/utils/messageBus';
 import { usePanelUpdateInfo } from '@/api/queries/usePanelUpdateInfo';
+import { useDefaultSettings } from '@/api/queries/useDefaultSettings';
 import AccountingSafetyPanel from './AccountingSafetyPanel';
 import ResourceTile from './ResourceTile';
 import ServicePanel from './ServicePanel';
@@ -154,7 +155,8 @@ export default function IndexPage() {
     return () => { cancelled = true; };
   }, []);
 
-  const [accessLogEnable, setAccessLogEnable] = useState(false);
+  const { data: defaultSettings } = useDefaultSettings();
+  const accessLogEnable = !!defaultSettings?.accessLogEnable;
   const {
     info: panelUpdateInfo,
     checkFailed: panelUpdateCheckFailed,
@@ -177,12 +179,6 @@ export default function IndexPage() {
   const [configText, setConfigText] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingTip, setLoadingTip] = useState(t('loading'));
-
-  useEffect(() => {
-    HttpUtil.post<{ accessLogEnable?: boolean }>('/panel/api/setting/defaultSettings').then((msg) => {
-      if (msg?.success && msg.obj) setAccessLogEnable(!!msg.obj.accessLogEnable);
-    });
-  }, []);
 
   const displayVersion = useMemo(
     () => panelUpdateInfo.currentVersion || window.X_UI_CUR_VER || '?',

@@ -18,6 +18,40 @@ type GroupSummary struct {
 	Down        int64  `json:"down"`
 }
 
+// ListGroupNames returns every stored or assigned group name without loading
+// traffic counters. ListPaged only needs this picker data; avoiding the
+// client_traffics join in that hot path keeps a paged clients request bounded
+// to the data it actually renders.
+func (s *ClientService) ListGroupNames() ([]string, error) {
+	db := database.GetDB()
+	var assigned []string
+	if err := db.Model(&model.ClientRecord{}).
+		Where("group_name <> ''").
+		Distinct("group_name").
+		Pluck("group_name", &assigned).Error; err != nil {
+		return nil, err
+	}
+	var stored []string
+	if err := db.Model(&model.ClientGroup{}).Pluck("name", &stored).Error; err != nil {
+		return nil, err
+	}
+	groups := make(map[string]struct{}, len(assigned)+len(stored))
+	for _, name := range stored {
+		groups[name] = struct{}{}
+	}
+	for _, name := range assigned {
+		groups[name] = struct{}{}
+	}
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return strings.ToLower(names[i]) < strings.ToLower(names[j])
+	})
+	return names, nil
+}
+
 func (s *ClientService) ListGroups() ([]GroupSummary, error) {
 	db := database.GetDB()
 	// email is unique in both clients and client_traffics, so the LEFT JOIN
