@@ -7,6 +7,7 @@ export type closeWriter = unknown;
 export type readDeadliner = unknown;
 export type trafficLocalApplyAction = number;
 export type transportBits = number;
+export type vpsCommandRunner = unknown;
 
 export interface AllSetting {
   brandColor: string;

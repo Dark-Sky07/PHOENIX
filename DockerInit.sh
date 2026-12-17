@@ -68,7 +68,10 @@ verify_xray_sha256() {
         }
     ' "$1")"
     [ "$(printf '%s\n' "$hashes" | sed '/^$/d' | wc -l)" -eq 1 ] || return 1
-    printf '%s  %s\n' "$hashes" "$2" | sha256sum -c --status -
+    # BusyBox sha256sum (used by the Alpine builder) has no GNU --status
+    # option. Redirect its normal success line instead, while preserving the
+    # checker exit code as the pipeline's result.
+    printf '%s  %s\n' "$hashes" "$2" | sha256sum -c - >/dev/null
 }
 
 download_verified_rule() {
@@ -76,7 +79,7 @@ download_verified_rule() {
     output="$2"
     sha256="$3"
     curl_https --retry 5 -o "$output" "$url"
-    printf '%s  %s\n' "$sha256" "$output" | sha256sum -c --status -
+    printf '%s  %s\n' "$sha256" "$output" | sha256sum -c - >/dev/null
 }
 
 MTG_VER="2.2.8"
@@ -103,7 +106,7 @@ mv xray "xray-linux-${XRAY_NAME}"
 if [ "${MTG_SUPPORTED}" = "1" ]; then
     MTG_ARCHIVE="mtg-${MTG_VER}-linux-${MTG_ARCH}.tar.gz"
     curl_https --retry 5 -o "$MTG_ARCHIVE" "https://github.com/9seconds/mtg/releases/download/v${MTG_VER}/${MTG_ARCHIVE}"
-    printf '%s  %s\n' "$MTG_SHA256" "$MTG_ARCHIVE" | sha256sum -c --status -
+    printf '%s  %s\n' "$MTG_SHA256" "$MTG_ARCHIVE" | sha256sum -c - >/dev/null
     tar -tzf "$MTG_ARCHIVE" >/dev/null
     tar -xzf "$MTG_ARCHIVE"
     mv "mtg-${MTG_VER}-linux-${MTG_ARCH}/mtg" "mtg-linux-${MTG_NAME}" 2>/dev/null || mv mtg "mtg-linux-${MTG_NAME}"

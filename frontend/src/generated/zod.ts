@@ -24,6 +24,9 @@ export type trafficLocalApplyAction = z.infer<typeof trafficLocalApplyActionSche
 export const transportBitsSchema = z.number().int();
 export type transportBits = z.infer<typeof transportBitsSchema>;
 
+export const vpsCommandRunnerSchema = z.unknown();
+export type vpsCommandRunner = z.infer<typeof vpsCommandRunnerSchema>;
+
 export const AllSettingSchema = z.object({
   brandColor: z.string(),
   brandLogo: z.string(),

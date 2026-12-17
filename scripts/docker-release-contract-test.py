@@ -47,9 +47,9 @@ required_docker_init = (
     "--proto '=https' --proto-redir '=https' --tlsv1.2",
     "verify_xray_sha256",
     '"${XRAY_ARCHIVE}.dgst"',
-    'printf \'%s  %s\\n\' "$hashes" "$2" | sha256sum -c --status -',
+    'printf \'%s  %s\\n\' "$hashes" "$2" | sha256sum -c - >/dev/null',
     'MTG_SHA256="7ef19d079d85f4e00d4f8334ec1f3f3c8718e3d0ed1f3109ea9a8673138a2102"',
-    '"$MTG_SHA256" "$MTG_ARCHIVE" | sha256sum -c --status -',
+    '"$MTG_SHA256" "$MTG_ARCHIVE" | sha256sum -c - >/dev/null',
     "download_verified_rule",
     "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0",
 )
