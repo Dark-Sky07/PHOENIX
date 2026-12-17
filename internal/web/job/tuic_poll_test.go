@@ -295,6 +295,62 @@ func TestTuicCommittedPeriodicJournalRecoversAfterCrash(t *testing.T) {
 	}
 }
 
+func TestTuicCommittedPeriodicJournalRecoversAfterMarkerCleanup(t *testing.T) {
+	setupIntegrationDB(t)
+	db := database.GetDB()
+	row := xray.ClientTraffic{Email: "marker-cleaned-tuic@example.test", Enable: true}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, Deltas: []tuic.ClientTrafficDelta{{Email: row.Email, TrafficID: row.Id, Up: 47, Down: 9}}}
+	if err := service.BeginXrayPoll(batch.ID); err != nil {
+		t.Fatal(err)
+	}
+	path, err := storeTuicBatch(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&service.InboundService{}).AddTuicTrafficBatch(batch.ID, batch.Deltas); err != nil {
+		t.Fatal(err)
+	}
+	// Model a crash after successful accounting and marker cleanup, but before
+	// the durable journal was removed (or after a restored filesystem snapshot
+	// reintroduced it). This is the production sequence that must not block all
+	// traffic-sensitive workers indefinitely.
+	if err := service.FinishXrayPoll(batch.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewTuicJob().replayTuicJournal(); err != nil {
+		t.Fatalf("committed marker-cleaned journal recovery: %v", err)
+	}
+	if err := db.First(&row, row.Id).Error; err != nil || row.Up != 47 || row.Down != 9 {
+		t.Fatalf("committed sample charged twice: %+v %v", row, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("recovered journal not cleared: %v", err)
+	}
+	if unlock, err := service.LockResellerAllocation(); err != nil {
+		t.Fatalf("recovered journal still blocked allocations: %v", err)
+	} else {
+		unlock()
+	}
+}
+
+func TestTuicPeriodicRecoveryMissingMarkerWithoutReceiptRetainsEvidence(t *testing.T) {
+	setupIntegrationDB(t)
+	batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, Deltas: []tuic.ClientTrafficDelta{{Email: "missing-receipt@example.test", TrafficID: 1, Up: 47}}}
+	path, err := storeTuicBatch(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewTuicJob().replayTuicJournal(); err == nil {
+		t.Fatal("missing marker without a matching receipt was accepted")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("ambiguous journal evidence was removed: %v", err)
+	}
+}
+
 func TestTuicPeriodicRecoveryRetainsLockOnUncertainMarkerDeletion(t *testing.T) {
 	setupIntegrationDB(t)
 	db := database.GetDB()
@@ -332,7 +388,7 @@ func TestTuicPeriodicRecoveryRetainsLockOnUncertainMarkerDeletion(t *testing.T) 
 }
 
 func TestTuicPeriodicRecoveryRequiresExclusiveMarkerAndMatchingReceipt(t *testing.T) {
-	for _, mode := range []string{"foreign-marker", "missing-marker", "mismatched-receipt", "legacy-receipt"} {
+	for _, mode := range []string{"foreign-marker", "mismatched-receipt", "legacy-receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			setupIntegrationDB(t)
 			db := database.GetDB()
@@ -341,10 +397,8 @@ func TestTuicPeriodicRecoveryRequiresExclusiveMarkerAndMatchingReceipt(t *testin
 				t.Fatal(err)
 			}
 			batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, Deltas: []tuic.ClientTrafficDelta{{Email: row.Email, TrafficID: row.Id, Up: 25}}}
-			if mode != "missing-marker" {
-				if err := service.BeginXrayPoll(batch.ID); err != nil {
-					t.Fatal(err)
-				}
+			if err := service.BeginXrayPoll(batch.ID); err != nil {
+				t.Fatal(err)
 			}
 			if mode == "foreign-marker" {
 				if err := service.BeginXrayPoll(uuid.NewString()); err != nil {
@@ -377,10 +431,8 @@ func TestTuicPeriodicRecoveryRequiresExclusiveMarkerAndMatchingReceipt(t *testin
 			if _, err := os.Stat(path); err != nil {
 				t.Fatalf("journal evidence removed: %v", err)
 			}
-			if mode != "missing-marker" {
-				if err := service.VerifyXrayPollMarker(batch.ID); err != nil {
-					t.Fatalf("marker removed: %v", err)
-				}
+			if err := service.VerifyXrayPollMarker(batch.ID); err != nil {
+				t.Fatalf("marker removed: %v", err)
 			}
 		})
 	}

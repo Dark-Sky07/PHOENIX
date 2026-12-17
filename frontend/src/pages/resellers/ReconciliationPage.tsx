@@ -43,6 +43,9 @@ interface ReconciliationReport {
     available: boolean;
     databaseCount: number;
     activePollCount?: number;
+    xrayJournalCount?: number;
+    tuicJournalCount?: number;
+    nativeJournalCount?: number;
     fallbackPresent: boolean;
     maintenanceActive?: boolean;
     maintenanceRecoveryPending?: boolean;
@@ -64,6 +67,7 @@ interface ReconciliationReport {
   l2tpEvidenceFiles: string[];
   xrayJournals: string[];
   tuicJournals: string[];
+  nativeJournals: string[];
   xrayApi: { port: number; reachable: boolean; error?: string };
   warnings: string[];
 }
@@ -118,6 +122,9 @@ export function normalizeReconciliationReport(value: unknown): ReconciliationRep
       available: counterIncident.available === true,
       databaseCount: numberOr(counterIncident.databaseCount),
       ...(typeof counterIncident.activePollCount === 'number' ? { activePollCount: numberOr(counterIncident.activePollCount) } : {}),
+      ...(typeof counterIncident.xrayJournalCount === 'number' ? { xrayJournalCount: numberOr(counterIncident.xrayJournalCount) } : {}),
+      ...(typeof counterIncident.tuicJournalCount === 'number' ? { tuicJournalCount: numberOr(counterIncident.tuicJournalCount) } : {}),
+      ...(typeof counterIncident.nativeJournalCount === 'number' ? { nativeJournalCount: numberOr(counterIncident.nativeJournalCount) } : {}),
       fallbackPresent: counterIncident.fallbackPresent === true,
       ...(typeof counterIncident.maintenanceActive === 'boolean' ? { maintenanceActive: counterIncident.maintenanceActive } : {}),
       ...(typeof counterIncident.maintenanceRecoveryPending === 'boolean' ? { maintenanceRecoveryPending: counterIncident.maintenanceRecoveryPending } : {}),
@@ -133,6 +140,7 @@ export function normalizeReconciliationReport(value: unknown): ReconciliationRep
     l2tpEvidenceFiles: stringArrayOrEmpty(raw.l2tpEvidenceFiles),
     xrayJournals: stringArrayOrEmpty(raw.xrayJournals),
     tuicJournals: stringArrayOrEmpty(raw.tuicJournals),
+    nativeJournals: stringArrayOrEmpty(raw.nativeJournals),
     xrayApi: {
       port: numberOr(xrayApi.port),
       reachable: xrayApi.reachable === true,
@@ -213,6 +221,7 @@ export default function ReconciliationPage() {
       (report?.l2tpEvidenceFiles.length || 0) +
       (report?.xrayJournals.length || 0) +
       (report?.tuicJournals.length || 0) +
+      (report?.nativeJournals.length || 0) +
       (report?.xrayApi.reachable ? 0 : 1),
     [report],
   );
@@ -335,6 +344,9 @@ export default function ReconciliationPage() {
                 <Descriptions.Item label={t('resellers.reconciliationActivePolls', 'Recent active Xray polls')}>
                   {report?.counterIncident.activePollCount ?? '-'}
                 </Descriptions.Item>
+                <Descriptions.Item label={t('resellers.reconciliationLocalJournals', 'Local traffic journals (Xray / TUIC / native)')}>
+                  {report ? `${report.counterIncident.xrayJournalCount ?? '-'} / ${report.counterIncident.tuicJournalCount ?? '-'} / ${report.counterIncident.nativeJournalCount ?? '-'}` : '-'}
+                </Descriptions.Item>
                 <Descriptions.Item label={t('resellers.reconciliationPending', 'Pending in process')}>
                   {report?.counterIncident.pendingInProcess ? t('yes', 'Yes') : t('no', 'No')}
                 </Descriptions.Item>
@@ -378,8 +390,16 @@ export default function ReconciliationPage() {
                   {nameList(report?.inFlightPolls || [])}
                 </div>
                 <div>
-                  <Typography.Text strong>{t('resellers.reconciliationJournals', 'Traffic journals (never cleared here)')}</Typography.Text>
-                  {nameList([...(report?.xrayJournals || []), ...(report?.tuicJournals || [])])}
+                  <Typography.Text strong>{t('resellers.reconciliationXrayJournals', 'Xray traffic journals (never cleared here)')}</Typography.Text>
+                  {nameList(report?.xrayJournals || [])}
+                </div>
+                <div>
+                  <Typography.Text strong>{t('resellers.reconciliationTuicJournals', 'TUIC traffic journals (never cleared here)')}</Typography.Text>
+                  {nameList(report?.tuicJournals || [])}
+                </div>
+                <div>
+                  <Typography.Text strong>{t('resellers.reconciliationNativeJournals', 'Native sidecar traffic journals (never cleared here)')}</Typography.Text>
+                  {nameList(report?.nativeJournals || [])}
                 </div>
               </Space>
             </Card>

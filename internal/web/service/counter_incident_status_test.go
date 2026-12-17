@@ -121,8 +121,8 @@ func TestCounterIncidentStatusShowsOrCannotInspectTuicJournal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(TuicTrafficJournalDir(), ".pending-incomplete"), []byte("partial"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := readCounterIncidentStatus(db); !got.Available || !got.FallbackPresent {
-		t.Fatalf("incomplete TUIC journal hidden: %+v", got)
+	if got := readCounterIncidentStatus(db); !got.Available || !got.FallbackPresent || got.TuicJournalCount != 1 || got.XrayJournalCount != 0 || got.NativeJournalCount != 0 {
+		t.Fatalf("incomplete TUIC journal hidden or not identified: %+v", got)
 	}
 	if err := os.RemoveAll(TuicTrafficJournalDir()); err != nil {
 		t.Fatal(err)
@@ -135,6 +135,20 @@ func TestCounterIncidentStatusShowsOrCannotInspectTuicJournal(t *testing.T) {
 	}
 }
 
+func TestCounterIncidentStatusShowsNativeJournal(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	if err := os.MkdirAll(NativeTrafficJournalDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(NativeTrafficJournalDir(), ".pending-incomplete"), []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readCounterIncidentStatus(db); !got.Available || !got.FallbackPresent || got.NativeJournalCount != 1 || got.XrayJournalCount != 0 || got.TuicJournalCount != 0 {
+		t.Fatalf("native journal hidden or not identified: %+v", got)
+	}
+}
+
 func TestCounterIncidentStatusShowsOrCannotInspectXrayJournal(t *testing.T) {
 	setupConflictDB(t)
 	db := database.GetDB()
@@ -144,8 +158,8 @@ func TestCounterIncidentStatusShowsOrCannotInspectXrayJournal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(XrayTrafficJournalDir(), ".pending-incomplete"), []byte("partial"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := readCounterIncidentStatus(db); !got.Available || !got.FallbackPresent {
-		t.Fatalf("incomplete local journal hidden: %+v", got)
+	if got := readCounterIncidentStatus(db); !got.Available || !got.FallbackPresent || got.XrayJournalCount != 1 || got.TuicJournalCount != 0 || got.NativeJournalCount != 0 {
+		t.Fatalf("incomplete local journal hidden or not identified: %+v", got)
 	}
 	if err := os.RemoveAll(XrayTrafficJournalDir()); err != nil {
 		t.Fatal(err)
