@@ -58,6 +58,7 @@ export const CounterIncidentStatusSchema = z.object({
   activePollCount: z.number().int().nonnegative().optional(),
   fallbackPresent: z.boolean(),
   maintenanceActive: z.boolean().optional(),
+  maintenanceRecoveryPending: z.boolean().optional(),
   pendingInProcess: z.boolean(),
   daemonIdentityCount: z.number().int().nonnegative().optional(),
 });

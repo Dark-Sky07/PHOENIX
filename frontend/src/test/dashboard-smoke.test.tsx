@@ -301,8 +301,26 @@ describe('smoke: redesigned pages', () => {
     expect(container.querySelector('.ant-alert-error')).toBeNull();
   });
 
-  it('distinguishes a recent in-flight poll from persistent accounting evidence', async () => {
+  it('shows a recognized stale update hand-off as bounded maintenance, not administrator review', async () => {
     const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.counterIncidents = {
+      available: true,
+      databaseCount: 0,
+      activePollCount: 0,
+      fallbackPresent: false,
+      maintenanceActive: true,
+      maintenanceRecoveryPending: true,
+      pendingInProcess: true,
+      daemonIdentityCount: 0,
+    };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.reseller-traffic-warning')).toBeNull();
+    expect(container.querySelector('.accounting-safety-panel.is-maintenance')).toBeTruthy();
+    expect(screen.getByText('Finalizing a safe update')).toBeTruthy();
+  });
+
+  it('distinguishes a recent in-flight poll from persistent accounting evidence', async () => {    const { default: IndexPage } = await import('@/pages/index/IndexPage');
     statusObj.counterIncidents = {
       available: true,
       databaseCount: 1,

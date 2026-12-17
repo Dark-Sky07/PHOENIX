@@ -85,6 +85,8 @@ export interface CounterIncidentStatus {
   fallbackPresent: boolean;
   /** The updater's fail-closed replacement barrier is still present. */
   maintenanceActive?: boolean;
+  /** A dead updater hand-off will be settled after one safe Xray poll. */
+  maintenanceRecoveryPending?: boolean;
   pendingInProcess: boolean;
   daemonIdentityCount?: number;
 }

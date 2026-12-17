@@ -32,14 +32,23 @@ type CounterIncidentStatus struct {
 	// MaintenanceActive identifies the updater's fail-closed barrier. It is
 	// kept separate from other in-process evidence so the reconciliation view
 	// can expose and archive a stale post-update marker explicitly.
-	MaintenanceActive   bool  `json:"maintenanceActive"`
-	PendingInProcess    bool  `json:"pendingInProcess"`
-	DaemonIdentityCount int64 `json:"daemonIdentityCount"`
+	MaintenanceActive bool `json:"maintenanceActive"`
+	// MaintenanceRecoveryPending is a recognized updater hand-off whose owner
+	// exited after the replacement came up cleanly. The next successful Xray
+	// accounting poll settles it; it is not an administrator-review incident.
+	// Enforcement remains paused until that poll archives the marker.
+	MaintenanceRecoveryPending bool  `json:"maintenanceRecoveryPending"`
+	PendingInProcess           bool  `json:"pendingInProcess"`
+	DaemonIdentityCount        int64 `json:"daemonIdentityCount"`
+}
+
+func counterIncidentPendingWithoutMaintenance() bool {
+	return xrayCounterIncidentPending.Load() || xrayCoreExitPending.Load() || xrayAPIOutagePending.Load() || hasPendingXrayExitObservation() || hasPendingNodeCounterIncidents() || hasPendingGlobalCounterIncident()
 }
 
 func readCounterIncidentStatus(db *gorm.DB) CounterIncidentStatus {
 	status := CounterIncidentStatus{MaintenanceActive: UpdateMaintenanceActive()}
-	status.PendingInProcess = status.MaintenanceActive || xrayCounterIncidentPending.Load() || xrayCoreExitPending.Load() || xrayAPIOutagePending.Load() || hasPendingXrayExitObservation() || hasPendingNodeCounterIncidents() || hasPendingGlobalCounterIncident()
+	status.PendingInProcess = status.MaintenanceActive || counterIncidentPendingWithoutMaintenance()
 	entries, err := os.ReadDir(counterIncidentDir())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return status
@@ -89,5 +98,6 @@ func readCounterIncidentStatus(db *gorm.DB) CounterIncidentStatus {
 		return status
 	}
 	status.Available = true
+	status.MaintenanceRecoveryPending = maintenanceRecoveryPossible(status)
 	return status
 }

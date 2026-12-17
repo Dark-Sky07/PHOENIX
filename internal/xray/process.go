@@ -202,6 +202,12 @@ type process struct {
 	// two signals stay aligned — an email within grace always has the
 	// inbound it used within grace too.
 	localInboundLastActive map[string]int64
+	// localUnattributedLastOnline is the subset reported by Xray's live
+	// connection API without a matching byte delta in this poll. GetUsersStats
+	// proves these users are connected but cannot name the inbound; consumers
+	// must not hide them merely because another inbound had recent traffic.
+	localUnattributedLastOnline map[string]int64
+	localUnattributedOnline     []string
 	// nodeOnlineTrees holds, per direct remote node (keyed by that node's
 	// panel-local id), the GUID-keyed online-emails subtree that node
 	// reported — its own clients under its panelGuid plus every descendant
@@ -390,6 +396,21 @@ func (p *Process) GetLocalOnlineClients() []string {
 	return out
 }
 
+// GetLocalUnattributedOnlineClients returns the local users which Xray's live
+// connection API confirmed without an accompanying traffic delta. They are
+// online, but the core does not expose which configured inbound owns the idle
+// connection, so UI callers should not apply inbound-traffic gating to them.
+func (p *Process) GetLocalUnattributedOnlineClients() []string {
+	p.onlineMu.RLock()
+	defer p.onlineMu.RUnlock()
+	if len(p.localUnattributedOnline) == 0 {
+		return nil
+	}
+	out := make([]string, len(p.localUnattributedOnline))
+	copy(out, p.localUnattributedOnline)
+	return out
+}
+
 // GetMergedNodeTrees returns the union of every direct node's reported subtree,
 // keyed by the panelGuid of the node that physically hosts each client set.
 // Because each child already reports its descendants under their own GUIDs,
@@ -446,10 +467,23 @@ func (p *Process) GetLocalActiveInbounds() []string {
 // RefreshLocalOnline records that each email in activeEmails and each tag in
 // activeInboundTags had local xray traffic at now, then rebuilds onlineClients
 // and localActiveInbounds from every entry seen within graceMs, pruning older
-// ones. Called by the local XrayTrafficJob after each xray gRPC stats poll.
-// Pass nil/empty slices to only prune — NodeTrafficSyncJob does this so a
-// stopped local xray's clients and inbounds still age out between local polls.
+// ones. Called by delta-only collectors and by NodeTrafficSyncJob (with nil) to
+// age state out. It deliberately leaves live-connection attribution untouched;
+// only a complete GetUsersStats response is allowed to revise that subset.
 func (p *Process) RefreshLocalOnline(activeEmails, activeInboundTags []string, now, graceMs int64) {
+	p.refreshLocalOnline(activeEmails, activeInboundTags, nil, false, now, graceMs)
+}
+
+// RefreshLocalOnlineWithLiveUsers additionally records the users returned by a
+// successful GetUsersStats call which had no byte delta in this poll. Xray
+// confirms they are connected but does not disclose their inbound tag, so this
+// separate subset prevents an unrelated active tag from making them appear
+// offline in the per-inbound UI.
+func (p *Process) RefreshLocalOnlineWithLiveUsers(activeEmails, activeInboundTags, liveOnlyEmails []string, now, graceMs int64) {
+	p.refreshLocalOnline(activeEmails, activeInboundTags, liveOnlyEmails, true, now, graceMs)
+}
+
+func (p *Process) refreshLocalOnline(activeEmails, activeInboundTags, liveOnlyEmails []string, liveUsersObserved bool, now, graceMs int64) {
 	p.onlineMu.Lock()
 	defer p.onlineMu.Unlock()
 	if p.localLastOnline == nil {
@@ -483,6 +517,43 @@ func (p *Process) RefreshLocalOnline(activeEmails, activeInboundTags []string, n
 		}
 	}
 	p.localActiveInbounds = activeInbounds
+
+	if !liveUsersObserved {
+		p.pruneLocalUnattributedOnline(now, graceMs)
+		return
+	}
+	if p.localUnattributedLastOnline == nil {
+		p.localUnattributedLastOnline = make(map[string]int64, len(liveOnlyEmails))
+	}
+	liveOnly := make(map[string]struct{}, len(liveOnlyEmails))
+	for _, email := range liveOnlyEmails {
+		if email == "" {
+			continue
+		}
+		liveOnly[email] = struct{}{}
+		p.localUnattributedLastOnline[email] = now
+	}
+	// A traffic delta has an inbound activity signal for this poll, so it no
+	// longer needs the more conservative un-attributed UI treatment.
+	for _, email := range activeEmails {
+		if _, isLiveOnly := liveOnly[email]; !isLiveOnly {
+			delete(p.localUnattributedLastOnline, email)
+		}
+	}
+	p.pruneLocalUnattributedOnline(now, graceMs)
+}
+
+// pruneLocalUnattributedOnline is called with onlineMu held.
+func (p *Process) pruneLocalUnattributedOnline(now, graceMs int64) {
+	unattributed := make([]string, 0, len(p.localUnattributedLastOnline))
+	for email, ts := range p.localUnattributedLastOnline {
+		if now-ts < graceMs {
+			unattributed = append(unattributed, email)
+		} else {
+			delete(p.localUnattributedLastOnline, email)
+		}
+	}
+	p.localUnattributedOnline = unattributed
 }
 
 // SetNodeOnlineTree records the GUID-keyed online subtree one direct remote

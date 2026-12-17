@@ -25,7 +25,8 @@
   background: var(--phoenix-accent);
 }
 
-.accounting-safety-panel.is-polling::before {
+.accounting-safety-panel.is-polling::before,
+.accounting-safety-panel.is-maintenance::before {
   background: #1677ff;
 }
 
@@ -56,7 +57,8 @@
   font-size: 20px;
 }
 
-.accounting-safety-panel.is-polling .accounting-safety-icon {
+.accounting-safety-panel.is-polling .accounting-safety-icon,
+.accounting-safety-panel.is-maintenance .accounting-safety-icon {
   background: rgba(22, 119, 255, .12);
   color: #1677ff;
 }
