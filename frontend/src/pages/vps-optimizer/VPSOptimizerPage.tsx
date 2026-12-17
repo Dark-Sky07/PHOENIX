@@ -70,6 +70,8 @@ interface OptimizerStatus {
     available: boolean;
     current: number;
     persisted: boolean;
+    persistedValue: number;
+    liveMatchesPersisted: boolean;
     minAllowed: number;
     maxAllowed: number;
   };
@@ -79,6 +81,8 @@ interface OptimizerStatus {
     active: boolean;
     persisted: boolean;
     sizeBytes: number;
+    legacyRecoveryCopy: boolean;
+    legacyRecoverySizeBytes: number;
   };
   recovery: {
     available: boolean;
@@ -427,12 +431,18 @@ export default function VPSOptimizerPage() {
     ]);
   }, [actionMutation, messageApi, queryClient]);
 
-  const confirmAction = useCallback((request: OptimizerActionRequest, title: string, content: React.ReactNode, danger = false) => {
+  const confirmAction = useCallback((request: OptimizerActionRequest, title: string, content: React.ReactNode, danger = false, destructive = false) => {
     modal.confirm({
       title,
       content: (
         <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-          <Alert type="info" showIcon message="PHOENIX captures a local pre-change recovery point before this action starts." />
+          <Alert
+            type={destructive ? 'warning' : 'info'}
+            showIcon
+            message={destructive
+              ? 'Swap removal is destructive. PHOENIX records the pre-change configuration, but does not retain the multi-GiB swap file and cannot restore it automatically.'
+              : 'PHOENIX captures a local pre-change recovery point before this action starts.'}
+          />
           <div>{content}</div>
         </Space>
       ),
@@ -706,6 +716,15 @@ export default function VPSOptimizerPage() {
                         <Descriptions.Item label="Boot persistence">{status.managedSwap.persisted ? <Tag color="green">Configured</Tag> : <Tag>Not configured</Tag>}</Descriptions.Item>
                         <Descriptions.Item label="Scope">PHOENIX only changes its own managed swap file; existing swap devices are left untouched.</Descriptions.Item>
                       </Descriptions>
+                      {status.managedSwap.legacyRecoveryCopy && (
+                        <Alert
+                          className="optimizer-warning"
+                          type="warning"
+                          showIcon
+                          message="A legacy PHOENIX recovery copy is still using disk space"
+                          description={`${SizeFormatter.sizeFormat(status.managedSwap.legacyRecoverySizeBytes)} remains only because an older release renamed a removed managed swap into recovery. Use Remove managed swap to permanently delete this PHOENIX-owned legacy copy.`}
+                        />
+                      )}
                       <div className="optimizer-action-row">
                         <Select
                           aria-label="Managed swap size"
@@ -730,26 +749,45 @@ export default function VPSOptimizerPage() {
                         <Button
                           danger
                           icon={<DeleteOutlined />}
-                          disabled={actionDisabled || !status.managedSwap.exists || !status.capabilities.managedSwap}
+                          disabled={actionDisabled || (!status.managedSwap.exists && !status.managedSwap.legacyRecoveryCopy) || !status.capabilities.managedSwap}
                           loading={actionMutation.isPending && activeAction === 'remove_managed_swap'}
                           onClick={() => confirmAction(
                             { action: 'remove_managed_swap' },
                             'Remove PHOENIX-managed swap?',
-                            'This deactivates and deletes only the PHOENIX-managed swap file and its marked fstab entry. It does not touch any existing administrator-managed swap.',
+                            status.managedSwap.legacyRecoveryCopy
+                              ? `This deactivates and deletes only the PHOENIX-managed swap file and its marked fstab entry. It also permanently deletes the ${SizeFormatter.sizeFormat(status.managedSwap.legacyRecoverySizeBytes)} legacy PHOENIX recovery copy left by an older removal, reclaiming that disk space. It does not touch any administrator-managed swap.`
+                              : 'This deactivates and permanently deletes only the PHOENIX-managed swap file and its marked fstab entry, reclaiming its disk space. It does not touch any existing administrator-managed swap.',
+                            true,
                             true,
                           )}
-                        >Remove managed swap</Button>
+                        >{status.managedSwap.exists ? 'Remove managed swap' : 'Remove legacy swap copy'}</Button>
                       </div>
                     </Card>
 
                     <Card
                       className="optimizer-card"
                       title={<Space><ThunderboltOutlined />Memory reclaim preference</Space>}
-                      extra={status.swappiness.persisted ? <Tag color="green">Persistent</Tag> : <Tag color="gold">Not managed</Tag>}
+                      extra={status.swappiness.persisted
+                        ? status.swappiness.liveMatchesPersisted
+                          ? <Tag color="green">Verified</Tag>
+                          : <Tag color="gold">Live value unverified</Tag>
+                        : <Tag color="gold">Not managed</Tag>}
                     >
                       <Typography.Paragraph className="optimizer-card-intro">
-                        vm.swappiness is currently <strong>{status.swappiness.available ? status.swappiness.current : 'unavailable'}</strong>. Select a safe value from 1 through 100. A value of 50 is an advisory midpoint, not a 50% RAM threshold or a 50/50 memory-balance mode.
+                        vm.swappiness is currently <strong>{status.swappiness.available ? status.swappiness.current : 'unavailable'}</strong>. {status.swappiness.persisted
+                          ? <>PHOENIX saved <strong>{status.swappiness.persistedValue}</strong> for reboot persistence{status.swappiness.liveMatchesPersisted ? ' and verified that the live kernel matches it.' : ', but the effective kernel value does not currently match it.'} </>
+                          : 'PHOENIX is not managing a saved value for reboot persistence. '}
+                        Select a safe value from 1 through 100. A value of 50 is an advisory midpoint, not a 50% RAM threshold or a 50/50 memory-balance mode.
                       </Typography.Paragraph>
+                      {status.swappiness.persisted && !status.swappiness.liveMatchesPersisted && (
+                        <Alert
+                          className="optimizer-warning"
+                          type="warning"
+                          showIcon
+                          message="The saved preference is not effective right now"
+                          description={`PHOENIX saved vm.swappiness = ${status.swappiness.persistedValue}, but the kernel currently reports ${status.swappiness.available ? status.swappiness.current : 'an unavailable value'}. Apply the preference again only after resolving any host policy that blocks sysctl changes.`}
+                        />
+                      )}
                       <div className="optimizer-swatch-row" aria-label="Swappiness presets">
                         {SWAPPINESS_PRESETS.map((preset) => (
                           <Button key={preset} size="small" type={swappiness === preset ? 'primary' : 'default'} onClick={() => setSwappiness(preset)} disabled={!status.capabilities.swappiness || actionMutation.isPending}>{preset}</Button>
@@ -780,7 +818,7 @@ export default function VPSOptimizerPage() {
                           onClick={() => confirmAction(
                             { action: 'set_swappiness', swappiness },
                             `Set vm.swappiness to ${swappiness}?`,
-                            'The setting applies immediately and is written to PHOENIX’s own sysctl file for future reboots. It changes reclaim preference only.',
+                            'PHOENIX writes only its own sysctl file, applies the setting immediately, then reads the effective kernel value back before reporting success. It changes reclaim preference only.',
                           )}
                         >Apply preference</Button>
                       </div>
