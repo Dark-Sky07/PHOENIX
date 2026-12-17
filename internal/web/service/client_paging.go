@@ -245,13 +245,9 @@ func (s *ClientService) listPagedNative(inboundSvc *InboundService, settingSvc *
 	if err != nil {
 		return nil, err
 	}
-	groups, err := s.ListGroups()
+	groupNames, err := s.ListGroupNames()
 	if err != nil {
 		return nil, err
-	}
-	groupNames := make([]string, 0, len(groups))
-	for _, group := range groups {
-		groupNames = append(groupNames, group.Name)
 	}
 
 	return &ClientPageResponse{
@@ -677,13 +673,10 @@ func (s *ClientService) listPagedInMemory(inboundSvc *InboundService, settingSvc
 		// tenant cannot leak through an otherwise correctly filtered list.
 		groups = scopedClientGroups(all)
 	} else {
-		groupRows, gErr := s.ListGroups()
+		var gErr error
+		groups, gErr = s.ListGroupNames()
 		if gErr != nil {
 			return nil, gErr
-		}
-		groups = make([]string, 0, len(groupRows))
-		for _, g := range groupRows {
-			groups = append(groups, g.Name)
 		}
 	}
 

@@ -101,6 +101,45 @@ func TestListPagedNativeMatchesCompatibilityPath(t *testing.T) {
 	}
 }
 
+func TestListGroupNamesMatchesGroupSummaries(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	for _, client := range []model.ClientRecord{
+		{Email: "group-blue@example.test", Enable: true, Group: "blue"},
+		{Email: "group-red@example.test", Enable: true, Group: "red"},
+		{Email: "ungrouped@example.test", Enable: true},
+	} {
+		if err := db.Create(&client).Error; err != nil {
+			t.Fatalf("create client %q: %v", client.Email, err)
+		}
+	}
+	for _, group := range []model.ClientGroup{
+		{Name: "green"}, // preserved even before a client is assigned to it
+		{Name: "red"},   // stored + assigned must still be returned once
+	} {
+		if err := db.Create(&group).Error; err != nil {
+			t.Fatalf("create group %q: %v", group.Name, err)
+		}
+	}
+
+	svc := &ClientService{}
+	got, err := svc.ListGroupNames()
+	if err != nil {
+		t.Fatalf("list group names: %v", err)
+	}
+	summaries, err := svc.ListGroups()
+	if err != nil {
+		t.Fatalf("list group summaries: %v", err)
+	}
+	want := make([]string, 0, len(summaries))
+	for _, summary := range summaries {
+		want = append(want, summary.Name)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("group names = %#v, want summary names %#v", got, want)
+	}
+}
+
 func TestNativeClientPagingFallsBackForLiveOrScopedPredicates(t *testing.T) {
 	scope := []string{"client@example.test"}
 	cases := []ClientPageParams{
