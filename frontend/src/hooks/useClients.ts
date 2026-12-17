@@ -6,6 +6,7 @@ import { parseMsg } from '@/utils/zodValidate';
 import { keys } from '@/api/queryKeys';
 import { markLocalInvalidate } from '@/api/invalidationTracker';
 import { useSession } from '@/api/queries/useSession';
+import { useDefaultSettings } from '@/api/queries/useDefaultSettings';
 import {
   ClientHydrateSchema,
   ClientPageResponseSchema,
@@ -29,7 +30,6 @@ import {
   type BulkDeleteResult,
   type BulkDetachResult,
 } from '@/schemas/client';
-import { DefaultsPayloadSchema } from '@/schemas/defaults';
 
 export type { ClientRecord, ClientTraffic, ClientsSummary, InboundOption };
 
@@ -147,13 +147,6 @@ async function fetchInboundOptions(): Promise<InboundOption[]> {
   return Array.isArray(validated.obj) ? validated.obj : [];
 }
 
-async function fetchDefaults(): Promise<Record<string, unknown>> {
-  const msg = await HttpUtil.post('/panel/api/setting/defaultSettings', undefined, { silent: true });
-  if (!msg?.success) throw new Error(msg?.msg || 'Failed to fetch defaults');
-  const validated = parseMsg(msg, DefaultsPayloadSchema, 'setting/defaultSettings');
-  return validated.obj || {};
-}
-
 // One reseller entry from GET /panel/api/resellers/assignments.
 interface ResellerAssignment {
   resellerId: number;
@@ -209,11 +202,7 @@ export function useClients() {
     staleTime: Infinity,
   });
 
-  const defaultsQuery = useQuery({
-    queryKey: keys.settings.defaults(),
-    queryFn: fetchDefaults,
-    staleTime: Infinity,
-  });
+  const defaultsQuery = useDefaultSettings();
 
   const onlinesQuery = useQuery({
     queryKey: keys.clients.onlines(),
