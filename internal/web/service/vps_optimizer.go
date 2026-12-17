@@ -43,19 +43,23 @@ type VPSOptimizerCapacity struct {
 }
 
 type VPSOptimizerSwappiness struct {
-	Available  bool `json:"available"`
-	Current    int  `json:"current"`
-	Persisted  bool `json:"persisted"`
-	MinAllowed int  `json:"minAllowed"`
-	MaxAllowed int  `json:"maxAllowed"`
+	Available            bool `json:"available"`
+	Current              int  `json:"current"`
+	Persisted            bool `json:"persisted"`
+	PersistedValue       int  `json:"persistedValue"`
+	LiveMatchesPersisted bool `json:"liveMatchesPersisted"`
+	MinAllowed           int  `json:"minAllowed"`
+	MaxAllowed           int  `json:"maxAllowed"`
 }
 
 type VPSOptimizerManagedSwap struct {
-	Path      string `json:"path"`
-	Exists    bool   `json:"exists"`
-	Active    bool   `json:"active"`
-	Persisted bool   `json:"persisted"`
-	SizeBytes uint64 `json:"sizeBytes"`
+	Path                    string `json:"path"`
+	Exists                  bool   `json:"exists"`
+	Active                  bool   `json:"active"`
+	Persisted               bool   `json:"persisted"`
+	SizeBytes               uint64 `json:"sizeBytes"`
+	LegacyRecoveryCopy      bool   `json:"legacyRecoveryCopy"`
+	LegacyRecoverySizeBytes uint64 `json:"legacyRecoverySizeBytes"`
 }
 
 // VPSOptimizerCapabilities lets the UI accurately disable an operation that
@@ -332,9 +336,69 @@ func (s *VPSOptimizerService) fstabContainsManagedSwap(path string) bool {
 	return false
 }
 
-func (s *VPSOptimizerService) sysctlIsPersisted() bool {
+// persistedSwappiness reads only PHOENIX's dedicated sysctl file. A marker on
+// its own is not enough: status reports persistence only when the file contains
+// exactly one usable vm.swappiness value.
+func (s *VPSOptimizerService) persistedSwappiness() (int, bool, error) {
 	data, err := s.readFile(s.sysctlConfigPath)
-	return err == nil && strings.Contains(string(data), vpsOptimizerSysctlMarker)
+	if err != nil {
+		return 0, false, err
+	}
+	if !strings.Contains(string(data), vpsOptimizerSysctlMarker) {
+		return 0, false, errors.New("sysctl file is not managed by PHOENIX")
+	}
+
+	value := 0
+	found := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, rawValue, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) != "vm.swappiness" {
+			continue
+		}
+		parsed, parseErr := strconv.Atoi(strings.TrimSpace(rawValue))
+		if parseErr != nil || parsed < 1 || parsed > 100 || found {
+			return 0, false, errors.New("PHOENIX sysctl file has an invalid vm.swappiness value")
+		}
+		value = parsed
+		found = true
+	}
+	if !found {
+		return 0, false, errors.New("PHOENIX sysctl file does not set vm.swappiness")
+	}
+	return value, true, nil
+}
+
+// legacyManagedSwapRecovery identifies the exact large recovery file left by
+// versions that implemented removal as a rename. It is intentionally limited
+// to a validated PHOENIX latest removal point; it never inspects or deletes an
+// administrator-owned swap path.
+func (s *VPSOptimizerService) legacyManagedSwapRecovery() (bool, uint64, error) {
+	latest := s.recoverySlotPath(recoveryLatestSlot)
+	point, err := s.readRecoveryPoint(latest)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, err
+	}
+	if point.Action != "remove_managed_swap" || !point.ManagedSwapExists {
+		return false, 0, nil
+	}
+	info, err := s.lstat(recoverySwapPath(latest))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, fmt.Errorf("inspect legacy managed swap recovery file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, 0, errors.New("legacy managed swap recovery path is not a regular file")
+	}
+	return true, uint64(info.Size()), nil
 }
 
 func (s *VPSOptimizerService) managedSwapIsActive(path string) bool {
@@ -396,7 +460,16 @@ func (s *VPSOptimizerService) Status() VPSOptimizerStatus {
 	} else {
 		status.Warnings = append(status.Warnings, "vm.swappiness is unavailable on this host.")
 	}
-	status.Swappiness.Persisted = s.sysctlIsPersisted()
+	if value, persisted, err := s.persistedSwappiness(); err == nil && persisted {
+		status.Swappiness.Persisted = true
+		status.Swappiness.PersistedValue = value
+		status.Swappiness.LiveMatchesPersisted = status.Swappiness.Available && status.Swappiness.Current == value
+		if !status.Swappiness.LiveMatchesPersisted {
+			status.Warnings = append(status.Warnings, "PHOENIX's saved vm.swappiness value does not match the effective kernel value.")
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		status.Warnings = append(status.Warnings, "PHOENIX's vm.swappiness persistence file could not be verified.")
+	}
 
 	path := s.managedSwapPath()
 	status.ManagedSwap.Path = path
@@ -412,6 +485,12 @@ func (s *VPSOptimizerService) Status() VPSOptimizerStatus {
 	}
 	status.ManagedSwap.Active = s.managedSwapIsActive(path)
 	status.ManagedSwap.Persisted = s.fstabContainsManagedSwap(path)
+	if legacyExists, legacySize, err := s.legacyManagedSwapRecovery(); err == nil {
+		status.ManagedSwap.LegacyRecoveryCopy = legacyExists
+		status.ManagedSwap.LegacyRecoverySizeBytes = legacySize
+	} else {
+		status.Warnings = append(status.Warnings, "A legacy PHOENIX managed-swap recovery file could not be verified.")
+	}
 	status.Recovery = s.recoveryStatus()
 	return status
 }
@@ -584,6 +663,29 @@ func (s *VPSOptimizerService) updateManagedFstab(path string, enable bool) error
 	return nil
 }
 
+func (s *VPSOptimizerService) restoreSwappinessConfig(previous []byte, wasPresent bool) error {
+	if wasPresent {
+		return writeAtomicFile(s.sysctlConfigPath, previous, 0o644)
+	}
+	if err := s.remove(s.sysctlConfigPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// restoreSwappinessAfterFailure leaves neither a misleading persistence file
+// nor an unverified live value behind when sysctl rejects or fails to expose a
+// requested setting. Both restore operations are fixed commands/files owned by
+// PHOENIX; their failures are reported with the original verification failure.
+func (s *VPSOptimizerService) restoreSwappinessAfterFailure(binary string, previousLive int, previousConfig []byte, configWasPresent bool, cause error) error {
+	configErr := s.restoreSwappinessConfig(previousConfig, configWasPresent)
+	_, liveErr := s.runSpecs(30*time.Second, vpsCommandSpec{name: binary, args: []string{"-w", fmt.Sprintf("vm.swappiness=%d", previousLive)}, label: "vm.swappiness rollback"})
+	if configErr != nil || liveErr != nil {
+		return fmt.Errorf("%w; rollback of the PHOENIX sysctl file or live kernel value also failed (config: %v, kernel: %v)", cause, configErr, liveErr)
+	}
+	return cause
+}
+
 func (s *VPSOptimizerService) setSwappiness(value int) (*VPSOptimizerActionResult, error) {
 	if value < 1 || value > 100 {
 		return nil, errors.New("swappiness must be an integer from 1 through 100")
@@ -591,6 +693,10 @@ func (s *VPSOptimizerService) setSwappiness(value int) (*VPSOptimizerActionResul
 	binary, err := s.requireCommand("sysctl")
 	if err != nil {
 		return nil, err
+	}
+	previousLive, err := s.readSwappiness()
+	if err != nil {
+		return nil, fmt.Errorf("read effective vm.swappiness before update: %w", err)
 	}
 	previousConfig, configErr := s.readFile(s.sysctlConfigPath)
 	if configErr != nil && !errors.Is(configErr, os.ErrNotExist) {
@@ -607,17 +713,27 @@ func (s *VPSOptimizerService) setSwappiness(value int) (*VPSOptimizerActionResul
 		return nil, fmt.Errorf("persist vm.swappiness: %w", err)
 	}
 	output, runErr := s.runSpecs(30*time.Second, vpsCommandSpec{name: binary, args: []string{"-w", fmt.Sprintf("vm.swappiness=%d", value)}, label: "vm.swappiness update"})
-	if runErr == nil {
-		return &VPSOptimizerActionResult{Action: "set_swappiness", Message: fmt.Sprintf("vm.swappiness is now %d and will persist after restart.", value), Output: output}, nil
+	if runErr != nil {
+		return nil, s.restoreSwappinessAfterFailure(binary, previousLive, previousConfig, configErr == nil, runErr)
 	}
-	// Do not leave a setting that will unexpectedly apply on the next boot when
-	// the live kernel update failed. Restore only a prior PHOENIX-managed file.
-	if configErr == nil {
-		_ = writeAtomicFile(s.sysctlConfigPath, previousConfig, 0o644)
-	} else {
-		_ = s.remove(s.sysctlConfigPath)
+	effective, readErr := s.readSwappiness()
+	if readErr != nil {
+		return nil, s.restoreSwappinessAfterFailure(binary, previousLive, previousConfig, configErr == nil, fmt.Errorf("verify effective vm.swappiness after update: %w", readErr))
 	}
-	return nil, runErr
+	if effective != value {
+		return nil, s.restoreSwappinessAfterFailure(binary, previousLive, previousConfig, configErr == nil, fmt.Errorf("verify effective vm.swappiness after update: kernel reports %d, wanted %d", effective, value))
+	}
+	persistedValue, persisted, persistedErr := s.persistedSwappiness()
+	if persistedErr != nil || !persisted || persistedValue != value {
+		verificationErr := errors.New("verify PHOENIX vm.swappiness persistence after update")
+		if persistedErr != nil {
+			verificationErr = fmt.Errorf("%w: %v", verificationErr, persistedErr)
+		} else if persistedValue != value {
+			verificationErr = fmt.Errorf("%w: file contains %d, wanted %d", verificationErr, persistedValue, value)
+		}
+		return nil, s.restoreSwappinessAfterFailure(binary, previousLive, previousConfig, configErr == nil, verificationErr)
+	}
+	return &VPSOptimizerActionResult{Action: "set_swappiness", Message: fmt.Sprintf("vm.swappiness was verified at %d and will persist after restart.", value), Output: output}, nil
 }
 
 func (s *VPSOptimizerService) createManagedSwap(sizeGiB int) (*VPSOptimizerActionResult, error) {
@@ -706,7 +822,23 @@ func (s *VPSOptimizerService) createManagedSwap(sizeGiB int) (*VPSOptimizerActio
 	return &VPSOptimizerActionResult{Action: "create_managed_swap", Message: fmt.Sprintf("Created and activated %d GiB of PHOENIX-managed swap.", sizeGiB), Output: output}, nil
 }
 
-func (s *VPSOptimizerService) removeManagedSwap(recoveryDir string) (*VPSOptimizerActionResult, error) {
+func (s *VPSOptimizerService) restoreManagedSwapRemovalFailure(recoveryDir string, cause error) error {
+	point, readErr := s.readRecoveryPoint(recoveryDir)
+	if readErr != nil {
+		return fmt.Errorf("%w; read the recovery point to restore the managed swap: %v", cause, readErr)
+	}
+	if _, restoreErr := s.restoreRecoveryPoint(point, recoveryDir); restoreErr != nil {
+		return fmt.Errorf("%w; restore the managed swap after the failed removal: %v", cause, restoreErr)
+	}
+	return cause
+}
+
+// removeManagedSwap deletes the PHOENIX-owned file rather than renaming it
+// into recovery. A multi-GiB swap file must not be retained invisibly after an
+// operator selected removal. The pre-change point remains an audit/config
+// record, but is deliberately non-reversible because deleted capacity cannot
+// be safely restored without creating a new swap file.
+func (s *VPSOptimizerService) removeManagedSwap(recoveryDir string, removedLegacyRecoveryCopy bool) (*VPSOptimizerActionResult, error) {
 	path := s.managedSwapPath()
 	info, err := s.lstat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -727,35 +859,21 @@ func (s *VPSOptimizerService) removeManagedSwap(recoveryDir string) (*VPSOptimiz
 		}
 	}
 	if err := s.updateManagedFstab(path, false); err != nil {
-		if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
-			_, _ = s.restoreRecoveryPoint(point, recoveryDir)
-		}
-		return nil, err
+		return nil, s.restoreManagedSwapRemovalFailure(recoveryDir, fmt.Errorf("remove PHOENIX managed swap boot entry: %w", err))
 	}
 	if info != nil {
-		backupPath := recoverySwapPath(recoveryDir)
-		if _, err := s.lstat(backupPath); err == nil {
-			if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
-				_, _ = s.restoreRecoveryPoint(point, recoveryDir)
-			}
-			return nil, errors.New("managed swap recovery backup path is unexpectedly occupied")
-		} else if !errors.Is(err, os.ErrNotExist) {
-			if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
-				_, _ = s.restoreRecoveryPoint(point, recoveryDir)
-			}
-			return nil, fmt.Errorf("inspect managed swap recovery backup path: %w", err)
-		}
-		// A rename within the configured panel data directory preserves the
-		// exact swap file without copying several GiB of data. The latest
-		// recovery point can restore it, while a new mutation supersedes it.
-		if err := s.rename(path, backupPath); err != nil {
-			if point, readErr := s.readRecoveryPoint(recoveryDir); readErr == nil {
-				_, _ = s.restoreRecoveryPoint(point, recoveryDir)
-			}
-			return nil, fmt.Errorf("preserve managed swap for rollback: %w", err)
+		if err := s.remove(path); err != nil {
+			return nil, s.restoreManagedSwapRemovalFailure(recoveryDir, fmt.Errorf("delete PHOENIX managed swap file: %w", err))
 		}
 	}
-	return &VPSOptimizerActionResult{Action: "remove_managed_swap", Message: "PHOENIX-managed swap was deactivated and preserved in the latest recovery point.", Output: output}, nil
+	message := "PHOENIX-managed swap was deactivated, removed from boot configuration, and deleted. Its disk space has been reclaimed."
+	if info == nil {
+		message = "The PHOENIX-managed swap boot entry was removed; no managed swap file was present."
+	}
+	if removedLegacyRecoveryCopy {
+		message += " A legacy PHOENIX recovery copy was also deleted to reclaim its disk space."
+	}
+	return &VPSOptimizerActionResult{Action: "remove_managed_swap", Message: message, Output: output}, nil
 }
 
 func validateVPSOptimizerAction(request VPSOptimizerActionRequest) error {
@@ -799,6 +917,18 @@ func (s *VPSOptimizerService) Run(request VPSOptimizerActionRequest) (*VPSOptimi
 		return s.rollbackLatestRecoveryPoint()
 	}
 
+	// Older releases renamed a removed file into the latest recovery slot. The
+	// next explicit removal supersedes that slot and reclaims the old file too;
+	// detect it first so the operator receives a truthful result message.
+	legacyRecoveryCopy := false
+	if request.Action == "remove_managed_swap" {
+		var legacyErr error
+		legacyRecoveryCopy, _, legacyErr = s.legacyManagedSwapRecovery()
+		if legacyErr != nil {
+			return nil, fmt.Errorf("inspect legacy managed swap recovery file: %w", legacyErr)
+		}
+	}
+
 	recoveryDir, _, err := s.createLatestRecoveryPoint(request.Action)
 	if err != nil {
 		return nil, fmt.Errorf("create pre-change recovery point: %w", err)
@@ -814,7 +944,7 @@ func (s *VPSOptimizerService) Run(request VPSOptimizerActionRequest) (*VPSOptimi
 	case "create_managed_swap":
 		return s.createManagedSwap(*request.SwapSizeGiB)
 	case "remove_managed_swap":
-		return s.removeManagedSwap(recoveryDir)
+		return s.removeManagedSwap(recoveryDir, legacyRecoveryCopy)
 	default:
 		return nil, errors.New("unsupported VPS Optimizer action")
 	}
