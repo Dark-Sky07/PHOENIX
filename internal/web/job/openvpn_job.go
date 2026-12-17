@@ -222,7 +222,7 @@ func (j *OpenvpnJob) Run() {
 		return
 	}
 
-	inbounds, err := j.inboundService.GetAllInbounds()
+	inbounds, err := j.inboundService.GetEnabledLocalInboundsForProtocols(model.OpenVPN)
 	if err != nil {
 		logger.Warning("openvpn job: get inbounds failed:", err)
 		return
