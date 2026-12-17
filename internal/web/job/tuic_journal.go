@@ -1,8 +1,10 @@
 package job
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,10 +22,17 @@ import (
 
 var tuicJournalMu sync.Mutex
 
+// tuicPollJournalVersion marks periodic batches written after the historical
+// marker-only format. It is deliberately separate from the accounting payload:
+// receipts bind exactly {id,deltas}, while this field describes the recovery
+// protocol that owns the journal and marker lifecycle.
+const tuicPollJournalVersion = 2
+
 type tuicTrafficBatch struct {
 	ID           string                    `json:"id"`
 	Deltas       []tuic.ClientTrafficDelta `json:"deltas"`
 	PollMarker   bool                      `json:"pollMarker,omitempty"`
+	PollVersion  int                       `json:"pollVersion,omitempty"`
 	ManualReview bool                      `json:"manualReview,omitempty"`
 }
 
@@ -51,13 +60,31 @@ func validTuicBatchID(id string) bool {
 	}) == -1
 }
 
+func decodeTuicTrafficBatch(data []byte) (tuicTrafficBatch, error) {
+	var batch tuicTrafficBatch
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&batch); err != nil {
+		return tuicTrafficBatch{}, err
+	}
+	// Decode exactly one JSON object. A second value is never evidence emitted
+	// by the journal writer and must not be ignored during recovery.
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		if err == nil {
+			return tuicTrafficBatch{}, fmt.Errorf("multiple JSON values")
+		}
+		return tuicTrafficBatch{}, err
+	}
+	return batch, nil
+}
+
 func verifyStoredTuicBatch(dir, name string, wanted tuicTrafficBatch) error {
 	data, err := readXrayJournal(dir, name)
 	if err != nil {
 		return err
 	}
-	var saved tuicTrafficBatch
-	if err := json.Unmarshal(data, &saved); err != nil {
+	saved, err := decodeTuicTrafficBatch(data)
+	if err != nil {
 		return fmt.Errorf("invalid existing TUIC journal %q: %w", name, err)
 	}
 	if !reflect.DeepEqual(saved, wanted) {
@@ -146,8 +173,8 @@ func (j *TuicJob) replayTuicJournal() error {
 		if err != nil {
 			return err
 		}
-		var batch tuicTrafficBatch
-		if err := json.Unmarshal(data, &batch); err != nil {
+		batch, err := decodeTuicTrafficBatch(data)
+		if err != nil {
 			return fmt.Errorf("TUIC journal %s: %w", entry.Name(), err)
 		}
 		if !validTuicBatchID(batch.ID) || batch.ID+".json" != entry.Name() {
@@ -157,7 +184,7 @@ func (j *TuicJob) replayTuicJournal() error {
 			return fmt.Errorf("TUIC journal %s requires manual reconciliation", entry.Name())
 		}
 		if batch.PollMarker {
-			if err := j.recoverCommittedTuicPoll(batch); err != nil {
+			if err := j.recoverTuicPeriodicJournal(batch); err != nil {
 				return fmt.Errorf("recover TUIC periodic journal %s: %w", entry.Name(), err)
 			}
 			continue
@@ -180,21 +207,62 @@ func (j *TuicJob) replayTuicJournal() error {
 	return nil
 }
 
-// recoverCommittedTuicPoll only cleans up a journal if the shared receipt
-// proves that this exact payload already committed. Uncommitted samples lack a
-// durable ownership snapshot and must not be applied automatically on restart.
+// validateTuicPeriodicBatch rejects malformed periodic evidence before a
+// receipt can make a later retry appear safe. All periodic writers have always
+// used canonical UUIDs, unlike older shutdown journals whose IDs remain more
+// permissive for backwards compatibility.
+func validateTuicPeriodicBatch(batch tuicTrafficBatch) error {
+	parsed, err := uuid.Parse(batch.ID)
+	if err != nil || parsed.String() != batch.ID {
+		return fmt.Errorf("TUIC periodic journal has invalid batch ID")
+	}
+	if batch.PollVersion != 0 && batch.PollVersion != tuicPollJournalVersion {
+		return fmt.Errorf("TUIC periodic journal has unsupported recovery version %d; manual reconciliation required", batch.PollVersion)
+	}
+	for _, delta := range batch.Deltas {
+		if delta.Up < 0 || delta.Down < 0 {
+			return fmt.Errorf("TUIC periodic journal has negative traffic")
+		}
+		if (delta.Up != 0 || delta.Down != 0) && delta.TrafficID <= 0 {
+			return fmt.Errorf("TUIC periodic journal sample lacks traffic identity; manual reconciliation required")
+		}
+	}
+	return nil
+}
+
+// removeRecoveredTuicJournal removes a journal only after its exact payload is
+// committed and quota enforcement has been attempted. The receipt remains in
+// the database so a crash after this point is still idempotent.
+func removeRecoveredTuicJournal(batch tuicTrafficBatch) error {
+	path := filepath.Join(tuicJournalDir(), batch.ID+".json")
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("remove recovered TUIC journal: %w", err)
+	}
+	if err := syncJournalDir(tuicJournalDir()); err != nil {
+		return fmt.Errorf("sync recovered TUIC journal removal: %w", err)
+	}
+	return nil
+}
+
+// recoverTuicPeriodicJournal replays a known periodic journal without losing
+// bytes or charging the exact batch twice. The receipt is the atomic accounting
+// proof: a matching receipt is already committed, while a missing receipt lets
+// AddTuicTrafficBatch atomically establish the receipt and apply the retained
+// deltas.
 //
-// A process can crash after removing its journal and marker, then a restored
-// filesystem snapshot can reintroduce just the journal. The receipt is the
-// durable commit proof in that case; the absent marker is evidence of completed
-// cleanup, not evidence that the traffic was uncommitted. We still reject any
-// other live marker, because it belongs to a different unresolved interval and
-// must be recovered before this batch releases the global allocation fence.
-// The caller holds tuicJournalMu; on a later cleanup failure the same process
-// retains state for retry and keeps the lock only for an uncertain deletion.
-func (j *TuicJob) recoverCommittedTuicPoll(batch tuicTrafficBatch) error {
+// A marker belonging to another interval always remains a global fence. An
+// absent marker normally requires the matching receipt. The only compatibility
+// exception is the historical marker-only journal format (PollVersion == 0):
+// those writers always journaled before their atomic receipt transaction, so
+// an absent receipt proves this exact retained batch was not committed. The
+// newer explicit version never makes that inference, keeping future missing
+// marker/receipt corruption fail-closed.
+func (j *TuicJob) recoverTuicPeriodicJournal(batch tuicTrafficBatch) error {
 	if sharedTuicPoll.batch != nil {
 		return fmt.Errorf("another TUIC poll is pending")
+	}
+	if err := validateTuicPeriodicBatch(batch); err != nil {
+		return err
 	}
 	unlock, err := service.LockResellerAllocationForXrayRecovery()
 	if err != nil {
@@ -209,32 +277,53 @@ func (j *TuicJob) recoverCommittedTuicPoll(batch tuicTrafficBatch) error {
 		unlock()
 		return fmt.Errorf("verify TUIC poll marker: another poll marker requires recovery before retry")
 	}
-	if err := service.VerifyCommittedTuicTrafficBatch(batch.ID, batch.Deltas); err != nil {
+	committed, err := service.InspectTuicTrafficBatchReceipt(batch.ID, batch.Deltas)
+	if err != nil {
 		unlock()
 		return err
 	}
-	// Missing marker plus matching receipt is a completed batch whose final
-	// marker deletion already happened. Do not recreate the marker just to
-	// remove a stale journal: that would reintroduce a global barrier.
-	if !present {
-		path := filepath.Join(tuicJournalDir(), batch.ID+".json")
-		if err := os.Remove(path); err != nil {
-			unlock()
-			return fmt.Errorf("remove recovered TUIC journal: %w", err)
+	if present {
+		// The marker pins this exact persisted sample. A missing receipt is an
+		// uncommitted transaction, not a reason to drop the sample: the normal
+		// idempotent commit path below writes its receipt and applies it once.
+		sharedTuicPoll = tuicPollState{unlock: unlock, batch: &batch, committed: committed}
+		_, _, disabled, err := collectAndCommitTuic(&sharedTuicPoll, nil, &j.inboundService)
+		if disabled {
+			websocket.BroadcastInvalidate(websocket.MessageTypeInbounds)
 		}
-		if err := syncJournalDir(tuicJournalDir()); err != nil {
-			unlock()
-			return fmt.Errorf("sync recovered TUIC journal removal: %w", err)
-		}
-		unlock()
-		return nil
+		return err
 	}
-	sharedTuicPoll = tuicPollState{unlock: unlock, batch: &batch, committed: true}
-	_, _, disabled, err := collectAndCommitTuic(&sharedTuicPoll, nil, &j.inboundService)
+	if !committed {
+		if batch.PollVersion != 0 {
+			unlock()
+			return fmt.Errorf("TUIC poll marker and receipt are both absent for current-format journal; manual reconciliation required")
+		}
+		// This is the production historical state: its old writer persisted the
+		// exact JSON before attempting the receipt transaction. Receipt absence
+		// therefore proves the transaction did not commit; use the same atomic
+		// path rather than deleting evidence or guessing from client counters.
+		if err := j.inboundService.AddTuicTrafficBatch(batch.ID, batch.Deltas); err != nil {
+			unlock()
+			return fmt.Errorf("commit historical TUIC periodic journal: %w", err)
+		}
+	}
+	// Whether the receipt already existed or was just created above, accounting
+	// is now durably idempotent. Preserve the journal if enforcement or removal
+	// fails so the next attempt can prove the same payload again.
+	_, disabled, err := j.inboundService.AddTraffic(nil, nil)
+	if err != nil {
+		unlock()
+		return fmt.Errorf("enforce recovered TUIC quota: %w", err)
+	}
+	if err := removeRecoveredTuicJournal(batch); err != nil {
+		unlock()
+		return err
+	}
+	unlock()
 	if disabled {
 		websocket.BroadcastInvalidate(websocket.MessageTypeInbounds)
 	}
-	return err
+	return nil
 }
 
 func (j *TuicJob) flushTuicJournal() error {

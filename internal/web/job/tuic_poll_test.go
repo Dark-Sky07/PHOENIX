@@ -157,6 +157,14 @@ func TestTuicPeriodicPollRetainsExactBatchAndFenceOnWriteFailure(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("journal missing: %v", err)
 	}
+	data, err := readXrayJournal(tuicJournalDir(), id+".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := decodeTuicTrafficBatch(data)
+	if err != nil || stored.PollVersion != tuicPollJournalVersion {
+		t.Fatalf("new periodic journal did not persist recovery version: %+v %v", stored, err)
+	}
 	var receipts int64
 	if err := db.Model(&model.TuicTrafficReceipt{}).Where("id = ?", id).Count(&receipts).Error; err != nil || receipts != 0 {
 		t.Fatalf("failed transaction committed receipt: %d %v", receipts, err)
@@ -295,6 +303,43 @@ func TestTuicCommittedPeriodicJournalRecoversAfterCrash(t *testing.T) {
 	}
 }
 
+func TestTuicUncommittedPeriodicJournalCommitsAfterCrash(t *testing.T) {
+	setupIntegrationDB(t)
+	db := database.GetDB()
+	row := xray.ClientTraffic{Email: "uncommitted-tuic@example.test", Enable: true}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, PollVersion: tuicPollJournalVersion, Deltas: []tuic.ClientTrafficDelta{{Email: row.Email, TrafficID: row.Id, Up: 61, Down: 8}}}
+	if err := service.BeginXrayPoll(batch.ID); err != nil {
+		t.Fatal(err)
+	}
+	path, err := storeTuicBatch(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model a process death after the journal was synced but before the atomic
+	// receipt transaction began. The marker pins this exact retained batch.
+	if err := NewTuicJob().replayTuicJournal(); err != nil {
+		t.Fatalf("uncommitted journal recovery: %v", err)
+	}
+	if err := db.First(&row, row.Id).Error; err != nil || row.Up != 61 || row.Down != 8 {
+		t.Fatalf("uncommitted sample was not committed exactly once: %+v %v", row, err)
+	}
+	if err := (&service.InboundService{}).AddTuicTrafficBatch(batch.ID, batch.Deltas); err != nil {
+		t.Fatalf("exact retry was not idempotent: %v", err)
+	}
+	if err := db.First(&row, row.Id).Error; err != nil || row.Up != 61 || row.Down != 8 {
+		t.Fatalf("recovery batch charged twice: %+v %v", row, err)
+	}
+	if err := service.VerifyXrayPollMarker(batch.ID); err == nil {
+		t.Fatal("recovered uncommitted marker remains")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("recovered uncommitted journal remains: %v", err)
+	}
+}
+
 func TestTuicCommittedPeriodicJournalRecoversAfterMarkerCleanup(t *testing.T) {
 	setupIntegrationDB(t)
 	db := database.GetDB()
@@ -336,18 +381,51 @@ func TestTuicCommittedPeriodicJournalRecoversAfterMarkerCleanup(t *testing.T) {
 	}
 }
 
-func TestTuicPeriodicRecoveryMissingMarkerWithoutReceiptRetainsEvidence(t *testing.T) {
+func TestTuicCurrentPeriodicRecoveryMissingMarkerWithoutReceiptRetainsEvidence(t *testing.T) {
 	setupIntegrationDB(t)
-	batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, Deltas: []tuic.ClientTrafficDelta{{Email: "missing-receipt@example.test", TrafficID: 1, Up: 47}}}
+	batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, PollVersion: tuicPollJournalVersion, Deltas: []tuic.ClientTrafficDelta{{Email: "missing-receipt@example.test", TrafficID: 1, Up: 47}}}
 	path, err := storeTuicBatch(batch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := NewTuicJob().replayTuicJournal(); err == nil {
-		t.Fatal("missing marker without a matching receipt was accepted")
+		t.Fatal("current-format missing marker without a matching receipt was accepted")
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("ambiguous journal evidence was removed: %v", err)
+	}
+}
+
+func TestTuicHistoricalPeriodicRecoveryCommitsMissingReceiptAfterMarkerCleanup(t *testing.T) {
+	setupIntegrationDB(t)
+	db := database.GetDB()
+	row := xray.ClientTraffic{Email: "historical-missing-receipt@example.test", Enable: true}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	// PollVersion is deliberately absent: this is the exact journal shape from
+	// the marker-only historical writer deployed before the current protocol.
+	batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, Deltas: []tuic.ClientTrafficDelta{{Email: row.Email, TrafficID: row.Id, Up: 47, Down: 9}}}
+	path, err := storeTuicBatch(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewTuicJob().replayTuicJournal(); err != nil {
+		t.Fatalf("historical receipt-absent recovery: %v", err)
+	}
+	if err := db.First(&row, row.Id).Error; err != nil || row.Up != 47 || row.Down != 9 {
+		t.Fatalf("historical sample was not committed exactly once: %+v %v", row, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("historical journal was not cleared: %v", err)
+	}
+	if committed, err := service.InspectTuicTrafficBatchReceipt(batch.ID, batch.Deltas); err != nil || !committed {
+		t.Fatalf("historical recovery has no exact receipt: committed=%v err=%v", committed, err)
+	}
+	if unlock, err := service.LockResellerAllocation(); err != nil {
+		t.Fatalf("historical recovery still blocked allocations: %v", err)
+	} else {
+		unlock()
 	}
 }
 
@@ -388,7 +466,7 @@ func TestTuicPeriodicRecoveryRetainsLockOnUncertainMarkerDeletion(t *testing.T) 
 }
 
 func TestTuicPeriodicRecoveryRequiresExclusiveMarkerAndMatchingReceipt(t *testing.T) {
-	for _, mode := range []string{"foreign-marker", "mismatched-receipt", "legacy-receipt"} {
+	for _, mode := range []string{"foreign-marker", "mismatched-receipt", "legacy-receipt", "unsupported-version"} {
 		t.Run(mode, func(t *testing.T) {
 			setupIntegrationDB(t)
 			db := database.GetDB()
@@ -397,6 +475,9 @@ func TestTuicPeriodicRecoveryRequiresExclusiveMarkerAndMatchingReceipt(t *testin
 				t.Fatal(err)
 			}
 			batch := tuicTrafficBatch{ID: uuid.NewString(), PollMarker: true, Deltas: []tuic.ClientTrafficDelta{{Email: row.Email, TrafficID: row.Id, Up: 25}}}
+			if mode == "unsupported-version" {
+				batch.PollVersion = tuicPollJournalVersion + 1
+			}
 			if err := service.BeginXrayPoll(batch.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -435,6 +516,25 @@ func TestTuicPeriodicRecoveryRequiresExclusiveMarkerAndMatchingReceipt(t *testin
 				t.Fatalf("marker removed: %v", err)
 			}
 		})
+	}
+}
+
+func TestTuicPeriodicJournalRejectsUnknownFields(t *testing.T) {
+	setupIntegrationDB(t)
+	id := uuid.NewString()
+	if err := os.MkdirAll(tuicJournalDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(tuicJournalDir(), id+".json")
+	data := []byte(`{"id":"` + id + `","deltas":[],"pollMarker":true,"foreign":true}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewTuicJob().replayTuicJournal(); err == nil {
+		t.Fatal("foreign periodic journal fields were accepted")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("foreign journal evidence was removed: %v", err)
 	}
 }
 

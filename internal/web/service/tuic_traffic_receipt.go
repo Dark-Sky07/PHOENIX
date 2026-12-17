@@ -85,24 +85,43 @@ func tuicTrafficPayloadHash(id string, deltas []tuic.ClientTrafficDelta) (string
 	return fmt.Sprintf("v1:%x", sha256.Sum256(payload)), nil
 }
 
+// InspectTuicTrafficBatchReceipt reports whether the exact batch has already
+// committed. A missing receipt is distinct from a legacy or mismatched receipt:
+// it is the only state in which AddTuicTrafficBatch may safely establish the
+// receipt and apply this exact payload. It never creates a receipt or changes
+// traffic itself.
+func InspectTuicTrafficBatchReceipt(id string, deltas []tuic.ClientTrafficDelta) (committed bool, err error) {
+	hash, err := tuicTrafficPayloadHash(id, deltas)
+	if err != nil {
+		return false, err
+	}
+	db := database.GetDB()
+	if db == nil {
+		return false, errors.New("database unavailable while checking TUIC receipt")
+	}
+	var receipt model.TuicTrafficReceipt
+	if err := db.Where("id = ?", id).Take(&receipt).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("check TUIC committed receipt: %w", err)
+	}
+	if receipt.PayloadHash == "" || receipt.PayloadHash != hash {
+		return false, errors.New("TUIC receipt lacks matching payload evidence; manual reconciliation required")
+	}
+	return true, nil
+}
+
 // VerifyCommittedTuicTrafficBatch only verifies an existing receipt; it never
 // creates one or applies uncommitted deltas. Call under the allocation recovery
 // lock, with the original marker still present.
 func VerifyCommittedTuicTrafficBatch(id string, deltas []tuic.ClientTrafficDelta) error {
-	hash, err := tuicTrafficPayloadHash(id, deltas)
+	committed, err := InspectTuicTrafficBatchReceipt(id, deltas)
 	if err != nil {
 		return err
 	}
-	db := database.GetDB()
-	if db == nil {
-		return errors.New("database unavailable while checking TUIC receipt")
-	}
-	var receipt model.TuicTrafficReceipt
-	if err := db.Where("id = ?", id).Take(&receipt).Error; err != nil {
-		return fmt.Errorf("TUIC committed receipt unavailable; manual reconciliation required: %w", err)
-	}
-	if receipt.PayloadHash == "" || receipt.PayloadHash != hash {
-		return errors.New("TUIC receipt lacks matching payload evidence; manual reconciliation required")
+	if !committed {
+		return errors.New("TUIC committed receipt unavailable; manual reconciliation required: record not found")
 	}
 	return nil
 }
