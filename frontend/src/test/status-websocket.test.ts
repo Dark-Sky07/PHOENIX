@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { keys } from '@/api/queryKeys';
+import { getSharedWebSocketClient } from '@/api/websocket';
 import { applyStatusPush } from '@/api/websocketBridge';
 import { hasRecentStatusPush } from '@/api/statusTransport';
 import { Status } from '@/models/status';
@@ -11,6 +12,10 @@ afterEach(() => {
 });
 
 describe('server status WebSocket transport', () => {
+  it('shares one panel-wide client between independent subscribers', () => {
+    expect(getSharedWebSocketClient()).toBe(getSharedWebSocketClient());
+  });
+
   it('updates the REST query cache only for a valid status snapshot and becomes stale safely', () => {
     vi.useFakeTimers();
     const queryClient = new QueryClient();
