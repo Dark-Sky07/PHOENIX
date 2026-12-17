@@ -36,7 +36,7 @@ func collectAndCommitTuic(state *tuicPollState, collect func() []tuic.ClientTraf
 			return nil, false, false, fmt.Errorf("create TUIC poll marker: %w", err)
 		}
 		state.unlock = unlock
-		state.batch = &tuicTrafficBatch{ID: id, Deltas: collect(), PollMarker: true}
+		state.batch = &tuicTrafficBatch{ID: id, Deltas: collect(), PollMarker: true, PollVersion: tuicPollJournalVersion}
 	} else if state.unlock == nil {
 		unlock, err := service.LockResellerAllocationForXrayRecovery()
 		if err != nil {
