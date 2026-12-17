@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { HttpUtil, Msg } from '@/utils';
 import { parseMsg } from '@/utils/zodValidate';
 import { keys } from '@/api/queryKeys';
+import { useWebSocket } from '@/hooks/useWebSocket';
 import {
   OutboundTrafficListSchema,
   OutboundTestResultListSchema,
@@ -118,6 +119,11 @@ export function useXraySetting(
   { loadOutboundsTraffic = true }: UseXraySettingOptions = {},
 ): UseXraySettingResult {
   const queryClient = useQueryClient();
+  const applyOutboundTraffic = useCallback((payload: unknown) => {
+    if (!Array.isArray(payload)) return;
+    queryClient.setQueryData(keys.xray.outboundsTraffic(), payload);
+  }, [queryClient]);
+  useWebSocket(loadOutboundsTraffic ? { outbounds: applyOutboundTraffic } : {});
 
   const configQuery = useQuery({
     queryKey: keys.xray.config(),

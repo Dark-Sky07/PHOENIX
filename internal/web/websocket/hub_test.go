@@ -70,6 +70,47 @@ func TestHub_BroadcastDropsNilPayload(t *testing.T) {
 	}
 }
 
+func TestHub_SubscriptionsGateProductionAndFanout(t *testing.T) {
+	h := NewHub()
+	defer h.Stop()
+	go h.Run()
+
+	c := NewClient("c1")
+	h.Register(c)
+	waitClientCount(t, h, 1)
+
+	// An explicit subscription replaces the legacy all-topics default. Unknown
+	// values are ignored rather than broadening what this connection receives.
+	h.SetSubscriptions(c, []string{string(MessageTypeStatus), "not-a-topic"})
+	if !h.HasSubscribers(MessageTypeStatus) {
+		t.Fatal("status should have a subscriber")
+	}
+	if h.HasSubscribers(MessageTypeClientStats) {
+		t.Fatal("client_stats should have no subscriber")
+	}
+
+	h.Broadcast(MessageTypeClientStats, map[string]string{"heavy": "snapshot"})
+	select {
+	case msg := <-c.Send:
+		t.Fatalf("unsubscribed client received %s", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	h.Broadcast(MessageTypeStatus, map[string]string{"state": "ok"})
+	select {
+	case raw := <-c.Send:
+		var msg Message
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			t.Fatalf("status payload is not valid JSON: %v", err)
+		}
+		if msg.Type != MessageTypeStatus {
+			t.Fatalf("Type = %q, want %q", msg.Type, MessageTypeStatus)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timed out waiting for subscribed broadcast")
+	}
+}
+
 func TestHub_BroadcastDeliversToClient(t *testing.T) {
 	h := NewHub()
 	defer h.Stop()
@@ -141,6 +182,41 @@ func TestHub_StopClosesAllClients(t *testing.T) {
 		case <-time.After(500 * time.Millisecond):
 			t.Fatalf("client %s Send not closed after Stop", c.ID)
 		}
+	}
+}
+
+func TestHub_CoalescesQueuedSnapshotsByTopic(t *testing.T) {
+	h := NewHub()
+	defer h.Stop()
+
+	h.enqueue(MessageTypeStatus, []byte("older-status"))
+	h.enqueue(MessageTypeStatus, []byte("newer-status"))
+
+	queued := <-h.broadcast
+	got := h.dequeue(queued)
+	if got.messageType != MessageTypeStatus || string(got.data) != "newer-status" {
+		t.Fatalf("coalesced message = (%s, %q), want latest status", got.messageType, got.data)
+	}
+
+	h.pendingSnapshotsMu.Lock()
+	pending := len(h.pendingSnapshots)
+	h.pendingSnapshotsMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pending snapshots = %d after dequeue, want 0", pending)
+	}
+}
+
+func TestHub_OrderedMessagesAreNotCoalesced(t *testing.T) {
+	h := NewHub()
+	defer h.Stop()
+
+	h.enqueue(MessageTypeNotification, []byte("first"))
+	h.enqueue(MessageTypeNotification, []byte("second"))
+
+	first := h.dequeue(<-h.broadcast)
+	second := h.dequeue(<-h.broadcast)
+	if string(first.data) != "first" || string(second.data) != "second" {
+		t.Fatalf("ordered messages = %q, %q; want first, second", first.data, second.data)
 	}
 }
 

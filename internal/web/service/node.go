@@ -185,6 +185,20 @@ func (s *NodeService) FetchCertFingerprint(ctx context.Context, n *model.Node) (
 	return base64.StdEncoding.EncodeToString(sum[:]), nil
 }
 
+// GetSyncTargets returns the complete node records needed for heartbeat,
+// remote traffic synchronization, and global-traffic pushes. It intentionally
+// avoids GetAll's dashboard-only count and traffic scans: those aggregations
+// are expensive on large fleets and do not affect the correctness of a probe
+// or remote synchronization cycle.
+func (s *NodeService) GetSyncTargets() ([]*model.Node, error) {
+	var nodes []*model.Node
+	err := database.GetDB().Model(model.Node{}).Order("id asc").Find(&nodes).Error
+	if err != nil && err != gorm.ErrRecordNotFound {
+		return nil, err
+	}
+	return nodes, nil
+}
+
 func (s *NodeService) GetAll() ([]*model.Node, error) {
 	db := database.GetDB()
 	var nodes []*model.Node

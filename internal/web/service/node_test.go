@@ -3,9 +3,36 @@ package service
 import (
 	"testing"
 
+	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/web/runtime"
 )
+
+func TestGetSyncTargetsReturnsNodesWithoutDashboardAggregates(t *testing.T) {
+	setupConflictDB(t)
+
+	remoteNodeID := 2
+	rows := []*model.Node{
+		{Id: 1, Name: "enabled", Address: "10.0.0.1", Port: 2053, ApiToken: "token-a", Enable: true},
+		{Id: remoteNodeID, Name: "disabled", Address: "10.0.0.2", Port: 2054, ApiToken: "token-b", Enable: false},
+	}
+	for _, node := range rows {
+		if err := database.GetDB().Create(node).Error; err != nil {
+			t.Fatalf("create node %q: %v", node.Name, err)
+		}
+	}
+
+	got, err := (&NodeService{}).GetSyncTargets()
+	if err != nil {
+		t.Fatalf("GetSyncTargets: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d nodes, want 2", len(got))
+	}
+	if got[0].Name != "enabled" || got[0].ApiToken != "token-a" || got[1].Name != "disabled" {
+		t.Fatalf("unexpected sync targets: %#v", got)
+	}
+}
 
 func TestNormalizeBasePath(t *testing.T) {
 	cases := []struct {

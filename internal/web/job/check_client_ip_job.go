@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/database"
@@ -36,13 +38,39 @@ type CheckClientIpJob struct {
 	lastClear     int64
 	disAllowedIps []string
 	xrayService   service.XrayService
+
+	fail2BanMu        sync.Mutex
+	fail2BanCheckedAt time.Time
+	fail2BanAvailable bool
 }
 
 var job *CheckClientIpJob
 
-const defaultXrayAPIPort = 62789
+const (
+	defaultXrayAPIPort  = 62789
+	ipStaleAfterSeconds = int64(30 * 60)
+	// Fail2Ban availability changes only when an administrator installs,
+	// removes, or reconfigures it. Avoid spawning fail2ban-client every ten
+	// seconds while still detecting such a change promptly.
+	fail2BanProbeCacheTTL = time.Minute
+)
 
-const ipStaleAfterSeconds = int64(30 * 60)
+type ipLimitInboundSnapshot struct {
+	inbounds []ipLimitInbound
+	hasLimit bool
+}
+
+type ipLimitInbound struct {
+	inbound *model.Inbound
+	clients []model.Client
+}
+
+type ipLimitClient struct {
+	inbound     *model.Inbound
+	clients     []model.Client
+	limitIP     int
+	clientFound bool
+}
 
 // NewCheckClientIpJob creates a new client IP monitoring job instance.
 func NewCheckClientIpJob() *CheckClientIpJob {
@@ -56,15 +84,26 @@ func (j *CheckClientIpJob) Run() {
 	}
 
 	fail2BanEnabled := isFail2BanEnabled()
-	hasLimit := fail2BanEnabled && j.hasLimitIp()
+	var snapshot *ipLimitInboundSnapshot
+	hasLimit := false
+	if fail2BanEnabled {
+		var err error
+		snapshot, err = j.loadIPLimitInboundSnapshot()
+		if err != nil {
+			j.checkError(err)
+		} else {
+			hasLimit = snapshot.hasLimit
+		}
+	}
+
 	f2bInstalled := false
 	if hasLimit {
-		f2bInstalled = j.checkFail2BanInstalled()
+		f2bInstalled = j.cachedFail2BanInstalled()
 	}
 
 	if observed, apiMode := j.collectFromOnlineAPI(); apiMode {
 		if fail2BanEnabled {
-			j.processObserved(observed, j.resolveEnforce(hasLimit, f2bInstalled), true)
+			j.processObservedWithSnapshot(observed, j.resolveEnforce(hasLimit, f2bInstalled), true, snapshot)
 		}
 		// The core tracks online IPs itself, so no access log is needed in this
 		// mode; still rotate a user-configured access log hourly so it doesn't
@@ -80,7 +119,7 @@ func (j *CheckClientIpJob) Run() {
 	isAccessLogAvailable := j.checkAccessLogAvailable(hasLimit)
 
 	if fail2BanEnabled && isAccessLogAvailable {
-		shouldClearAccessLog = j.processLogFile(j.resolveEnforce(hasLimit, f2bInstalled))
+		shouldClearAccessLog = j.processLogFile(j.resolveEnforce(hasLimit, f2bInstalled), snapshot)
 	}
 
 	if shouldClearAccessLog || (isAccessLogAvailable && time.Now().Unix()-j.lastClear > 3600) {
@@ -171,36 +210,79 @@ func (j *CheckClientIpJob) clearAccessLog() {
 	j.lastClear = time.Now().Unix()
 }
 
-func (j *CheckClientIpJob) hasLimitIp() bool {
-	db := database.GetDB()
-	var inbounds []*model.Inbound
-
-	err := db.Model(model.Inbound{}).Find(&inbounds).Error
+// loadIPLimitInboundSnapshot reads only the fields the IP-limit loop needs.
+// A single snapshot is shared by the limit check and the observed-client pass,
+// preventing a full inbound scan plus one settings lookup per active client on
+// every ten-second job tick.
+func (j *CheckClientIpJob) loadIPLimitInboundSnapshot() (*ipLimitInboundSnapshot, error) {
+	var inbounds []model.Inbound
+	err := database.GetDB().Model(&model.Inbound{}).
+		Select("id", "enable", "protocol", "settings", "tag").
+		Order("id ASC").
+		Find(&inbounds).Error
 	if err != nil {
-		return false
+		return nil, err
 	}
 
-	for _, inbound := range inbounds {
-		if inbound.Settings == "" {
-			continue
-		}
-
-		settings := map[string][]model.Client{}
-		json.Unmarshal([]byte(inbound.Settings), &settings)
-		clients := settings["clients"]
-
+	snapshot := &ipLimitInboundSnapshot{
+		inbounds: make([]ipLimitInbound, 0, len(inbounds)),
+	}
+	for i := range inbounds {
+		inbound := &inbounds[i]
+		clients := clientsFromInboundSettings(inbound.Settings)
 		for _, client := range clients {
-			limitIp := client.LimitIP
-			if limitIp > 0 {
-				return true
+			if client.LimitIP > 0 {
+				snapshot.hasLimit = true
+				break
 			}
 		}
+		snapshot.inbounds = append(snapshot.inbounds, ipLimitInbound{
+			inbound: inbound,
+			clients: clients,
+		})
 	}
-
-	return false
+	return snapshot, nil
 }
 
-func (j *CheckClientIpJob) processLogFile(enforce bool) bool {
+// resolve returns the first inbound whose serialized settings match the email,
+// preserving getInboundByEmail's first-inbound behavior while reusing the
+// already parsed client list from this run's snapshot.
+func (s *ipLimitInboundSnapshot) resolve(email string) (ipLimitClient, bool) {
+	for _, entry := range s.inbounds {
+		if !strings.Contains(entry.inbound.Settings, email) {
+			continue
+		}
+		resolved := ipLimitClient{
+			inbound: entry.inbound,
+			clients: entry.clients,
+		}
+		for _, client := range entry.clients {
+			if client.Email == email {
+				resolved.limitIP = client.LimitIP
+				resolved.clientFound = true
+				break
+			}
+		}
+		return resolved, true
+	}
+	return ipLimitClient{}, false
+}
+
+func clientsFromInboundSettings(settingsData string) []model.Client {
+	if settingsData == "" {
+		return nil
+	}
+	settings := map[string][]model.Client{}
+	_ = json.Unmarshal([]byte(settingsData), &settings)
+	return settings["clients"]
+}
+
+func (j *CheckClientIpJob) hasLimitIp() bool {
+	snapshot, err := j.loadIPLimitInboundSnapshot()
+	return err == nil && snapshot.hasLimit
+}
+
+func (j *CheckClientIpJob) processLogFile(enforce bool, snapshot *ipLimitInboundSnapshot) bool {
 
 	ipRegex := regexp.MustCompile(`from (?:tcp:|udp:)?\[?([0-9a-fA-F\.:]+)\]?:\d+ accepted`)
 	emailRegex := regexp.MustCompile(`email: (.+)$`)
@@ -271,7 +353,7 @@ func (j *CheckClientIpJob) processLogFile(enforce bool) bool {
 		j.checkError(err)
 	}
 
-	return j.processObserved(inboundClientIps, enforce, false)
+	return j.processObservedWithSnapshot(inboundClientIps, enforce, false, snapshot)
 }
 
 // processObserved runs collection + enforcement for one scan's observations
@@ -280,13 +362,75 @@ func (j *CheckClientIpJob) processLogFile(enforce bool) bool {
 // lines: live entries bypass the stale cutoff, since a connection that opened
 // hours ago is still live even though its timestamp is old.
 func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64, enforce, observedAreLive bool) bool {
+	snapshot, err := j.loadIPLimitInboundSnapshot()
+	if err != nil {
+		j.checkError(err)
+	}
+	return j.processObservedWithSnapshot(observed, enforce, observedAreLive, snapshot)
+}
+
+// processObservedWithSnapshot batches the tracking-row lookup for an observed
+// set. Snapshot lookup avoids one LIKE query and one JSON parse per email;
+// when the snapshot or batch read is unavailable, it falls back to the legacy
+// per-client path so a transient database failure cannot change enforcement
+// semantics for a healthy subsequent query.
+func (j *CheckClientIpJob) processObservedWithSnapshot(observed map[string]map[string]int64, enforce, observedAreLive bool, snapshot *ipLimitInboundSnapshot) bool {
+	if snapshot == nil || len(observed) == 0 {
+		return j.processObservedIndividually(observed, enforce, observedAreLive)
+	}
+
+	emails := make([]string, 0, len(observed))
+	for email := range observed {
+		emails = append(emails, email)
+	}
+	sort.Strings(emails)
+
+	records, err := j.getInboundClientIpsByEmails(emails)
+	if err != nil {
+		j.checkError(err)
+		return j.processObservedIndividually(observed, enforce, observedAreLive)
+	}
+
+	shouldCleanLog := false
+	orphanedEmails := make([]string, 0)
+	for _, email := range emails {
+		ipTimestamps := observed[email]
+		resolved, exists := snapshot.resolve(email)
+		if !exists {
+			logger.Debugf("[LimitIP] skipping stale observed email %q (renamed or deleted)", email)
+			orphanedEmails = append(orphanedEmails, email)
+			continue
+		}
+
+		ipsWithTime := timestampsToIPWithTime(ipTimestamps)
+		clientIpsRecord, exists := records[email]
+		if !exists {
+			// Preserve the legacy first-observation behavior: create its tracking
+			// row now and defer any enforcement decision until the next scan.
+			_ = j.addInboundClientIps(email, ipsWithTime)
+			continue
+		}
+
+		shouldCleanLog = j.updateInboundClientIpsForClient(
+			clientIpsRecord,
+			resolved.inbound,
+			resolved.clients,
+			resolved.limitIP,
+			resolved.clientFound,
+			email,
+			ipsWithTime,
+			enforce,
+			observedAreLive,
+		) || shouldCleanLog
+	}
+	j.delInboundClientIpsForEmails(orphanedEmails)
+
+	return shouldCleanLog
+}
+
+func (j *CheckClientIpJob) processObservedIndividually(observed map[string]map[string]int64, enforce, observedAreLive bool) bool {
 	shouldCleanLog := false
 	for email, ipTimestamps := range observed {
-
-		// The observations can still reference a client that was just renamed
-		// or deleted; its email no longer matches any inbound. Skip it (and
-		// drop any orphaned tracking row) instead of recreating a row and
-		// logging an ERROR every run (#4963).
 		inbound, err := j.getInboundByEmail(email)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -298,22 +442,24 @@ func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64,
 			continue
 		}
 
-		// Convert to IPWithTimestamp slice
-		ipsWithTime := make([]IPWithTimestamp, 0, len(ipTimestamps))
-		for ip, timestamp := range ipTimestamps {
-			ipsWithTime = append(ipsWithTime, IPWithTimestamp{IP: ip, Timestamp: timestamp})
-		}
-
+		ipsWithTime := timestampsToIPWithTime(ipTimestamps)
 		clientIpsRecord, err := j.getInboundClientIps(email)
 		if err != nil {
-			j.addInboundClientIps(email, ipsWithTime)
+			_ = j.addInboundClientIps(email, ipsWithTime)
 			continue
 		}
 
 		shouldCleanLog = j.updateInboundClientIps(clientIpsRecord, inbound, email, ipsWithTime, enforce, observedAreLive) || shouldCleanLog
 	}
-
 	return shouldCleanLog
+}
+
+func timestampsToIPWithTime(ipTimestamps map[string]int64) []IPWithTimestamp {
+	ipsWithTime := make([]IPWithTimestamp, 0, len(ipTimestamps))
+	for ip, timestamp := range ipTimestamps {
+		ipsWithTime = append(ipsWithTime, IPWithTimestamp{IP: ip, Timestamp: timestamp})
+	}
+	return ipsWithTime
 }
 
 // mergeClientIps folds this scan's observations into the persisted set,
@@ -369,6 +515,24 @@ func partitionLiveIps(ipMap map[string]int64, observedThisScan map[string]bool) 
 	return live, historical
 }
 
+// cachedFail2BanInstalled avoids spawning fail2ban-client on every job tick.
+// The cache is per job instance, so normal test and one-shot callers retain a
+// fresh probe when they create a new job.
+func (j *CheckClientIpJob) cachedFail2BanInstalled() bool {
+	if !isFail2BanEnabled() {
+		return false
+	}
+
+	j.fail2BanMu.Lock()
+	defer j.fail2BanMu.Unlock()
+	if !j.fail2BanCheckedAt.IsZero() && time.Since(j.fail2BanCheckedAt) < fail2BanProbeCacheTTL {
+		return j.fail2BanAvailable
+	}
+	j.fail2BanAvailable = j.checkFail2BanInstalled()
+	j.fail2BanCheckedAt = time.Now()
+	return j.fail2BanAvailable
+}
+
 func (j *CheckClientIpJob) checkFail2BanInstalled() bool {
 	if !isFail2BanEnabled() {
 		return false
@@ -409,12 +573,28 @@ func (j *CheckClientIpJob) checkError(e error) {
 
 func (j *CheckClientIpJob) getInboundClientIps(clientEmail string) (*model.InboundClientIps, error) {
 	db := database.GetDB()
-	InboundClientIps := &model.InboundClientIps{}
-	err := db.Model(model.InboundClientIps{}).Where("client_email = ?", clientEmail).First(InboundClientIps).Error
+	inboundClientIps := &model.InboundClientIps{}
+	err := db.Model(model.InboundClientIps{}).Where("client_email = ?", clientEmail).First(inboundClientIps).Error
 	if err != nil {
 		return nil, err
 	}
-	return InboundClientIps, nil
+	return inboundClientIps, nil
+}
+
+func (j *CheckClientIpJob) getInboundClientIpsByEmails(clientEmails []string) (map[string]*model.InboundClientIps, error) {
+	records := make(map[string]*model.InboundClientIps, len(clientEmails))
+	if len(clientEmails) == 0 {
+		return records, nil
+	}
+
+	var rows []model.InboundClientIps
+	if err := database.GetDB().Where("client_email IN ?", clientEmails).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		records[rows[i].ClientEmail] = &rows[i]
+	}
+	return records, nil
 }
 
 func (j *CheckClientIpJob) addInboundClientIps(clientEmail string, ipsWithTime []IPWithTimestamp) error {
@@ -447,8 +627,14 @@ func (j *CheckClientIpJob) addInboundClientIps(clientEmail string, ipsWithTime [
 // that no longer maps to any inbound (a renamed or deleted client), so stale
 // access-log entries don't keep a ghost row alive (#4963).
 func (j *CheckClientIpJob) delInboundClientIps(clientEmail string) {
-	db := database.GetDB()
-	if err := db.Where("client_email = ?", clientEmail).Delete(&model.InboundClientIps{}).Error; err != nil {
+	j.delInboundClientIpsForEmails([]string{clientEmail})
+}
+
+func (j *CheckClientIpJob) delInboundClientIpsForEmails(clientEmails []string) {
+	if len(clientEmails) == 0 {
+		return
+	}
+	if err := database.GetDB().Where("client_email IN ?", clientEmails).Delete(&model.InboundClientIps{}).Error; err != nil {
 		j.checkError(err)
 	}
 }
@@ -459,22 +645,26 @@ func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.Inboun
 		return false
 	}
 
-	settings := map[string][]model.Client{}
-	json.Unmarshal([]byte(inbound.Settings), &settings)
-	clients := settings["clients"]
-
-	// Find the client's IP limit
-	var limitIp int
+	clients := clientsFromInboundSettings(inbound.Settings)
+	var limitIP int
 	var clientFound bool
 	for _, client := range clients {
 		if client.Email == clientEmail {
-			limitIp = client.LimitIP
+			limitIP = client.LimitIP
 			clientFound = true
 			break
 		}
 	}
+	return j.updateInboundClientIpsForClient(inboundClientIps, inbound, clients, limitIP, clientFound, clientEmail, newIpsWithTime, enforce, observedAreLive)
+}
 
-	if !enforce || !clientFound || limitIp <= 0 || !inbound.Enable {
+func (j *CheckClientIpJob) updateInboundClientIpsForClient(inboundClientIps *model.InboundClientIps, inbound *model.Inbound, clients []model.Client, limitIP int, clientFound bool, clientEmail string, newIpsWithTime []IPWithTimestamp, enforce, observedAreLive bool) bool {
+	if inbound.Settings == "" {
+		logger.Debug("wrong data:", inbound)
+		return false
+	}
+
+	if !enforce || !clientFound || limitIP <= 0 || !inbound.Enable {
 		// Nothing to enforce (collection-only run, no limit, client missing, or
 		// inbound disabled): record the observed IPs for the panel and return.
 		jsonIps, _ := json.Marshal(newIpsWithTime)
@@ -504,7 +694,7 @@ func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.Inboun
 	j.disAllowedIps = []string{}
 
 	// historical db-only ips are excluded from this count on purpose.
-	keptLive, bannedLive := selectIpsToBan(liveIps, limitIp)
+	keptLive, bannedLive := selectIpsToBan(liveIps, limitIP)
 	if len(bannedLive) > 0 {
 		shouldCleanLog = true
 

@@ -12,6 +12,7 @@ type Handler = (payload: unknown) => void;
  */
 export function useWebSocket(handlers: Record<string, Handler>) {
   const { isAdmin } = useSession();
+  const topicKey = Object.keys(handlers).sort().join('|');
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -22,8 +23,10 @@ export function useWebSocket(handlers: Record<string, Handler>) {
     return () => {
       for (const [event, fn] of entries) client.off(event, fn);
     };
-    // Handlers are registered once for the mounted route. Their callers use
-    // stable callbacks, while isAdmin changes only after session resolution.
+    // Route callers provide stable callbacks. topicKey deliberately changes
+    // only when the set of requested server topics changes (for example when
+    // the Xray Outbounds section is opened), avoiding needless resubscription
+    // on ordinary renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin]);
+  }, [isAdmin, topicKey]);
 }

@@ -472,6 +472,31 @@ func inboundTuicServer(protocol string, settings string) *tuic.TuicServerSetting
 	}
 }
 
+// GetEnabledLocalInboundsForProtocols retrieves the narrow desired-state
+// projection used by local daemon reconcilers. Unlike GetAllInbounds it does
+// not preload or enrich ClientStats: those jobs load canonical clients only
+// for their matching daemon inbounds, and materializing every panel client on
+// each maintenance tick wastes memory and CPU on large installations.
+//
+// Only enabled, local inbounds are returned. A disabled, remote-owned, or
+// protocol-converted inbound must be absent from the desired set so the
+// caller's manager can remove its stale local runtime during Reconcile.
+func (s *InboundService) GetEnabledLocalInboundsForProtocols(protocols ...model.Protocol) ([]*model.Inbound, error) {
+	if len(protocols) == 0 {
+		return []*model.Inbound{}, nil
+	}
+
+	var inbounds []*model.Inbound
+	err := database.GetDB().Model(model.Inbound{}).
+		Where("enable = ? AND node_id IS NULL AND protocol IN ?", true, protocols).
+		Order("id ASC").
+		Find(&inbounds).Error
+	if err != nil && err != gorm.ErrRecordNotFound {
+		return nil, err
+	}
+	return inbounds, nil
+}
+
 // GetAllInbounds retrieves all inbounds with client stats.
 func (s *InboundService) GetAllInbounds() ([]*model.Inbound, error) {
 	db := database.GetDB()
