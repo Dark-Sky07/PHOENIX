@@ -70,6 +70,47 @@ func TestHub_BroadcastDropsNilPayload(t *testing.T) {
 	}
 }
 
+func TestHub_SubscriptionsGateProductionAndFanout(t *testing.T) {
+	h := NewHub()
+	defer h.Stop()
+	go h.Run()
+
+	c := NewClient("c1")
+	h.Register(c)
+	waitClientCount(t, h, 1)
+
+	// An explicit subscription replaces the legacy all-topics default. Unknown
+	// values are ignored rather than broadening what this connection receives.
+	h.SetSubscriptions(c, []string{string(MessageTypeStatus), "not-a-topic"})
+	if !h.HasSubscribers(MessageTypeStatus) {
+		t.Fatal("status should have a subscriber")
+	}
+	if h.HasSubscribers(MessageTypeClientStats) {
+		t.Fatal("client_stats should have no subscriber")
+	}
+
+	h.Broadcast(MessageTypeClientStats, map[string]string{"heavy": "snapshot"})
+	select {
+	case msg := <-c.Send:
+		t.Fatalf("unsubscribed client received %s", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	h.Broadcast(MessageTypeStatus, map[string]string{"state": "ok"})
+	select {
+	case raw := <-c.Send:
+		var msg Message
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			t.Fatalf("status payload is not valid JSON: %v", err)
+		}
+		if msg.Type != MessageTypeStatus {
+			t.Fatalf("Type = %q, want %q", msg.Type, MessageTypeStatus)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timed out waiting for subscribed broadcast")
+	}
+}
+
 func TestHub_BroadcastDeliversToClient(t *testing.T) {
 	h := NewHub()
 	defer h.Stop()

@@ -373,34 +373,36 @@ func (j *XrayTrafficJob) run() {
 
 	j.refreshOnlinePresence(traffics, clientTraffics)
 
-	if !websocket.HasClients() {
-		return
+	if websocket.HasSubscribers(websocket.MessageTypeTraffic) {
+		payload := j.onlineSnapshotPayload()
+		payload["traffics"] = traffics
+		payload["clientTraffics"] = clientTraffics
+		websocket.BroadcastTraffic(payload)
 	}
 
-	payload := j.onlineSnapshotPayload()
-	payload["traffics"] = traffics
-	payload["clientTraffics"] = clientTraffics
-	websocket.BroadcastTraffic(payload)
-
-	clientStatsPayload := map[string]any{}
-	if stats, err := j.inboundService.GetAllClientTraffics(); err != nil {
-		logger.Warning("get all client traffics for websocket failed:", err)
-	} else if len(stats) > 0 {
-		clientStatsPayload["clients"] = stats
-	}
-	if inboundSummary, err := j.inboundService.GetInboundsTrafficSummary(); err != nil {
-		logger.Warning("get inbounds traffic summary for websocket failed:", err)
-	} else if len(inboundSummary) > 0 {
-		clientStatsPayload["inbounds"] = inboundSummary
-	}
-	if len(clientStatsPayload) > 0 {
-		websocket.BroadcastClientStats(clientStatsPayload)
+	if websocket.HasSubscribers(websocket.MessageTypeClientStats) {
+		clientStatsPayload := map[string]any{}
+		if stats, err := j.inboundService.GetAllClientTraffics(); err != nil {
+			logger.Warning("get all client traffics for websocket failed:", err)
+		} else if len(stats) > 0 {
+			clientStatsPayload["clients"] = stats
+		}
+		if inboundSummary, err := j.inboundService.GetInboundsTrafficSummary(); err != nil {
+			logger.Warning("get inbounds summary for websocket failed:", err)
+		} else if len(inboundSummary) > 0 {
+			clientStatsPayload["inbounds"] = inboundSummary
+		}
+		if len(clientStatsPayload) > 0 {
+			websocket.BroadcastClientStats(clientStatsPayload)
+		}
 	}
 
-	if updatedOutbounds, err := j.outboundService.GetOutboundsTraffic(); err == nil && updatedOutbounds != nil {
-		websocket.BroadcastOutbounds(updatedOutbounds)
-	} else if err != nil {
-		logger.Warning("get all outbounds for websocket failed:", err)
+	if websocket.HasSubscribers(websocket.MessageTypeOutbounds) {
+		if updatedOutbounds, err := j.outboundService.GetOutboundsTraffic(); err == nil && updatedOutbounds != nil {
+			websocket.BroadcastOutbounds(updatedOutbounds)
+		} else if err != nil {
+			logger.Warning("get all outbounds for websocket failed:", err)
+		}
 	}
 }
 
@@ -525,7 +527,7 @@ func (j *XrayTrafficJob) onlineSnapshotPayload() map[string]any {
 }
 
 func (j *XrayTrafficJob) broadcastOnlineSnapshot() {
-	if websocket.HasClients() {
+	if websocket.HasSubscribers(websocket.MessageTypeTraffic) {
 		websocket.BroadcastTraffic(j.onlineSnapshotPayload())
 	}
 }
