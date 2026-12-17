@@ -196,6 +196,10 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 	accessKey = strings.TrimSpace(accessKey)
 	secretKey = strings.TrimSpace(secretKey)
 
+	// Keep the validated storage URL separate from the Google Drive client
+	// secret held in endpoint. Only the validated value reaches the S3/WebDAV
+	// request helpers below.
+	var storageEndpoint string
 	if !isGoogleDriveCloudBackupProvider(provider) {
 		if endpoint == "" {
 			return "", fmt.Errorf("cloud backup endpoint is required")
@@ -213,7 +217,7 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 		if err != nil {
 			return "", fmt.Errorf("cloud backup endpoint is invalid: %w", err)
 		}
-		endpoint = cleanEndpoint
+		storageEndpoint = cleanEndpoint
 	}
 
 	payload, ext, err := buildDatabaseBackupPayload()
@@ -232,11 +236,11 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 
 	switch provider {
 	case "webdav":
-		if err := uploadWebDAV(ctx, client, endpoint, objectKey, accessKey, secretKey, payload); err != nil {
+		if err := uploadWebDAV(ctx, client, storageEndpoint, objectKey, accessKey, secretKey, payload); err != nil {
 			return "", err
 		}
 		if retention > 0 {
-			_ = pruneWebDAVBackups(ctx, client, endpoint, prefix, accessKey, secretKey, retention)
+			_ = pruneWebDAVBackups(ctx, client, storageEndpoint, prefix, accessKey, secretKey, retention)
 		}
 	case "s3":
 		if bucket == "" {
@@ -245,11 +249,11 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 		if accessKey == "" || secretKey == "" {
 			return "", fmt.Errorf("cloud backup S3 access key and secret key are required")
 		}
-		if err := uploadS3(ctx, client, endpoint, region, bucket, objectKey, accessKey, secretKey, payload); err != nil {
+		if err := uploadS3(ctx, client, storageEndpoint, region, bucket, objectKey, accessKey, secretKey, payload); err != nil {
 			return "", err
 		}
 		if retention > 0 {
-			_ = pruneS3Backups(ctx, client, endpoint, region, bucket, prefix, accessKey, secretKey, retention)
+			_ = pruneS3Backups(ctx, client, storageEndpoint, region, bucket, prefix, accessKey, secretKey, retention)
 		}
 	case "gdrive":
 		driveName := fileName
