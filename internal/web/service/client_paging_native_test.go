@@ -140,6 +140,36 @@ func TestListGroupNamesMatchesGroupSummaries(t *testing.T) {
 	}
 }
 
+func TestNativeClientPageFilterDetection(t *testing.T) {
+	setupConflictDB(t)
+	inboundSvc := &InboundService{}
+	cases := []struct {
+		name   string
+		params ClientPageParams
+		want   bool
+	}{
+		{name: "default view", params: ClientPageParams{}, want: false},
+		{name: "sort only", params: ClientPageParams{Sort: "createdAt", Order: "descend"}, want: false},
+		{name: "blank values", params: ClientPageParams{Search: "  ", Group: " , ", AutoRenew: "later"}, want: false},
+		{name: "search", params: ClientPageParams{Search: "needle"}, want: true},
+		{name: "protocol", params: ClientPageParams{Protocol: "vless"}, want: true},
+		{name: "inbound", params: ClientPageParams{Inbound: "12"}, want: true},
+		{name: "expiry", params: ClientPageParams{ExpiryFrom: 1}, want: true},
+		{name: "renewal", params: ClientPageParams{AutoRenew: "on"}, want: true},
+		{name: "telegram", params: ClientPageParams{HasTgID: "yes"}, want: true},
+		{name: "comment", params: ClientPageParams{HasComment: "no"}, want: true},
+		{name: "group", params: ClientPageParams{Group: "blue"}, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, got := nativeClientPageFilters(database.GetDB().Model(&model.ClientRecord{}), inboundSvc, tc.params)
+			if got != tc.want {
+				t.Fatalf("nativeClientPageFilters(%#v) filter flag = %t, want %t", tc.params, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNativeClientPagingFallsBackForLiveOrScopedPredicates(t *testing.T) {
 	scope := []string{"client@example.test"}
 	cases := []ClientPageParams{
