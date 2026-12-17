@@ -1270,6 +1270,40 @@ func (s *InboundService) addInbound(inbound *model.Inbound, preserveExistingClie
 	return inbound, needRestart, err
 }
 
+// localDaemonInboundHasAttachments reports whether a local daemon inbound still
+// has a credential or canonical link to retire. A detached client retains its
+// traffic history, but it must no longer keep an otherwise empty test/migrated
+// inbound permanently undeletable. Malformed settings fail closed.
+func localDaemonInboundHasAttachments(db *gorm.DB, inbound *model.Inbound) (bool, error) {
+	if db == nil || inbound == nil {
+		return false, errors.New("database and inbound are required")
+	}
+	var linked int64
+	if err := db.Model(&model.ClientInbound{}).Where("inbound_id = ?", inbound.Id).Count(&linked).Error; err != nil {
+		return false, err
+	}
+	if linked > 0 {
+		return true, nil
+	}
+
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil || settings == nil {
+		if err == nil {
+			err = errors.New("settings are null")
+		}
+		return false, fmt.Errorf("cannot verify local %s inbound %d credentials: %w", inbound.Protocol, inbound.Id, err)
+	}
+	raw, present := settings["clients"]
+	if !present || strings.TrimSpace(string(raw)) == "null" {
+		return false, nil
+	}
+	var clients []json.RawMessage
+	if err := json.Unmarshal(raw, &clients); err != nil {
+		return false, fmt.Errorf("cannot verify local %s inbound %d credentials: %w", inbound.Protocol, inbound.Id, err)
+	}
+	return len(clients) > 0, nil
+}
+
 func (s *InboundService) DelInbound(id int) (bool, error) {
 	db := database.GetDB()
 
@@ -1282,11 +1316,19 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 			return false, err
 		}
 		// A daemon stop or missing marker does not prove that all sessions
-		// stopped and published their final accounting. In particular,
-		// DelInbound historically continued deleting the row even if its local
-		// runtime removal failed. Keep the inbound and links for manual review.
+		// stopped and published their final accounting. Keep an inbound with
+		// active credentials/links for manual review, but allow deletion after
+		// every client has been explicitly detached. Detach preserves the
+		// canonical traffic total, so an empty migrated/test inbound must not
+		// remain permanently undeletable.
 		if ib.NodeID == nil && (ib.Protocol == model.OpenVPN || ib.Protocol == model.L2TP || ib.Protocol == model.SSTP || ib.Protocol == model.PPTP) {
-			return false, fmt.Errorf("local %s inbound %d requires verified disconnect and accounting before removal", ib.Protocol, ib.Id)
+			hasAttachments, attachmentErr := localDaemonInboundHasAttachments(db, &ib)
+			if attachmentErr != nil {
+				return false, attachmentErr
+			}
+			if hasAttachments {
+				return false, fmt.Errorf("local %s inbound %d requires verified disconnect and accounting before removal", ib.Protocol, ib.Id)
+			}
 		}
 	} else if !database.IsNotFound(loadErr) {
 		return false, loadErr
@@ -1325,11 +1367,19 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 		logger.Debug("DelInbound: inbound not found, id:", id)
 	}
 
-	if err := s.clientService.DetachInbound(db, id); err != nil {
-		return false, err
-	}
-
-	if err := db.Delete(model.Inbound{}, id).Error; err != nil {
+	// The associations are part of the inbound's ownership boundary. Keep their
+	// removal atomic with the canonical inbound row so a failed delete cannot
+	// silently orphan reseller scope, and a successful delete cannot leave a
+	// stale assignment that blocks a later reseller edit.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := s.clientService.DetachInbound(tx, id); err != nil {
+			return err
+		}
+		if err := tx.Where("inbound_id = ?", id).Delete(&model.ResellerInbound{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(model.Inbound{}, id).Error
+	}); err != nil {
 		return needRestart, err
 	}
 	if markDirty && ib.NodeID != nil {

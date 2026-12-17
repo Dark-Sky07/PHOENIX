@@ -108,6 +108,7 @@
     "clients": "العملاء",
     "groups": "المجموعات",
     "nodes": "النودز",
+    "vpsOptimizer": "محسن VPS",
     "settings": "إعدادات اللوحة",
     "xray": "إعدادات Xray",
     "apiDocs": "توثيق API",
@@ -889,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "نسخ رابط الدفع",
@@ -968,7 +969,7 @@
       "inboundTagsHint": "تتم المطابقة حسب وسم الاتصال الوارد. القائمة الفارغة لا تستورد أي اتصال.",
       "inboundTagsPlaceholder": "حمّل الاتصالات الواردة وحددها",
       "loadInbounds": "تحميل الاتصالات الواردة من العقدة",
-      "inboundsLoaded": "تم تحميل {{count}} اتصال وارد",
+      "inboundsLoaded": "تم تحميل {count} اتصال وارد",
       "inboundsLoadFailed": "فشل تحميل الاتصالات الواردة",
       "enable": "مفعل",
       "status": "الحالة",
@@ -2042,22 +2043,22 @@
         "expiry": "الانتهاء"
       },
       "quota80": {
-        "title": "تم تخصيص {{pct}}٪ من حصة البيانات"
+        "title": "تم تخصيص {pct}٪ من حصة البيانات"
       },
       "quota95": {
-        "title": "تم تخصيص {{pct}}٪ من حصة البيانات — حرج"
+        "title": "تم تخصيص {pct}٪ من حصة البيانات — حرج"
       },
       "quota_out": {
         "title": "نفدت حصة البيانات"
       },
       "climit80": {
-        "title": "تم استخدام {{pct}}٪ من حد العملاء"
+        "title": "تم استخدام {pct}٪ من حد العملاء"
       },
       "climit_max": {
-        "title": "تم بلوغ حد العملاء ({{count}}/{{limit}})"
+        "title": "تم بلوغ حد العملاء ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "ينتهي حساب الوكيل خلال {{days}} أيام"
+        "title": "ينتهي حساب الوكيل خلال {days} أيام"
       },
       "expired": {
         "title": "انتهت صلاحية حساب الوكيل"

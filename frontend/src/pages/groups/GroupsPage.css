@@ -1,0 +1,94 @@
+/* Groups keeps a data-rich table on wide screens and uses compact, tappable
+   summary cards below the mobile breakpoint. This avoids a six-column table
+   that requires horizontal panning for routine group operations. */
+.group-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+}
+
+.group-card {
+  padding: 12px;
+  border: 1px solid var(--phoenix-border);
+  border-radius: var(--phoenix-radius-sm);
+  background: var(--phoenix-surface-muted);
+}
+
+.group-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.group-card-name {
+  min-width: 0;
+}
+
+.group-card-name .ant-tag {
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.group-card-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.group-card-actions .ant-btn {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.group-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.group-card-metric {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--phoenix-radius-xs);
+  background: var(--phoenix-surface);
+}
+
+.group-card-metric dt {
+  margin: 0 0 3px;
+  overflow: hidden;
+  color: var(--phoenix-text-3);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.group-card-metric dd {
+  margin: 0;
+  overflow: hidden;
+  color: var(--phoenix-text);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-cards-empty {
+  padding: 28px 12px;
+}
+
+@media (max-width: 360px) {
+  .group-card-metrics {
+    grid-template-columns: 1fr;
+  }
+}

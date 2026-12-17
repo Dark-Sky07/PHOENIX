@@ -32,7 +32,7 @@ func (t *Tgbot) sendClientInvite(chatId int64, email string) {
 	}
 	expires := time.UnixMilli(expiresAt).Format("2006-01-02 15:04")
 	t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.inviteCreated",
-		"Email=="+email, "Link=="+t.buildInviteLink(code), "Expires=="+expires))
+		"Email=="+escapeTelegramHTML(email), "Link=="+escapeTelegramHTML(t.buildInviteLink(code)), "Expires=="+expires))
 }
 
 // redeemInviteStart handles /start invite_<code>: it claims the code for the
@@ -71,6 +71,6 @@ func (t *Tgbot) redeemInviteStart(chatId int64, from *telego.User, code string) 
 	}
 
 	t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.inviteRedeemed",
-		"Firstname=="+strings.TrimSpace(from.FirstName), "Email=="+email))
+		"Firstname=="+escapeTelegramHTML(strings.TrimSpace(from.FirstName)), "Email=="+escapeTelegramHTML(email)))
 	t.SendAnswer(chatId, t.I18nBot("tgbot.commands.pleaseChoose"), false)
 }

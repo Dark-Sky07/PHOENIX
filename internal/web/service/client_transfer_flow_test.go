@@ -7,6 +7,7 @@ import (
 
 	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
+	"github.com/Dark-Sky07/phoenix/internal/xray"
 )
 
 func TestImportClientFlowOverrideRequestsRuntimeRestartAndUpdatesGeneratedSettings(t *testing.T) {
@@ -88,6 +89,76 @@ func TestImportClientFlowOverrideRequestsRuntimeRestartAndUpdatesGeneratedSettin
 	}
 	if report.NeedRestart {
 		t.Fatal("idempotent flow import requested an unnecessary restart")
+	}
+}
+
+func TestTransferReplaceAttachmentsDetachesDaemonInboundsAndRetainsTraffic(t *testing.T) {
+	for _, protocol := range []model.Protocol{model.PPTP, model.SSTP, model.L2TP, model.OpenVPN} {
+		t.Run(string(protocol), func(t *testing.T) {
+			setupConflictDB(t)
+			db := database.GetDB()
+			oldInbound := &model.Inbound{
+				UserId:   1,
+				Tag:      "transfer-old-" + string(protocol),
+				Port:     19501,
+				Protocol: protocol,
+				Settings: `{"clients":[{"email":"migrate@example.test","password":"secret","enable":true}]}`,
+			}
+			newInbound := &model.Inbound{
+				UserId:   1,
+				Tag:      "transfer-new-" + string(protocol),
+				Port:     19502,
+				Protocol: model.VLESS,
+				Settings: `{"clients":[]}`,
+			}
+			if err := db.Create(oldInbound).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(newInbound).Error; err != nil {
+				t.Fatal(err)
+			}
+			client := &model.ClientRecord{Email: "migrate@example.test", UUID: "transfer-destination-id", Enable: true}
+			if err := db.Create(client).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(&model.ClientInbound{ClientId: client.Id, InboundId: oldInbound.Id}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(&xray.ClientTraffic{Email: client.Email, Up: 101, Down: 202, Enable: true}).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			report, err := (&ClientService{}).ImportClients(&InboundService{}, ClientTransferEnvelope{
+				Format:             clientTransferFormat,
+				Version:            clientTransferVersion,
+				ReplaceAttachments: true,
+				Clients: []ClientTransferEntry{{
+					Client:     model.Client{Email: client.Email},
+					InboundIds: []int{newInbound.Id},
+				}},
+			}, nil)
+			if err != nil {
+				t.Fatalf("replace attachments: %v", err)
+			}
+			if report.Failed != 0 || report.Updated != 1 {
+				t.Fatalf("unexpected transfer report: %+v", report)
+			}
+
+			ids, err := (&ClientService{}).GetInboundIdsForRecord(client.Id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ids) != 1 || ids[0] != newInbound.Id {
+				t.Fatalf("daemon attachment was not replaced: %v", ids)
+			}
+			var traffic xray.ClientTraffic
+			if err := db.Where("email = ?", client.Email).First(&traffic).Error; err != nil {
+				t.Fatalf("transfer removed traffic history: %v", err)
+			}
+			if traffic.Up != 101 || traffic.Down != 202 {
+				t.Fatalf("transfer changed traffic history: %+v", traffic)
+			}
+		})
 	}
 }
 

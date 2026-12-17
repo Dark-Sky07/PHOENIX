@@ -108,6 +108,7 @@
     "clients": "客户端",
     "groups": "分组",
     "nodes": "节点",
+    "vpsOptimizer": "VPS 优化器",
     "settings": "面板设置",
     "xray": "Xray 配置",
     "apiDocs": "API 文档",
@@ -889,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "复制支付链接",
@@ -968,7 +969,7 @@
       "inboundTagsHint": "按入站标签匹配。空选择不会导入任何入站。",
       "inboundTagsPlaceholder": "加载并选择入站",
       "loadInbounds": "从节点加载入站",
-      "inboundsLoaded": "已加载 {{count}} 个入站",
+      "inboundsLoaded": "已加载 {count} 个入站",
       "inboundsLoadFailed": "加载入站失败",
       "enable": "已启用",
       "status": "状态",
@@ -2042,22 +2043,22 @@
         "expiry": "到期"
       },
       "quota80": {
-        "title": "流量配额已分配 {{pct}}%"
+        "title": "流量配额已分配 {pct}%"
       },
       "quota95": {
-        "title": "流量配额已分配 {{pct}}% — 严重"
+        "title": "流量配额已分配 {pct}% — 严重"
       },
       "quota_out": {
         "title": "流量配额已耗尽"
       },
       "climit80": {
-        "title": "客户上限已使用 {{pct}}%"
+        "title": "客户上限已使用 {pct}%"
       },
       "climit_max": {
-        "title": "已达客户上限（{{count}}/{{limit}}）"
+        "title": "已达客户上限（{count}/{limit}）"
       },
       "expiry_soon": {
-        "title": "经销商账户将在 {{days}} 天后到期"
+        "title": "经销商账户将在 {days} 天后到期"
       },
       "expired": {
         "title": "经销商账户已到期"

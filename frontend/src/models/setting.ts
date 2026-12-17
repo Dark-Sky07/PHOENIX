@@ -146,6 +146,9 @@ export class AllSetting {
   hasApiToken = false;
   hasWarpSecret = false;
   hasNordSecret = false;
+  hasCloudBackupAccessKey = false;
+  hasCloudBackupSecretKey = false;
+  hasCloudBackupEndpointSecret = false;
 
   constructor(data?: unknown) {
     if (data != null) {

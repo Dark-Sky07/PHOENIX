@@ -54,19 +54,23 @@ type XrayAPIHealth struct {
 // client identities because an operator must be able to identify and archive
 // a dangling mapping; it is never exposed to resellers.
 type ReconciliationReport struct {
-	Available         bool                       `json:"available"`
-	GeneratedAt       int64                      `json:"generatedAt"`
-	CounterIncident   CounterIncidentStatus      `json:"counterIncident"`
-	DanglingMappings  []ResellerClientMappingRow `json:"danglingMappings"`
-	DBIncidents       []CounterIncidentRow       `json:"dbIncidents"`
-	InFlightPolls     []string                   `json:"inFlightPolls"`
-	FallbackFiles     []string                   `json:"fallbackFiles"`
-	L2TPMarkerPresent bool                       `json:"l2tpMarkerPresent"`
-	L2TPEvidenceFiles []string                   `json:"l2tpEvidenceFiles"`
-	XrayJournals      []string                   `json:"xrayJournals"`
-	TuicJournals      []string                   `json:"tuicJournals"`
-	XrayAPI           XrayAPIHealth              `json:"xrayApi"`
-	Warnings          []string                   `json:"warnings"`
+	Available        bool                       `json:"available"`
+	GeneratedAt      int64                      `json:"generatedAt"`
+	CounterIncident  CounterIncidentStatus      `json:"counterIncident"`
+	DanglingMappings []ResellerClientMappingRow `json:"danglingMappings"`
+	DBIncidents      []CounterIncidentRow       `json:"dbIncidents"`
+	InFlightPolls    []string                   `json:"inFlightPolls"`
+	FallbackFiles    []string                   `json:"fallbackFiles"`
+	// UpdateMaintenanceMarkerPresent is the updater's durable replacement
+	// barrier. It is not traffic data, but a stale marker keeps every accounting
+	// worker fail-closed until an operator has verified the replacement runtime.
+	UpdateMaintenanceMarkerPresent bool          `json:"updateMaintenanceMarkerPresent"`
+	L2TPMarkerPresent              bool          `json:"l2tpMarkerPresent"`
+	L2TPEvidenceFiles              []string      `json:"l2tpEvidenceFiles"`
+	XrayJournals                   []string      `json:"xrayJournals"`
+	TuicJournals                   []string      `json:"tuicJournals"`
+	XrayAPI                        XrayAPIHealth `json:"xrayApi"`
+	Warnings                       []string      `json:"warnings"`
 }
 
 type ReconcileOptions struct {
@@ -75,15 +79,16 @@ type ReconcileOptions struct {
 }
 
 type ReconcileResult struct {
-	DryRun                 bool     `json:"dryRun"`
-	BackupDir              string   `json:"backupDir,omitempty"`
-	ArchivedMappings       int64    `json:"archivedMappings"`
-	ClearedIncidents       int64    `json:"clearedIncidents"`
-	ClearedPolls           int64    `json:"clearedPolls"`
-	MovedFallbackFiles     int64    `json:"movedFallbackFiles"`
-	MovedL2TPMarker        bool     `json:"movedL2tpMarker"`
-	MovedL2TPEvidenceFiles int64    `json:"movedL2tpEvidenceFiles"`
-	Warnings               []string `json:"warnings"`
+	DryRun                       bool     `json:"dryRun"`
+	BackupDir                    string   `json:"backupDir,omitempty"`
+	ArchivedMappings             int64    `json:"archivedMappings"`
+	ClearedIncidents             int64    `json:"clearedIncidents"`
+	ClearedPolls                 int64    `json:"clearedPolls"`
+	MovedFallbackFiles           int64    `json:"movedFallbackFiles"`
+	MovedUpdateMaintenanceMarker bool     `json:"movedUpdateMaintenanceMarker"`
+	MovedL2TPMarker              bool     `json:"movedL2tpMarker"`
+	MovedL2TPEvidenceFiles       int64    `json:"movedL2tpEvidenceFiles"`
+	Warnings                     []string `json:"warnings"`
 }
 
 // emptySlice keeps the public JSON schema stable. A nil Go slice serializes as
@@ -220,6 +225,11 @@ func checkXrayAPIHealth() XrayAPIHealth {
 	return XrayAPIHealth{Port: port, Reachable: true}
 }
 
+// reconciliationXrayAPIHealth is a seam for deterministic safety tests. The
+// production path always calls checkXrayAPIHealth; it is not a configuration
+// override and no request can change it.
+var reconciliationXrayAPIHealth = checkXrayAPIHealth
+
 // ReadReconciliationReport collects every local evidence source that can gate
 // reseller operations. Journal files are reported but never cleared by the
 // API: they may contain unapplied traffic and require replay first.
@@ -227,11 +237,15 @@ func ReadReconciliationReport(db *gorm.DB) ReconciliationReport {
 	report := ReconciliationReport{
 		Available:   db != nil,
 		GeneratedAt: time.Now().UnixMilli(),
-		XrayAPI:     checkXrayAPIHealth(),
+		XrayAPI:     reconciliationXrayAPIHealth(),
 	}
 	var err error
 	if report.CounterIncident = readCounterIncidentStatus(db); !report.CounterIncident.Available {
 		report.Warnings = append(report.Warnings, "Counter incident status is unavailable; treat the panel as degraded.")
+	}
+	report.UpdateMaintenanceMarkerPresent = report.CounterIncident.MaintenanceActive
+	if report.UpdateMaintenanceMarkerPresent {
+		report.Warnings = append(report.Warnings, "The transactional update maintenance marker is still present. Accounting remains paused until the replacement runtime is verified and the marker is explicitly archived.")
 	}
 	if report.DanglingMappings, err = listDanglingResellerClientMappings(db); err != nil {
 		report.Available = false
@@ -282,6 +296,36 @@ func writeReconciliationBackup(dir string, name string, value any) error {
 // archiveL2TPReconciliationEvidence moves exactly the files present in the
 // reviewed report. A new observation is deliberately left live and prevents
 // the matching database barrier from being cleared below.
+// archiveUpdateMaintenanceMarker handles the updater's fail-closed marker
+// separately from traffic evidence. A successful API health check is required
+// by the caller before it can be archived: a live panel must never clear the
+// fence while the replacement runtime is still unavailable. The original file
+// is moved into the operator's backup, never silently deleted.
+func archiveUpdateMaintenanceMarker(report ReconciliationReport, backupDir string, result *ReconcileResult) error {
+	if !report.UpdateMaintenanceMarkerPresent {
+		return nil
+	}
+	path := updateMaintenanceMarkerPath()
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect update maintenance marker: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("refuse to archive a non-regular update maintenance marker")
+	}
+	if err := os.Rename(path, filepath.Join(backupDir, updateMaintenanceMarker)); err != nil {
+		return fmt.Errorf("archive update maintenance marker: %w", err)
+	}
+	if err := syncCounterIncidentDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("sync update maintenance marker archive: %w", err)
+	}
+	if err := syncCounterIncidentDir(backupDir); err != nil {
+		return fmt.Errorf("sync update maintenance backup: %w", err)
+	}
+	result.MovedUpdateMaintenanceMarker = true
+	return nil
+}
+
 func archiveL2TPReconciliationEvidence(report ReconciliationReport, backupDir string, result *ReconcileResult) error {
 	if !report.L2TPMarkerPresent && len(report.L2TPEvidenceFiles) == 0 {
 		return nil
@@ -354,8 +398,13 @@ func ReconcileCounterIncidents(db *gorm.DB, options ReconcileOptions) (Reconcile
 	if options.DryRun {
 		result.ArchivedMappings = int64(len(report.DanglingMappings))
 		result.ClearedIncidents = int64(len(report.DBIncidents))
-		result.ClearedPolls = int64(len(report.InFlightPolls))
+		// An Xray journal contains a batch that may still need its matching
+		// marker to replay safely. Preview the marker as retained, not clearable.
+		if len(report.XrayJournals) == 0 {
+			result.ClearedPolls = int64(len(report.InFlightPolls))
+		}
 		result.MovedFallbackFiles = int64(len(report.FallbackFiles))
+		result.MovedUpdateMaintenanceMarker = report.UpdateMaintenanceMarkerPresent
 		result.MovedL2TPMarker = report.L2TPMarkerPresent
 		result.MovedL2TPEvidenceFiles = int64(len(report.L2TPEvidenceFiles))
 		result.Warnings = append(result.Warnings, "Dry run: no evidence was changed.")
@@ -376,6 +425,9 @@ func ReconcileCounterIncidents(db *gorm.DB, options ReconcileOptions) (Reconcile
 	report = ReadReconciliationReport(db)
 	if !report.Available {
 		return result, errors.New("reconciliation refused because its evidence report is incomplete")
+	}
+	if report.UpdateMaintenanceMarkerPresent && !report.XrayAPI.Reachable {
+		return result, errors.New("update maintenance marker remains active until the replacement Xray API is reachable; do not clear it during an unfinished update")
 	}
 
 	backupRoot := filepath.Join(config.GetDBFolderPath(), "reconciliation-backups", time.Now().UTC().Format("20060102-150405.000"))
@@ -405,6 +457,9 @@ func ReconcileCounterIncidents(db *gorm.DB, options ReconcileOptions) (Reconcile
 		if err := syncCounterIncidentDir(counterIncidentDir()); err != nil {
 			return result, fmt.Errorf("sync fallback directory: %w", err)
 		}
+	}
+	if err := archiveUpdateMaintenanceMarker(report, backupRoot, &result); err != nil {
+		return result, err
 	}
 	if err := archiveL2TPReconciliationEvidence(report, backupRoot, &result); err != nil {
 		return result, err
@@ -468,17 +523,24 @@ func ReconcileCounterIncidents(db *gorm.DB, options ReconcileOptions) (Reconcile
 			result.ClearedIncidents = cleared.RowsAffected
 		}
 		if len(report.InFlightPolls) > 0 {
-			if err := writeReconciliationBackup(backupRoot, "in-flight-polls.json", report.InFlightPolls); err != nil {
-				return fmt.Errorf("back up poll markers: %w", err)
+			if len(report.XrayJournals) > 0 {
+				// A journal can hold a counter interval which has not reached the
+				// database yet. Do not remove its durable fence as part of a broad
+				// reconciliation action: replay or investigate the journal first.
+				result.Warnings = append(result.Warnings, "In-flight Xray poll markers were retained because an Xray traffic journal still needs replay or review.")
+			} else {
+				if err := writeReconciliationBackup(backupRoot, "in-flight-polls.json", report.InFlightPolls); err != nil {
+					return fmt.Errorf("back up poll markers: %w", err)
+				}
+				// The same snapshot rule applies to durable poll barriers. A marker
+				// created after the report belongs to a later poll and must remain
+				// until it has its own evidence and reconciliation decision.
+				cleared := tx.Where("id IN ?", report.InFlightPolls).Delete(&model.XrayTrafficInFlight{})
+				if cleared.Error != nil {
+					return fmt.Errorf("clear poll markers: %w", cleared.Error)
+				}
+				result.ClearedPolls = cleared.RowsAffected
 			}
-			// The same snapshot rule applies to durable poll barriers. A marker
-			// created after the report belongs to a later poll and must remain
-			// until it has its own evidence and reconciliation decision.
-			cleared := tx.Where("id IN ?", report.InFlightPolls).Delete(&model.XrayTrafficInFlight{})
-			if cleared.Error != nil {
-				return fmt.Errorf("clear poll markers: %w", cleared.Error)
-			}
-			result.ClearedPolls = cleared.RowsAffected
 		}
 		return nil
 	})
@@ -500,6 +562,7 @@ func ReconciliationNeeded(report ReconciliationReport) bool {
 		len(report.DBIncidents) > 0 ||
 		len(report.InFlightPolls) > 0 ||
 		len(report.FallbackFiles) > 0 ||
+		report.UpdateMaintenanceMarkerPresent ||
 		report.L2TPMarkerPresent ||
 		len(report.L2TPEvidenceFiles) > 0 ||
 		len(report.XrayJournals) > 0 ||

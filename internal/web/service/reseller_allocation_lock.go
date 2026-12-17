@@ -72,16 +72,29 @@ func releasePostgresAllocationLock(conn *sql.Conn) {
 // a sidecar file lock and PostgreSQL uses a session advisory lock. Neither is
 // a substitute for atomic creation or fencing a lost database connection.
 func LockResellerAllocation() (func(), error) {
-	return lockResellerAllocation(false)
+	return lockResellerAllocation(false, false)
+}
+
+// LockResellerMetadataMutation serializes administrative reseller account and
+// ownership metadata changes without treating an unrelated pending Xray poll
+// marker as a reason to freeze them. It must never be used for a mutation that
+// can allocate/release client quota, alter balances, or delete traffic evidence.
+//
+// A moved panel can legitimately retain an in-flight poll marker while its
+// transferred reseller credentials and inbound ownership still need correcting.
+// The shared process/database lock and local traffic-journal fence are both
+// retained. Only the in-flight poll-marker fence is bypassed.
+func LockResellerMetadataMutation() (func(), error) {
+	return lockResellerAllocation(true, false)
 }
 
 // LockResellerAllocationForXrayRecovery is reserved for replaying Xray
 // journals while in-flight markers deliberately block normal mutations.
 func LockResellerAllocationForXrayRecovery() (func(), error) {
-	return lockResellerAllocation(true)
+	return lockResellerAllocation(true, true)
 }
 
-func lockResellerAllocation(recovery bool) (func(), error) {
+func lockResellerAllocation(skipInFlightPollFence, skipJournalFence bool) (func(), error) {
 	resellerAllocationMu.Lock()
 	db := database.GetDB()
 	if db == nil {
@@ -106,12 +119,14 @@ func lockResellerAllocation(recovery bool) (func(), error) {
 		}
 		return nil, fmt.Errorf("acquire reseller allocation lock: %w", err)
 	}
-	if !recovery {
+	if !skipInFlightPollFence {
 		if err := pendingXrayPollError(db); err != nil {
 			unlock()
 			resellerAllocationMu.Unlock()
 			return nil, err
 		}
+	}
+	if !skipJournalFence {
 		if err := pendingXrayJournalError(); err != nil {
 			unlock()
 			resellerAllocationMu.Unlock()

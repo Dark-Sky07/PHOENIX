@@ -134,6 +134,7 @@ echo "Arch: $(arch)"
 # This keeps failures observable and prevents a broken download from replacing
 # the currently installed core.
 xray_update_archive=""
+xray_update_digest=""
 xray_update_version=""
 panel_update_archive=""
 update_stage_root=""
@@ -171,8 +172,28 @@ resolve_latest_xray_version() {
     printf '%s\n' "$version"
 }
 
+verify_sha256_file() {
+    local expected="$1" file="$2"
+    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 1
+    printf '%s  %s\n' "$expected" "$file" | sha256sum -c --status -
+}
+
+extract_xray_sha256() {
+    local digest_file="$1"
+    # Xray publishes OpenSSL's `SHA2-256= <digest>` output in .dgst assets.
+    # Accept exactly one valid SHA-256 line, not a merely present or malformed
+    # digest file, before allowing a privileged archive to be unpacked.
+    awk -F '= ' '
+        tolower($1) == "sha2-256" || tolower($1) == "sha256" {
+            if (length($2) == 64 && $2 ~ /^[[:xdigit:]]+$/) {
+                print tolower($2)
+            }
+        }
+    ' "$digest_file"
+}
+
 stage_latest_xray() {
-    local xray_arch archive_url
+    local xray_arch archive_url digest_url expected_hash hashes
     xray_update_version="${PHOENIX_XRAY_VERSION:-$(resolve_latest_xray_version)}" || _fail "ERROR: Failed to resolve the latest Xray-core release."
     case "$(arch)" in
         amd64) xray_arch="64" ;;
@@ -185,12 +206,35 @@ stage_latest_xray() {
         *) _fail "ERROR: Unsupported architecture for Xray-core: $(arch)" ;;
     esac
     archive_url="https://github.com/XTLS/Xray-core/releases/download/${xray_update_version}/Xray-linux-${xray_arch}.zip"
-    xray_update_archive=$(mktemp "/tmp/xray-${xray_update_version#v}.XXXXXX.zip")
-    if ! ${curl_bin} -fsSL --retry 3 -o "$xray_update_archive" "$archive_url"; then
+    digest_url="${archive_url}.dgst"
+    xray_update_archive=$(mktemp "/tmp/xray-${xray_update_version#v}.XXXXXX.zip") || _fail "ERROR: Could not create an Xray-core staging file."
+    xray_update_digest=$(mktemp "/tmp/xray-${xray_update_version#v}.XXXXXX.dgst") || {
         rm -f "$xray_update_archive"
         xray_update_archive=""
-        _fail "ERROR: Failed to download Xray-core ${xray_update_version}; panel update aborted safely."
+        _fail "ERROR: Could not create an Xray-core digest staging file."
+    }
+    if ! download_update_file "$xray_update_archive" "$archive_url" || ! download_update_file "$xray_update_digest" "$digest_url"; then
+        rm -f "$xray_update_archive" "$xray_update_digest"
+        xray_update_archive=""
+        xray_update_digest=""
+        _fail "ERROR: Failed to download Xray-core ${xray_update_version} and its SHA-256 digest; panel update aborted safely."
     fi
+    hashes="$(extract_xray_sha256 "$xray_update_digest")"
+    if [[ "$(printf '%s\n' "$hashes" | sed '/^$/d' | wc -l)" -ne 1 ]]; then
+        rm -f "$xray_update_archive" "$xray_update_digest"
+        xray_update_archive=""
+        xray_update_digest=""
+        _fail "ERROR: Xray-core ${xray_update_version} did not publish one valid SHA-256 digest; panel update aborted safely."
+    fi
+    expected_hash="${hashes//$'\n'/}"
+    if ! verify_sha256_file "$expected_hash" "$xray_update_archive"; then
+        rm -f "$xray_update_archive" "$xray_update_digest"
+        xray_update_archive=""
+        xray_update_digest=""
+        _fail "ERROR: Xray-core ${xray_update_version} SHA-256 verification failed; panel update aborted safely."
+    fi
+    rm -f "$xray_update_digest"
+    xray_update_digest=""
     if ! unzip -tq "$xray_update_archive" >/dev/null 2>&1; then
         rm -f "$xray_update_archive"
         xray_update_archive=""
@@ -536,10 +580,48 @@ install_pppvpn() {
     echo -e "${green}SSTP/PPTP prerequisites are ready (sstp-server ${sstp_version}; pptpd: $(command -v pptpd)).${plain}"
 }
 
+# acme.sh runs with root privileges when issuing and renewing certificates.
+# Fetch a pinned, checksummed source archive rather than executing a mutable
+# network response. Automatic self-upgrades are disabled so renewals continue
+# to run the reviewed version until PHOENIX pins a new checksum.
+PHOENIX_ACME_VERSION="3.1.7"
+PHOENIX_ACME_SHA256="1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+
+install_pinned_acme() {
+    local work_dir archive source_dir
+    work_dir="$(mktemp -d "${TMPDIR:-/tmp}/phoenix-acme.XXXXXX")" || return 1
+    archive="${work_dir}/acme.sh.tar.gz"
+    source_dir="${work_dir}/source"
+
+    if ! curl -4fL --retry 3 --connect-timeout 15 --proto '=https' --tlsv1.2 \
+        -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}"; then
+        echo -e "${red}Failed to download the pinned acme.sh archive.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! printf '%s  %s\n' "${PHOENIX_ACME_SHA256}" "${archive}" | sha256sum -c - >/dev/null 2>&1; then
+        echo -e "${red}The acme.sh archive checksum did not match.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! mkdir -p "${source_dir}" || ! tar -xzf "${archive}" -C "${source_dir}" --strip-components=1 || [[ ! -s "${source_dir}/acme.sh" ]]; then
+        echo -e "${red}Failed to prepare the verified acme.sh source.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! "${source_dir}/acme.sh" --install --auto-upgrade 0; then
+        echo -e "${red}Installation of acme.sh failed.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    rm -rf "${work_dir}"
+    return 0
+}
+
 install_acme() {
     echo -e "${green}Installing acme.sh for SSL certificate management...${plain}"
     cd ~ || return 1
-    curl -s https://get.acme.sh | sh > /dev/null 2>&1
+    install_pinned_acme
     if [ $? -ne 0 ]; then
         echo -e "${red}Failed to install acme.sh${plain}"
         return 1
@@ -774,7 +856,7 @@ ssl_cert_issue() {
     if ! command -v ~/.acme.sh/acme.sh &> /dev/null; then
         echo "acme.sh could not be found. Installing now..."
         cd ~ || return 1
-        curl -s https://get.acme.sh | sh
+        install_pinned_acme
         if [ $? -ne 0 ]; then
             echo -e "${red}Failed to install acme.sh${plain}"
             return 1
@@ -1224,11 +1306,11 @@ config_after_update() {
 
 download_update_file() {
     local destination="$1" url="$2"
-    if ${curl_bin} -fLRsS --retry 3 -o "$destination" "$url"; then
+    if ${curl_bin} -fLRsS --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$destination" "$url"; then
         return 0
     fi
     echo -e "${yellow}Retrying download over IPv4...${plain}"
-    ${curl_bin} -4fLRsS --retry 3 -o "$destination" "$url"
+    ${curl_bin} -4fLRsS --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$destination" "$url"
 }
 
 preserve_update_data() {
@@ -1435,17 +1517,46 @@ end_update_maintenance() {
     echo -e "${green}Accounting maintenance barrier cleared after stable runtime verification.${plain}"
 }
 
+valid_phoenix_release_tag() {
+    [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]]
+}
+
+release_archive_sha256() {
+    local checksum_file="$1" archive_name="$2" hashes
+    hashes="$(awk -v name="$archive_name" '
+        $2 == name && length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ {
+            print tolower($1)
+        }
+    ' "$checksum_file")"
+    if [[ "$(printf '%s\n' "$hashes" | sed '/^$/d' | wc -l)" -ne 1 ]]; then
+        return 1
+    fi
+    printf '%s' "${hashes//$'\n'/}"
+}
+
 stage_update_assets() {
-    local parent archive_name service_url
+    local parent archive_name checksum_name checksum_file expected_hash service_url
     parent="$(dirname "$xui_folder")"
     update_stage_root=$(mktemp -d "${parent}/.x-ui-update.XXXXXX") || return 1
     update_stage_dir="${update_stage_root}/x-ui"
     archive_name="x-ui-linux-$(arch).tar.gz"
+    checksum_name="${archive_name}.sha256"
     panel_update_archive="${update_stage_root}/${archive_name}"
+    checksum_file="${update_stage_root}/${checksum_name}"
 
-    if ! download_update_file "$panel_update_archive" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/${archive_name}"; then
+    if ! download_update_file "$panel_update_archive" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/${archive_name}" || \
+       ! download_update_file "$checksum_file" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/${checksum_name}"; then
         return 1
     fi
+    expected_hash="$(release_archive_sha256 "$checksum_file" "$archive_name")" || {
+        echo -e "${red}Release checksum file is invalid; the existing installation was not touched.${plain}"
+        return 1
+    }
+    if ! verify_sha256_file "$expected_hash" "$panel_update_archive"; then
+        echo -e "${red}Downloaded x-ui archive failed SHA-256 verification; the existing installation was not touched.${plain}"
+        return 1
+    fi
+    rm -f "$checksum_file"
     if ! tar tzf "$panel_update_archive" >/dev/null 2>&1; then
         echo -e "${red}Downloaded x-ui archive is invalid; the existing installation was not touched.${plain}"
         return 1
@@ -1512,6 +1623,7 @@ stage_update_assets() {
 
 cleanup_update_transaction() {
     [[ -n "$xray_update_archive" ]] && rm -f "$xray_update_archive"
+    [[ -n "$xray_update_digest" ]] && rm -f "$xray_update_digest"
     [[ -n "$panel_update_archive" ]] && rm -f "$panel_update_archive"
     [[ -n "$update_stage_root" && -d "$update_stage_root" ]] && rm -rf "$update_stage_root"
     update_stage_root=""
@@ -1931,6 +2043,9 @@ update_x-ui() {
         tag_version=$(${curl_bin} -4 -Ls "https://api.github.com/repos/${PHOENIX_REPO}/releases?per_page=10" 2>/dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
     fi
     [[ -n "$tag_version" ]] || _fail "ERROR: Failed to fetch x-ui version; the existing installation was not touched."
+    if ! valid_phoenix_release_tag "$tag_version"; then
+        _fail "ERROR: Refusing invalid PHOENIX release tag; the existing installation was not touched."
+    fi
     echo -e "Got x-ui latest version: ${tag_version}; staging the installation..."
 
     # From this point every failure cleans only temporary files, or restores the

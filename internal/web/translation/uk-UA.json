@@ -108,6 +108,7 @@
     "clients": "Клієнти",
     "groups": "Групи",
     "nodes": "Вузли",
+    "vpsOptimizer": "Оптимізатор VPS",
     "settings": "Налаштування панелі",
     "xray": "Конфігурації Xray",
     "apiDocs": "Документація API",
@@ -889,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Копіювати посилання на оплату",
@@ -968,7 +969,7 @@
       "inboundTagsHint": "Вибір зіставляється за тегом інбаунду. Порожній список нічого не імпортує.",
       "inboundTagsPlaceholder": "Завантажте та виберіть інбаунди",
       "loadInbounds": "Завантажити інбаунди з вузла",
-      "inboundsLoaded": "Завантажено інбаундів: {{count}}",
+      "inboundsLoaded": "Завантажено інбаундів: {count}",
       "inboundsLoadFailed": "Не вдалося завантажити інбаунди",
       "enable": "Увімкнено",
       "status": "Статус",
@@ -2042,22 +2043,22 @@
         "expiry": "Термін"
       },
       "quota80": {
-        "title": "Виділено {{pct}}% трафік-квоти"
+        "title": "Виділено {pct}% трафік-квоти"
       },
       "quota95": {
-        "title": "Виділено {{pct}}% трафік-квоти — критично"
+        "title": "Виділено {pct}% трафік-квоти — критично"
       },
       "quota_out": {
         "title": "Трафік-квоту вичерпано"
       },
       "climit80": {
-        "title": "Використано {{pct}}% ліміту клієнтів"
+        "title": "Використано {pct}% ліміту клієнтів"
       },
       "climit_max": {
-        "title": "Досягнуто ліміту клієнтів ({{count}}/{{limit}})"
+        "title": "Досягнуто ліміту клієнтів ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "Акаунт дилера завершується через {{days}} дн."
+        "title": "Акаунт дилера завершується через {days} дн."
       },
       "expired": {
         "title": "Термін дії акаунта дилера минув"

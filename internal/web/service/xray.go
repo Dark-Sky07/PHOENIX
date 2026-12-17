@@ -908,16 +908,17 @@ func ensureAPIServices(api json_util.RawMessage) json_util.RawMessage {
 // panel's online view and access-log-free IP limiting. Generated clients carry
 // no explicit level, so level "0" is created when absent. The flag is panel
 // infrastructure and is forced on even over an explicit false in the template,
-// same as the api services above. An entirely missing or unparsable policy
-// block is left alone; the stored template itself is never modified — only the
-// generated runtime config.
+// same as the api services above. A missing policy is also given a minimal
+// level-zero policy: legacy custom templates otherwise expose a working stats
+// API but return an empty online set forever. An unparsable policy is left
+// alone; the stored template itself is never modified — only generated runtime
+// config.
 func ensureStatsPolicy(policy json_util.RawMessage) json_util.RawMessage {
-	if len(policy) == 0 {
-		return policy
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal(policy, &parsed); err != nil {
-		return policy
+	parsed := make(map[string]any)
+	if len(policy) > 0 {
+		if err := json.Unmarshal(policy, &parsed); err != nil {
+			return policy
+		}
 	}
 	levels, _ := parsed["levels"].(map[string]any)
 	if levels == nil {
@@ -1076,30 +1077,43 @@ func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, 
 // core as unsupported until the next restart, while transient errors leave the
 // capability undecided so a flaky poll can't lock in legacy mode.
 func (s *XrayService) GetOnlineUsers() ([]xray.OnlineUser, bool, error) {
-	if !s.IsXrayRunning() {
+	// Snapshot the managed core under the process lock, then use an isolated
+	// short-lived client for this read-only query. The traffic collector,
+	// Limit-IP job, and dashboard recovery path can all ask for online users at
+	// once; sharing s.xrayAPI would let one call close another call's gRPC
+	// connection and intermittently turn every client offline.
+	lock.Lock()
+	current := p
+	if current == nil || !current.IsRunning() {
+		lock.Unlock()
 		return nil, false, nil
 	}
-	if p.OnlineAPISupport() == xray.OnlineAPIUnsupported {
+	if current.OnlineAPISupport() == xray.OnlineAPIUnsupported {
+		lock.Unlock()
 		return nil, false, nil
 	}
-	if err := s.xrayAPI.Init(p.GetAPIPort()); err != nil {
+	apiPort := current.GetAPIPort()
+	lock.Unlock()
+
+	api := xray.XrayAPI{}
+	if err := api.Init(apiPort); err != nil {
 		logger.Debug("Failed to initialize Xray API:", err)
 		return nil, false, err
 	}
-	defer s.xrayAPI.Close()
+	defer api.Close()
 
-	users, err := s.xrayAPI.GetOnlineUsers()
+	users, err := api.GetOnlineUsers()
 	if err != nil {
 		if xray.IsUnimplementedErr(err) {
-			p.SetOnlineAPISupport(xray.OnlineAPIUnsupported)
+			current.SetOnlineAPISupport(xray.OnlineAPIUnsupported)
 			logger.Info("xray core does not support the online-stats API; falling back to traffic-delta onlines and access-log IP limit")
 			return nil, false, nil
 		}
 		logger.Debug("Failed to fetch Xray online users:", err)
 		return nil, false, err
 	}
-	if p.OnlineAPISupport() == xray.OnlineAPIUnknown {
-		p.SetOnlineAPISupport(xray.OnlineAPISupported)
+	if current.OnlineAPISupport() == xray.OnlineAPIUnknown {
+		current.SetOnlineAPISupport(xray.OnlineAPISupported)
 		logger.Info("xray core supports the online-stats API; using connection-based onlines and access-log-free IP limit")
 	}
 	return users, true, nil

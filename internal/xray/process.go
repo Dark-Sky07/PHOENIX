@@ -2,6 +2,7 @@ package xray
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,39 @@ func GetBinaryName() string {
 		arch = "arm32"
 	}
 	return fmt.Sprintf("xray-%s-%s", runtime.GOOS, arch)
+}
+
+// xrayVersionCommandTimeout also bounds the version refresh performed after
+// startup. A damaged or replaced executable must not indefinitely block the
+// panel's start/restart path merely because `-version` never returns.
+var xrayVersionCommandTimeout = 10 * time.Second
+
+func xrayVersionOutput(binaryPath string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), xrayVersionCommandTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, binaryPath, "-version").CombinedOutput()
+	if ctx.Err() != nil {
+		return output, fmt.Errorf("Xray version command timed out: %w", ctx.Err())
+	}
+	return output, err
+}
+
+// ValidateBinary verifies that the managed Xray executable can start and that
+// its architecture matches this panel process. exec.Command.Start alone only
+// proves that the kernel could spawn a child; a stale binary from a previous
+// installation can otherwise make the panel service look healthy until the
+// generated configuration's API listener never appears.
+func ValidateBinary() error {
+	binaryPath := GetBinaryPath()
+	output, err := xrayVersionOutput(binaryPath)
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			return fmt.Errorf("validate managed Xray binary %q: %w", binaryPath, err)
+		}
+		return fmt.Errorf("validate managed Xray binary %q: %w: %s", binaryPath, err, message)
+	}
+	return nil
 }
 
 // GetBinaryPath returns the full path to the Xray binary executable.
@@ -90,14 +124,23 @@ func GetAccessLogPath() (string, error) {
 		return "", err
 	}
 
-	if jsonConfig["log"] != nil {
-		jsonLog := jsonConfig["log"].(map[string]any)
-		if jsonLog["access"] != nil {
-			accessLogPath := jsonLog["access"].(string)
-			return accessLogPath, nil
-		}
+	rawLog, exists := jsonConfig["log"]
+	if !exists || rawLog == nil {
+		return "", nil
 	}
-	return "", err
+	jsonLog, ok := rawLog.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("invalid Xray log configuration")
+	}
+	rawAccess, exists := jsonLog["access"]
+	if !exists || rawAccess == nil {
+		return "", nil
+	}
+	accessLogPath, ok := rawAccess.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid Xray access log path")
+	}
+	return accessLogPath, nil
 }
 
 // stopProcess calls Stop on the given Process instance.
@@ -488,8 +531,7 @@ func (p *process) refreshAPIPort() {
 
 // refreshVersion updates the version string by running the Xray binary with -version.
 func (p *process) refreshVersion() {
-	cmd := exec.Command(GetBinaryPath(), "-version")
-	data, err := cmd.Output()
+	data, err := xrayVersionOutput(GetBinaryPath())
 	if err != nil {
 		p.version = "Unknown"
 	} else {
@@ -506,6 +548,9 @@ func (p *process) refreshVersion() {
 func (p *process) Start() (err error) {
 	if p.IsRunning() {
 		return errors.New("xray is already running")
+	}
+	if err := ValidateBinary(); err != nil {
+		return err
 	}
 
 	defer func() {

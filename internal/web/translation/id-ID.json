@@ -108,6 +108,7 @@
     "clients": "Klien",
     "groups": "Grup",
     "nodes": "Node",
+    "vpsOptimizer": "Pengoptimal VPS",
     "settings": "Pengaturan Panel",
     "xray": "Konfigurasi Xray",
     "apiDocs": "Dokumentasi API",
@@ -889,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Salin tautan pembayaran",
@@ -968,7 +969,7 @@
       "inboundTagsHint": "Pilihan dicocokkan berdasarkan tag inbound. Pilihan kosong tidak mengimpor apa pun.",
       "inboundTagsPlaceholder": "Muat dan pilih inbound",
       "loadInbounds": "Muat inbound dari node",
-      "inboundsLoaded": "{{count}} inbound dimuat",
+      "inboundsLoaded": "{count} inbound dimuat",
       "inboundsLoadFailed": "Gagal memuat inbound",
       "enable": "Aktif",
       "status": "Status",
@@ -2042,22 +2043,22 @@
         "expiry": "Kedaluwarsa"
       },
       "quota80": {
-        "title": "Kuota traffic terpakai {{pct}}%"
+        "title": "Kuota traffic terpakai {pct}%"
       },
       "quota95": {
-        "title": "Kuota traffic terpakai {{pct}}% — kritis"
+        "title": "Kuota traffic terpakai {pct}% — kritis"
       },
       "quota_out": {
         "title": "Kuota traffic habis"
       },
       "climit80": {
-        "title": "{{pct}}% batas klien terpakai"
+        "title": "{pct}% batas klien terpakai"
       },
       "climit_max": {
-        "title": "Batas klien tercapai ({{count}}/{{limit}})"
+        "title": "Batas klien tercapai ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "Akun reseller kedaluwarsa dalam {{days}} hari"
+        "title": "Akun reseller kedaluwarsa dalam {days} hari"
       },
       "expired": {
         "title": "Akun reseller telah kedaluwarsa"

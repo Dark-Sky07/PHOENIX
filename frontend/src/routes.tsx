@@ -9,6 +9,7 @@ const InboundsPage = lazy(() => import('@/pages/inbounds/InboundsPage'));
 const ClientsPage = lazy(() => import('@/pages/clients/ClientsPage'));
 const GroupsPage = lazy(() => import('@/pages/groups/GroupsPage'));
 const NodesPage = lazy(() => import('@/pages/nodes/NodesPage'));
+const VPSOptimizerPage = lazy(() => import('@/pages/vps-optimizer/VPSOptimizerPage'));
 const FleetPage = lazy(() => import('@/pages/fleet/FleetPage'));
 const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
 const XrayPage = lazy(() => import('@/pages/xray/XrayPage'));
@@ -81,6 +82,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: 'settings',
         element: <AdminOnly>{withSuspense(<SettingsPage />)}</AdminOnly>,
+      },
+      {
+        path: 'vps-optimizer',
+        element: <AdminOnly>{withSuspense(<VPSOptimizerPage />)}</AdminOnly>,
       },
       {
         path: 'xray',

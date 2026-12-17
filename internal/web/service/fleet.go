@@ -23,6 +23,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
+	"github.com/Dark-Sky07/phoenix/internal/util/netsafe"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -2144,6 +2145,33 @@ func normalizeAgentCapabilities(raw json.RawMessage) (string, error) {
 	return string(canonical), nil
 }
 
+// newFleetOfficialReleaseHTTPClient fetches fixed GitHub metadata and signed
+// asset redirects without inheriting ambient HTTP_PROXY/HTTPS_PROXY. The
+// release archive digest is security-sensitive, so an unreviewed service
+// environment must not redirect this trust decision through another endpoint.
+func newFleetOfficialReleaseHTTPClient(timeout time.Duration) *http.Client {
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
+	transport.Proxy = nil
+	transport.DialContext = netsafe.SSRFGuardedDialContext
+	transport.MaxResponseHeaderBytes = 64 << 10
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("too many official release redirects")
+			}
+			if request.URL.Scheme != "https" || request.URL.Hostname() == "" || request.URL.User != nil {
+				return errors.New("unsafe official release redirect")
+			}
+			return nil
+		},
+	}
+}
+
 // resolveFleetOfficialUpdate creates a pinned, per-architecture update plan.
 // It reads only the official latest-release metadata and fixed GitHub release
 // asset paths; an operator cannot supply a release URL or digest.
@@ -2151,7 +2179,7 @@ func resolveFleetOfficialUpdate(ctx context.Context, architecture string) (fleet
 	if !validFleetOfficialArchitecture(architecture) {
 		return fleetOfficialUpdate{}, common.NewError("unsupported fleet agent architecture")
 	}
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := newFleetOfficialReleaseHTTPClient(20 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/Dark-Sky07/PHOENIX/releases/latest", nil)
 	if err != nil {
 		return fleetOfficialUpdate{}, err

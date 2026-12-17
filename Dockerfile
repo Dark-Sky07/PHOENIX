@@ -1,7 +1,7 @@
 # Match the Go toolchain declared by go.mod. A floating 1.26 tag can lag
 # behind the language version required by the module and makes tag builds
 # dependent on automatic toolchain downloads.
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 
 # ========================================================
 # Stage: Frontend (Vite)

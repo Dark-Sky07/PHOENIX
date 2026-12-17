@@ -188,9 +188,21 @@ func filterInboundIDs(ids []int, owned map[int]struct{}) []int {
 // session after waiting: revocation while blocked must never turn the request
 // into an administrator request merely because the session lookup returns nil.
 func withResellerAllocationLock(handler gin.HandlerFunc) gin.HandlerFunc {
+	return withResellerMutationLock(service.LockResellerAllocation, handler)
+}
+
+// withResellerMetadataMutationLock serializes account configuration and
+// inbound-ownership mutations without treating an unrelated pending Xray poll
+// marker as a reason to reject them. These handlers do not allocate/release
+// client quota, change balances, or delete traffic evidence.
+func withResellerMetadataMutationLock(handler gin.HandlerFunc) gin.HandlerFunc {
+	return withResellerMutationLock(service.LockResellerMetadataMutation, handler)
+}
+
+func withResellerMutationLock(lock func() (func(), error), handler gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		reseller := resellerSession(c)
-		unlock, err := service.LockResellerAllocation()
+		unlock, err := lock()
 		if err != nil {
 			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 			return

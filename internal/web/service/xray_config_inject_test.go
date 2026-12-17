@@ -108,9 +108,15 @@ func TestEnsureStatsPolicy(t *testing.T) {
 		t.Fatalf("already-enabled policy must pass through untouched, got %s", got)
 	}
 
-	// absent policy block stays absent
-	if got := ensureStatsPolicy(nil); got != nil {
-		t.Fatalf("nil policy must stay nil, got %s", got)
+	// Legacy custom templates can omit policy entirely. Generate the smallest
+	// policy that enables connection-based online reporting for default-level
+	// panel clients, without changing the stored template.
+	out = ensureStatsPolicy(nil)
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Levels["0"]["statsUserOnline"] != true {
+		t.Fatalf("nil policy must gain level-zero online stats, got %s", out)
 	}
 
 	// unparsable policy is left untouched
