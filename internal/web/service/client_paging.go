@@ -10,6 +10,8 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
 	"github.com/Dark-Sky07/phoenix/internal/xray"
+
+	"gorm.io/gorm"
 )
 
 // ClientSlim is the row-shape used by the clients page. It drops fields the
@@ -145,13 +147,347 @@ func resellerClientEmailSet(resellerIDs []int) (map[string]struct{}, error) {
 	return allowed, nil
 }
 
-// ListPaged loads every client (with traffic + attachments) into memory,
-// applies the requested filter / search / protocol predicates, sorts, and
-// returns the requested page along with total and filtered counts. The DB
-// query itself is unchanged from List(); the win is that the response
-// only carries 25-ish slim rows over the wire instead of all 2000 full
-// records, which on real panels was the dominant cost.
+// ListPaged uses database-side filtering, sorting and pagination for the
+// ordinary administrator view. Live bucket filters, usage/global-traffic
+// comparisons, and reseller scopes keep the established in-memory path: their
+// exact visibility rules are security-sensitive and cannot be approximated by
+// a generic SQL query.
 func (s *ClientService) ListPaged(inboundSvc *InboundService, settingSvc *SettingService, params ClientPageParams) (*ClientPageResponse, error) {
+	if canUseNativeClientPaging(params) {
+		return s.listPagedNative(inboundSvc, settingSvc, params)
+	}
+	return s.listPagedInMemory(inboundSvc, settingSvc, params)
+}
+
+// canUseNativeClientPaging deliberately has a narrow contract. All supported
+// predicates operate on durable client/association columns. The omitted cases
+// need live online state or the exact global-traffic overlay, so retaining the
+// tested fallback is safer for upgrades and reseller isolation.
+func canUseNativeClientPaging(params ClientPageParams) bool {
+	if params.ScopeEmails != nil || params.ScopeInboundIDs != nil || len(parseCSVInts(params.Reseller)) > 0 {
+		return false
+	}
+	if len(parseCSVStrings(params.Filter)) > 0 || params.UsageFrom > 0 || params.UsageTo > 0 {
+		return false
+	}
+	switch params.Sort {
+	case "traffic", "remaining", "lastOnline":
+		return false
+	}
+	return true
+}
+
+type clientPageSummaryRow struct {
+	Email        string `gorm:"column:email"`
+	Enable       bool   `gorm:"column:enable"`
+	TotalGB      int64  `gorm:"column:total_gb"`
+	ExpiryTime   int64  `gorm:"column:expiry_time"`
+	TrafficID    int    `gorm:"column:traffic_id"`
+	TrafficUp    int64  `gorm:"column:traffic_up"`
+	TrafficDown  int64  `gorm:"column:traffic_down"`
+	trafficIndex int
+}
+
+func (s *ClientService) listPagedNative(inboundSvc *InboundService, settingSvc *SettingService, params ClientPageParams) (*ClientPageResponse, error) {
+	db := database.GetDB()
+	page, pageSize := normalizedClientPage(params.Page, params.PageSize)
+
+	var total int64
+	if err := db.Model(&model.ClientRecord{}).Count(&total).Error; err != nil {
+		return nil, err
+	}
+
+	filteredQuery := nativeClientPageFilters(db.Model(&model.ClientRecord{}), inboundSvc, params)
+	var filtered int64
+	if err := filteredQuery.Session(&gorm.Session{}).Count(&filtered).Error; err != nil {
+		return nil, err
+	}
+
+	offset := clientPageOffset(page, pageSize, filtered)
+	var records []model.ClientRecord
+	if err := filteredQuery.
+		Select("clients.*").
+		Order(nativeClientPageOrder(params.Sort, params.Order)).
+		Offset(offset).
+		Limit(pageSize).
+		Find(&records).Error; err != nil {
+		return nil, err
+	}
+
+	pageRows, err := clientRowsWithAttachmentsAndTraffic(db, records)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ClientSlim, 0, len(pageRows))
+	for _, row := range pageRows {
+		items = append(items, toClientSlim(row))
+	}
+
+	onlines := inboundSvc.GetOnlineClients()
+	onlineSet := make(map[string]struct{}, len(onlines))
+	for _, email := range onlines {
+		if key := transferEmailKey(email); key != "" {
+			onlineSet[key] = struct{}{}
+		}
+	}
+
+	var expireDiffMs, trafficDiffBytes int64
+	if settingSvc != nil {
+		if v, err := settingSvc.GetExpireDiff(); err == nil {
+			expireDiffMs = int64(v) * 86400000
+		}
+		if v, err := settingSvc.GetTrafficDiff(); err == nil {
+			trafficDiffBytes = int64(v) * 1073741824
+		}
+	}
+
+	summary, err := nativeClientsSummary(db, onlineSet, time.Now().UnixMilli(), expireDiffMs, trafficDiffBytes)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := s.ListGroups()
+	if err != nil {
+		return nil, err
+	}
+	groupNames := make([]string, 0, len(groups))
+	for _, group := range groups {
+		groupNames = append(groupNames, group.Name)
+	}
+
+	return &ClientPageResponse{
+		Items:    items,
+		Total:    int(total),
+		Filtered: int(filtered),
+		Page:     page,
+		PageSize: pageSize,
+		Summary:  summary,
+		Groups:   groupNames,
+	}, nil
+}
+
+func normalizedClientPage(page, pageSize int) (int, int) {
+	if pageSize <= 0 {
+		pageSize = clientPageDefaultSize
+	}
+	if pageSize > clientPageMaxSize {
+		pageSize = clientPageMaxSize
+	}
+	if page <= 0 {
+		page = 1
+	}
+	return page, pageSize
+}
+
+func clientPageOffset(page, pageSize int, filtered int64) int {
+	if filtered <= 0 || page <= 1 {
+		return 0
+	}
+	// Clamp out-of-range pages before multiplying. Besides matching the legacy
+	// empty page behaviour, this avoids an integer overflow from untrusted
+	// query parameters on 32-bit installations.
+	maxOffset := filtered
+	if int64(page-1) > maxOffset/int64(pageSize) {
+		return int(maxOffset)
+	}
+	return (page - 1) * pageSize
+}
+
+func nativeClientPageFilters(query *gorm.DB, inboundSvc *InboundService, params ClientPageParams) *gorm.DB {
+	if needle := strings.ToLower(strings.TrimSpace(params.Search)); needle != "" {
+		like := "%" + escapeClientPageLike(needle) + "%"
+		query = query.Where(`(
+			LOWER(clients.email) LIKE ? ESCAPE '\' OR
+			LOWER(clients.sub_id) LIKE ? ESCAPE '\' OR
+			LOWER(clients.comment) LIKE ? ESCAPE '\' OR
+			LOWER(clients.uuid) LIKE ? ESCAPE '\' OR
+			LOWER(clients.password) LIKE ? ESCAPE '\' OR
+			LOWER(clients.auth) LIKE ? ESCAPE '\' OR
+			LOWER(clients.sub_last_user_agent) LIKE ? ESCAPE '\'
+		)`, like, like, like, like, like, like, like)
+	}
+
+	if protocols := parseCSVStrings(params.Protocol); len(protocols) > 0 {
+		protocolInboundIDs := make([]int, 0)
+		if inbounds, err := inboundSvc.GetAllInbounds(); err == nil {
+			for _, inbound := range inbounds {
+				if slices.Contains(protocols, strings.ToLower(string(inbound.Protocol))) {
+					protocolInboundIDs = append(protocolInboundIDs, inbound.Id)
+				}
+			}
+		}
+		if len(protocolInboundIDs) == 0 {
+			query = query.Where("1 = 0")
+		} else {
+			query = query.Where(`EXISTS (
+				SELECT 1 FROM client_inbounds page_protocol_inbounds
+				WHERE page_protocol_inbounds.client_id = clients.id
+				AND page_protocol_inbounds.inbound_id IN ?
+			)`, protocolInboundIDs)
+		}
+	}
+	if inboundIDs := parseCSVInts(params.Inbound); len(inboundIDs) > 0 {
+		query = query.Where(`EXISTS (
+			SELECT 1 FROM client_inbounds page_inbounds
+			WHERE page_inbounds.client_id = clients.id
+			AND page_inbounds.inbound_id IN ?
+		)`, inboundIDs)
+	}
+	if params.ExpiryFrom > 0 || params.ExpiryTo > 0 {
+		query = query.Where("clients.expiry_time > 0")
+		if params.ExpiryFrom > 0 {
+			query = query.Where("clients.expiry_time >= ?", params.ExpiryFrom)
+		}
+		if params.ExpiryTo > 0 {
+			query = query.Where("clients.expiry_time <= ?", params.ExpiryTo)
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(params.AutoRenew)) {
+	case "on":
+		query = query.Where("clients.reset > 0")
+	case "off":
+		query = query.Where("clients.reset <= 0")
+	}
+	switch strings.ToLower(strings.TrimSpace(params.HasTgID)) {
+	case "yes":
+		query = query.Where("clients.tg_id <> 0")
+	case "no":
+		query = query.Where("clients.tg_id = 0")
+	}
+	switch strings.ToLower(strings.TrimSpace(params.HasComment)) {
+	case "yes":
+		query = query.Where("TRIM(clients.comment) <> ''")
+	case "no":
+		query = query.Where("TRIM(clients.comment) = ''")
+	}
+	if groups := parseCSVStrings(params.Group); len(groups) > 0 {
+		query = query.Where("LOWER(TRIM(clients.group_name)) IN ?", groups)
+	}
+	return query
+}
+
+func escapeClientPageLike(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `%`, `\%`)
+	return strings.ReplaceAll(value, `_`, `\_`)
+}
+
+func nativeClientPageOrder(sortKey, order string) string {
+	direction := "ASC"
+	if order == "descend" {
+		direction = "DESC"
+	}
+	switch sortKey {
+	case "enable":
+		return "clients.enable " + direction + ", clients.id ASC"
+	case "email":
+		return "LOWER(clients.email) " + direction + ", clients.id ASC"
+	case "inboundIds":
+		return "(SELECT COUNT(1) FROM client_inbounds page_order_inbounds WHERE page_order_inbounds.client_id = clients.id) " + direction + ", clients.id ASC"
+	case "expiryTime":
+		return "CASE WHEN clients.expiry_time > 0 THEN clients.expiry_time ELSE 4611686018427387903 END " + direction + ", clients.id ASC"
+	case "createdAt":
+		// sortClients uses the record ID as a secondary comparison for these
+		// timestamps. Reversing the comparator also reverses that tie-breaker.
+		return "clients.created_at " + direction + ", clients.id " + direction
+	case "updatedAt":
+		return "clients.updated_at " + direction + ", clients.id " + direction
+	default:
+		return "clients.id ASC"
+	}
+}
+
+// nativeClientsSummary selects only the fields needed for the page's summary.
+// It intentionally does not load client attachments or credential/config
+// fields. The local traffic row is selected deterministically by normalized
+// email, then the established global-overlay helper is reused so multi-node
+// accounting preserves the legacy list path's global-traffic semantics.
+func nativeClientsSummary(db *gorm.DB, onlineSet map[string]struct{}, nowMs, expireDiffMs, trafficDiffBytes int64) (ClientsSummary, error) {
+	var rows []clientPageSummaryRow
+	err := db.Table("clients").
+		Select(`clients.email, clients.enable, clients.total_gb, clients.expiry_time,
+			COALESCE(page_traffic.id, 0) AS traffic_id,
+			COALESCE(page_traffic.up, 0) AS traffic_up,
+			COALESCE(page_traffic.down, 0) AS traffic_down`).
+		Joins(`LEFT JOIN (
+			SELECT LOWER(TRIM(email)) AS email_key, MAX(id) AS id
+			FROM client_traffics
+			GROUP BY LOWER(TRIM(email))
+		) AS page_traffic_keys ON page_traffic_keys.email_key = LOWER(TRIM(clients.email))`).
+		Joins("LEFT JOIN client_traffics AS page_traffic ON page_traffic.id = page_traffic_keys.id").
+		Order("clients.id ASC").
+		Scan(&rows).Error
+	if err != nil {
+		return ClientsSummary{}, err
+	}
+
+	traffics := make([]xray.ClientTraffic, 0, len(rows))
+	for i := range rows {
+		rows[i].trafficIndex = -1
+		if rows[i].TrafficID == 0 {
+			continue
+		}
+		rows[i].trafficIndex = len(traffics)
+		traffics = append(traffics, xray.ClientTraffic{
+			Email: rows[i].Email,
+			Up:    rows[i].TrafficUp,
+			Down:  rows[i].TrafficDown,
+		})
+	}
+	overlayGlobalTrafficValues(db, traffics)
+	for i := range rows {
+		if rows[i].trafficIndex < 0 {
+			continue
+		}
+		traffic := traffics[rows[i].trafficIndex]
+		rows[i].TrafficUp = traffic.Up
+		rows[i].TrafficDown = traffic.Down
+	}
+
+	summary := ClientsSummary{
+		Total:    len(rows),
+		Online:   []string{},
+		Depleted: []string{},
+		Expiring: []string{},
+		Deactive: []string{},
+	}
+	for _, row := range rows {
+		used := int64(0)
+		trafficKnown := row.TrafficID != 0
+		if trafficKnown {
+			used = row.TrafficUp + row.TrafficDown
+		}
+		exhausted := trafficKnown && row.TotalGB > 0 && used >= row.TotalGB
+		expired := row.ExpiryTime > 0 && row.ExpiryTime <= nowMs
+		if row.Enable {
+			if _, ok := onlineSet[transferEmailKey(row.Email)]; ok {
+				summary.Online = append(summary.Online, row.Email)
+			}
+		}
+		if exhausted || expired {
+			summary.Depleted = append(summary.Depleted, row.Email)
+			continue
+		}
+		if !row.Enable {
+			summary.Deactive = append(summary.Deactive, row.Email)
+			continue
+		}
+		nearExpiry := row.ExpiryTime > 0 && row.ExpiryTime-nowMs < expireDiffMs
+		nearLimit := trafficKnown && row.TotalGB > 0 && row.TotalGB-used < trafficDiffBytes
+		if nearExpiry || nearLimit {
+			summary.Expiring = append(summary.Expiring, row.Email)
+		} else if row.TotalGB == 0 || trafficKnown {
+			summary.Active++
+		}
+	}
+	return summary, nil
+}
+
+// listPagedInMemory loads every client (with traffic + attachments) into memory. It remains the
+// compatibility fallback for filters whose exact semantics depend on live state or
+// a reseller-scoped view. It applies the requested filter / search / protocol
+// predicates, sorts, and returns the requested page along with total and
+// filtered counts.
+func (s *ClientService) listPagedInMemory(inboundSvc *InboundService, settingSvc *SettingService, params ClientPageParams) (*ClientPageResponse, error) {
 	all, err := s.List()
 	if err != nil {
 		return nil, err
