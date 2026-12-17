@@ -28,7 +28,13 @@ type CounterIncidentStatus struct {
 	// from an orphaned poll marker without treating either as proof of complete
 	// traffic accounting.
 	ActivePollCount int64 `json:"activePollCount"`
-	FallbackPresent bool  `json:"fallbackPresent"`
+	// Journal counts expose local fail-closed evidence separately from database
+	// markers. In particular, a completed TUIC receipt can leave a journal to
+	// replay after a crash even when DatabaseCount is zero.
+	XrayJournalCount   int64 `json:"xrayJournalCount"`
+	TuicJournalCount   int64 `json:"tuicJournalCount"`
+	NativeJournalCount int64 `json:"nativeJournalCount"`
+	FallbackPresent    bool  `json:"fallbackPresent"`
 	// MaintenanceActive identifies the updater's fail-closed barrier. It is
 	// kept separate from other in-process evidence so the reconciliation view
 	// can expose and archive a stale post-update marker explicitly.
@@ -54,16 +60,22 @@ func readCounterIncidentStatus(db *gorm.DB) CounterIncidentStatus {
 		return status
 	}
 	status.FallbackPresent = len(entries) > 0
-	journalPresent, err := xrayJournalPresent()
+	xrayJournalCount, err := trafficJournalEntryCount(XrayTrafficJournalDir(), "Xray")
 	if err != nil {
 		return status
 	}
-	status.FallbackPresent = status.FallbackPresent || journalPresent
-	tuicPresent, err := tuicJournalPresent()
+	status.XrayJournalCount = int64(xrayJournalCount)
+	tuicJournalCount, err := trafficJournalEntryCount(TuicTrafficJournalDir(), "TUIC")
 	if err != nil {
 		return status
 	}
-	status.FallbackPresent = status.FallbackPresent || tuicPresent
+	status.TuicJournalCount = int64(tuicJournalCount)
+	nativeJournalCount, err := trafficJournalEntryCount(NativeTrafficJournalDir(), "native sidecar")
+	if err != nil {
+		return status
+	}
+	status.NativeJournalCount = int64(nativeJournalCount)
+	status.FallbackPresent = status.FallbackPresent || status.XrayJournalCount > 0 || status.TuicJournalCount > 0 || status.NativeJournalCount > 0
 	if err := ObserveL2TPAccountingIncident(); err != nil {
 		status.FallbackPresent = true
 	}

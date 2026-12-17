@@ -93,11 +93,39 @@ func TestReadReconciliationReportSerializesEmptyCollectionsAsArrays(t *testing.T
 		"l2tpEvidenceFiles",
 		"xrayJournals",
 		"tuicJournals",
+		"nativeJournals",
 		"warnings",
 	} {
 		if got := string(wire[field]); got != "[]" {
 			t.Errorf("%s serialized as %s; empty reconciliation collections must be []", field, got)
 		}
+	}
+}
+
+func TestReadReconciliationReportNamesEveryTrafficJournal(t *testing.T) {
+	setupConflictDB(t)
+	for _, journal := range []struct {
+		dir  string
+		name string
+	}{
+		{XrayTrafficJournalDir(), "xray-batch.json"},
+		{TuicTrafficJournalDir(), "tuic-batch.json"},
+		{NativeTrafficJournalDir(), "native-batch.json"},
+	} {
+		if err := os.MkdirAll(journal.dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(journal.dir, journal.name), []byte("retained"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	report := ReadReconciliationReport(database.GetDB())
+	if !report.Available || !slices.Equal(report.XrayJournals, []string{"xray-batch.json"}) || !slices.Equal(report.TuicJournals, []string{"tuic-batch.json"}) || !slices.Equal(report.NativeJournals, []string{"native-batch.json"}) {
+		t.Fatalf("journal evidence was not exposed by kind: %+v", report)
+	}
+	if !ReconciliationNeeded(report) || !slices.Contains(report.Warnings, "1 TUIC traffic journal file(s) still require replay or administrator review.") {
+		t.Fatalf("TUIC journal did not remain actionable: %+v", report)
 	}
 }
 

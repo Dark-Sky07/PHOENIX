@@ -69,6 +69,7 @@ type ReconciliationReport struct {
 	L2TPEvidenceFiles              []string      `json:"l2tpEvidenceFiles"`
 	XrayJournals                   []string      `json:"xrayJournals"`
 	TuicJournals                   []string      `json:"tuicJournals"`
+	NativeJournals                 []string      `json:"nativeJournals"`
 	XrayAPI                        XrayAPIHealth `json:"xrayApi"`
 	Warnings                       []string      `json:"warnings"`
 }
@@ -109,6 +110,7 @@ func (report *ReconciliationReport) normalizeCollections() {
 	report.L2TPEvidenceFiles = emptySlice(report.L2TPEvidenceFiles)
 	report.XrayJournals = emptySlice(report.XrayJournals)
 	report.TuicJournals = emptySlice(report.TuicJournals)
+	report.NativeJournals = emptySlice(report.NativeJournals)
 	report.Warnings = emptySlice(report.Warnings)
 }
 
@@ -275,11 +277,21 @@ func ReadReconciliationReport(db *gorm.DB) ReconciliationReport {
 		report.Available = false
 		report.Warnings = append(report.Warnings, "Could not read TUIC traffic journal: "+err.Error())
 	}
+	if report.NativeJournals, err = listDirectoryEntries(NativeTrafficJournalDir()); err != nil {
+		report.Available = false
+		report.Warnings = append(report.Warnings, "Could not read native sidecar traffic journal: "+err.Error())
+	}
 	if !report.XrayAPI.Reachable && report.XrayAPI.Port > 0 {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("Xray API on 127.0.0.1:%d is unreachable.", report.XrayAPI.Port))
 	}
-	if len(report.XrayJournals) > 0 || len(report.TuicJournals) > 0 {
-		report.Warnings = append(report.Warnings, "Traffic journals still hold unapplied usage; replay them before clearing their markers.")
+	if len(report.XrayJournals) > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("%d Xray traffic journal file(s) still require replay or administrator review.", len(report.XrayJournals)))
+	}
+	if len(report.TuicJournals) > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("%d TUIC traffic journal file(s) still require replay or administrator review.", len(report.TuicJournals)))
+	}
+	if len(report.NativeJournals) > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("%d native sidecar traffic journal file(s) still require replay or administrator review.", len(report.NativeJournals)))
 	}
 	report.normalizeCollections()
 	return report
@@ -547,7 +559,7 @@ func ReconcileCounterIncidents(db *gorm.DB, options ReconcileOptions) (Reconcile
 	if err != nil {
 		return result, err
 	}
-	if len(report.XrayJournals) > 0 || len(report.TuicJournals) > 0 {
+	if len(report.XrayJournals) > 0 || len(report.TuicJournals) > 0 || len(report.NativeJournals) > 0 {
 		result.Warnings = append(result.Warnings, "Traffic journals were not cleared; replay or review them before relying on usage numbers.")
 	}
 	result.Warnings = append(result.Warnings, "Verify the resellers list and online clients again; no service was stopped or restarted.")
@@ -566,5 +578,6 @@ func ReconciliationNeeded(report ReconciliationReport) bool {
 		report.L2TPMarkerPresent ||
 		len(report.L2TPEvidenceFiles) > 0 ||
 		len(report.XrayJournals) > 0 ||
-		len(report.TuicJournals) > 0
+		len(report.TuicJournals) > 0 ||
+		len(report.NativeJournals) > 0
 }

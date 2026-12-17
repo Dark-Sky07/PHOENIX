@@ -41,17 +41,33 @@ func RecoverCommittedXrayPollMarkers() error {
 	return db.Where("id IN (?)", receipts).Delete(&model.XrayTrafficInFlight{}).Error
 }
 
+// InspectXrayPollMarker reports whether id still has its durable fence and
+// how many poll fences are currently present. Call it under the allocation
+// lock: it is intended for recovery paths that need to distinguish a completed
+// marker cleanup from a missing marker with competing accounting work.
+func InspectXrayPollMarker(id string) (present bool, total int64, err error) {
+	if id == "" || database.GetDB() == nil {
+		return false, 0, errors.New("invalid poll marker")
+	}
+	db := database.GetDB()
+	if err := db.Model(&model.XrayTrafficInFlight{}).Count(&total).Error; err != nil {
+		return false, 0, err
+	}
+	var count int64
+	if err := db.Model(&model.XrayTrafficInFlight{}).Where("id = ?", id).Count(&count).Error; err != nil {
+		return false, 0, err
+	}
+	return count == 1, total, nil
+}
+
 // VerifyXrayPollMarker checks that a retry still has its original durable
 // fence. Call under the allocation lock; a missing marker needs investigation.
 func VerifyXrayPollMarker(id string) error {
-	if id == "" || database.GetDB() == nil {
-		return errors.New("invalid poll marker")
-	}
-	var count int64
-	if err := database.GetDB().Model(&model.XrayTrafficInFlight{}).Where("id = ?", id).Count(&count).Error; err != nil {
+	present, _, err := InspectXrayPollMarker(id)
+	if err != nil {
 		return err
 	}
-	if count != 1 {
+	if !present {
 		return errors.New("poll marker disappeared; manual reconciliation required")
 	}
 	return nil
@@ -61,14 +77,14 @@ func VerifyXrayPollMarker(id string) error {
 // Call under the allocation lock before re-polling after a temporary wait or
 // retrying a PPP poll; a foreign unresolved marker must be recovered first.
 func VerifyExclusiveXrayPollMarker(id string) error {
-	if err := VerifyXrayPollMarker(id); err != nil {
+	present, total, err := InspectXrayPollMarker(id)
+	if err != nil {
 		return err
 	}
-	var count int64
-	if err := database.GetDB().Model(&model.XrayTrafficInFlight{}).Count(&count).Error; err != nil {
-		return err
+	if !present {
+		return errors.New("poll marker disappeared; manual reconciliation required")
 	}
-	if count != 1 {
+	if total != 1 {
 		return errors.New("another poll marker requires recovery before retry")
 	}
 	return nil
