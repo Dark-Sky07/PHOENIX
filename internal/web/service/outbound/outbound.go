@@ -21,23 +21,21 @@ import (
 type OutboundService struct{}
 
 func (s *OutboundService) AddTraffic(traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (error, bool) {
-	var err error
 	db := database.GetDB()
 	tx := db.Begin()
-
-	defer func() {
-		if err != nil {
-			tx.Rollback()
-		} else {
-			tx.Commit()
-		}
-	}()
-
-	err = s.addOutboundTraffic(tx, traffics)
-	if err != nil {
+	if tx.Error != nil {
+		return tx.Error, false
+	}
+	if err := s.addOutboundTraffic(tx, traffics); err != nil {
+		_ = tx.Rollback().Error
 		return err, false
 	}
-
+	// The update-maintenance recovery flow uses a successful AddTraffic call as
+	// its durable-success boundary. Do not report success before this transaction
+	// is committed: on a commit failure the maintenance barrier must remain.
+	if err := tx.Commit().Error; err != nil {
+		return err, false
+	}
 	return nil, false
 }
 

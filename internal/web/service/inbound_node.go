@@ -1016,6 +1016,26 @@ func (s *InboundService) GetOnlineClientsByGuid() map[string][]string {
 	return out
 }
 
+// GetUnattributedOnlineClientsByGuid returns locally-connected Xray users for
+// which GetUsersStats proved a live connection but supplied no inbound tag.
+// These users are intentionally kept separate from traffic-derived active tags:
+// the UI can show the connected account instead of incorrectly hiding it when
+// another inbound is the only one with a byte delta this heartbeat.
+func (s *InboundService) GetUnattributedOnlineClientsByGuid() map[string][]string {
+	if p == nil {
+		return map[string][]string{}
+	}
+	users := p.GetLocalUnattributedOnlineClients()
+	if len(users) == 0 {
+		return map[string][]string{}
+	}
+	guid := s.panelGuid()
+	if guid == "" {
+		return map[string][]string{}
+	}
+	return map[string][]string{guid: users}
+}
+
 // GetActiveInboundsByGuid returns the inbound tags that carried traffic within
 // the grace window for THIS panel, under its own GUID. Remote nodes don't
 // report per-inbound activity, so a GUID missing from the map means "don't
@@ -1106,6 +1126,16 @@ func (s *InboundService) GetClientsLastOnline() (map[string]int64, error) {
 func (s *InboundService) RefreshLocalOnlineClients(activeEmails, activeInboundTags []string) {
 	if p != nil {
 		p.RefreshLocalOnline(activeEmails, activeInboundTags, time.Now().UnixMilli(), onlineGracePeriodMs)
+	}
+}
+
+// RefreshLocalOnlineClientsWithLiveUsers records the live-only subset returned
+// by Xray's connection API. Those users are online but cannot be attributed to
+// a particular inbound by the core, so the frontend receives a separate signal
+// rather than applying another client's active-inbound tag to them.
+func (s *InboundService) RefreshLocalOnlineClientsWithLiveUsers(activeEmails, activeInboundTags, liveOnlyEmails []string) {
+	if p != nil {
+		p.RefreshLocalOnlineWithLiveUsers(activeEmails, activeInboundTags, liveOnlyEmails, time.Now().UnixMilli(), onlineGracePeriodMs)
 	}
 }
 
