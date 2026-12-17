@@ -185,6 +185,41 @@ func TestHub_StopClosesAllClients(t *testing.T) {
 	}
 }
 
+func TestHub_CoalescesQueuedSnapshotsByTopic(t *testing.T) {
+	h := NewHub()
+	defer h.Stop()
+
+	h.enqueue(MessageTypeStatus, []byte("older-status"))
+	h.enqueue(MessageTypeStatus, []byte("newer-status"))
+
+	queued := <-h.broadcast
+	got := h.dequeue(queued)
+	if got.messageType != MessageTypeStatus || string(got.data) != "newer-status" {
+		t.Fatalf("coalesced message = (%s, %q), want latest status", got.messageType, got.data)
+	}
+
+	h.pendingSnapshotsMu.Lock()
+	pending := len(h.pendingSnapshots)
+	h.pendingSnapshotsMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pending snapshots = %d after dequeue, want 0", pending)
+	}
+}
+
+func TestHub_OrderedMessagesAreNotCoalesced(t *testing.T) {
+	h := NewHub()
+	defer h.Stop()
+
+	h.enqueue(MessageTypeNotification, []byte("first"))
+	h.enqueue(MessageTypeNotification, []byte("second"))
+
+	first := h.dequeue(<-h.broadcast)
+	second := h.dequeue(<-h.broadcast)
+	if string(first.data) != "first" || string(second.data) != "second" {
+		t.Fatalf("ordered messages = %q, %q; want first, second", first.data, second.data)
+	}
+}
+
 func TestHub_ShouldThrottle(t *testing.T) {
 	h := NewHub()
 	defer h.Stop()

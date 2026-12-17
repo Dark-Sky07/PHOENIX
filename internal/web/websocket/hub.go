@@ -128,7 +128,7 @@ type queuedMessage struct {
 // Hub fan-outs messages to all connected clients.
 type Hub struct {
 	clients   map[*Client]struct{}
-	broadcast chan queuedMessage
+	broadcast chan *queuedMessage
 	ops       chan clientOp
 	mu        sync.RWMutex
 	ctx       context.Context
@@ -136,18 +136,25 @@ type Hub struct {
 
 	throttleMu    sync.Mutex
 	lastBroadcast map[MessageType]time.Time
+
+	// pendingSnapshots keeps at most one queued snapshot per supersedable
+	// topic. The channel stores pointers so a newer snapshot can replace bytes
+	// that have not reached the fanout loop yet.
+	pendingSnapshotsMu sync.Mutex
+	pendingSnapshots   map[MessageType]*queuedMessage
 }
 
 // NewHub creates a hub. Call Run in a goroutine to start its event loop.
 func NewHub() *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Hub{
-		clients:       make(map[*Client]struct{}),
-		broadcast:     make(chan queuedMessage, hubBroadcastQueue),
-		ops:           make(chan clientOp, hubOpsQueue),
-		ctx:           ctx,
-		cancel:        cancel,
-		lastBroadcast: make(map[MessageType]time.Time),
+		clients:          make(map[*Client]struct{}),
+		broadcast:        make(chan *queuedMessage, hubBroadcastQueue),
+		ops:              make(chan clientOp, hubOpsQueue),
+		ctx:              ctx,
+		cancel:           cancel,
+		lastBroadcast:    make(map[MessageType]time.Time),
+		pendingSnapshots: make(map[MessageType]*queuedMessage),
 	}
 }
 
@@ -156,6 +163,23 @@ var throttledMessageTypes = map[MessageType]struct{}{
 	MessageTypeOutbounds:   {},
 	MessageTypeTraffic:     {},
 	MessageTypeClientStats: {},
+}
+
+// coalescedSnapshotTypes are state snapshots where only the newest value is
+// useful to a browser. Notifications, Xray state transitions, and invalidation
+// signals intentionally retain their ordered, timeout-and-drop behavior.
+var coalescedSnapshotTypes = map[MessageType]struct{}{
+	MessageTypeStatus:      {},
+	MessageTypeTraffic:     {},
+	MessageTypeInbounds:    {},
+	MessageTypeOutbounds:   {},
+	MessageTypeNodes:       {},
+	MessageTypeClientStats: {},
+}
+
+func isCoalescedSnapshotType(messageType MessageType) bool {
+	_, ok := coalescedSnapshotTypes[messageType]
+	return ok
 }
 
 func (h *Hub) shouldThrottle(msgType MessageType) bool {
@@ -228,7 +252,7 @@ func (h *Hub) runOnce() (stopped bool) {
 			}
 
 		case msg := <-h.broadcast:
-			h.fanout(msg)
+			h.fanout(h.dequeue(msg))
 		}
 	}
 }
@@ -241,6 +265,9 @@ func (h *Hub) shutdown() {
 	}
 	h.clients = make(map[*Client]struct{})
 	h.mu.Unlock()
+	h.pendingSnapshotsMu.Lock()
+	clear(h.pendingSnapshots)
+	h.pendingSnapshotsMu.Unlock()
 	logger.Info("WebSocket hub stopped")
 }
 
@@ -254,6 +281,30 @@ func (h *Hub) removeClient(c *Client) {
 	n := len(h.clients)
 	h.mu.Unlock()
 	logger.Debugf("WebSocket client disconnected: %s (total: %d)", c.ID, n)
+}
+
+// dequeue snapshots the latest queued bytes and marks a coalesced message as
+// in-flight. A producer that arrives after this point queues a new entry behind
+// the current one, so clients never see a newer snapshot followed by an older
+// one of the same type.
+func (h *Hub) dequeue(msg *queuedMessage) queuedMessage {
+	if msg == nil {
+		return queuedMessage{}
+	}
+	if !isCoalescedSnapshotType(msg.messageType) {
+		return *msg
+	}
+
+	h.pendingSnapshotsMu.Lock()
+	if h.pendingSnapshots[msg.messageType] == msg {
+		delete(h.pendingSnapshots, msg.messageType)
+	}
+	current := queuedMessage{
+		messageType: msg.messageType,
+		data:        msg.data,
+	}
+	h.pendingSnapshotsMu.Unlock()
+	return current
 }
 
 // fanout delivers msg to every client. Each send is non-blocking — a client
@@ -366,11 +417,44 @@ func (h *Hub) broadcastInvalidate(originalType MessageType) {
 	h.enqueue(MessageTypeInvalidate, data)
 }
 
-// enqueue submits raw bytes to the broadcast channel. Dropped on backpressure
-// (channel full for >100ms) or shutdown.
+// enqueue submits raw bytes to the broadcast channel. Supersedable snapshots
+// share one queued entry per type: while that entry waits in the bounded queue,
+// later updates replace its bytes instead of consuming more queue memory.
+// Ordered control-plane events retain the legacy timeout-and-drop behavior.
 func (h *Hub) enqueue(messageType MessageType, data []byte) {
+	msg := &queuedMessage{messageType: messageType, data: data}
+	if !isCoalescedSnapshotType(messageType) {
+		h.enqueueOrdered(msg)
+		return
+	}
+
+	h.pendingSnapshotsMu.Lock()
+	if pending := h.pendingSnapshots[messageType]; pending != nil {
+		pending.data = data
+		h.pendingSnapshotsMu.Unlock()
+		return
+	}
+	h.pendingSnapshots[messageType] = msg
+
+	// Keep the lock until this first entry is in the channel (or discarded).
+	// That prevents a newer producer from updating a pointer which timed out
+	// before it was ever queued.
 	select {
-	case h.broadcast <- queuedMessage{messageType: messageType, data: data}:
+	case h.broadcast <- msg:
+		h.pendingSnapshotsMu.Unlock()
+	case <-time.After(enqueueTimeout):
+		delete(h.pendingSnapshots, messageType)
+		h.pendingSnapshotsMu.Unlock()
+		logger.Warningf("WebSocket broadcast channel full, dropping %s snapshot", messageType)
+	case <-h.ctx.Done():
+		delete(h.pendingSnapshots, messageType)
+		h.pendingSnapshotsMu.Unlock()
+	}
+}
+
+func (h *Hub) enqueueOrdered(msg *queuedMessage) {
+	select {
+	case h.broadcast <- msg:
 	case <-time.After(enqueueTimeout):
 		logger.Warning("WebSocket broadcast channel full, dropping message")
 	case <-h.ctx.Done():
