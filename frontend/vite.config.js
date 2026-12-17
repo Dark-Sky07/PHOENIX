@@ -263,7 +263,11 @@ export default defineConfig(async ({ mode, command }) => {
     build: {
       outDir: isPreview ? path.resolve(import.meta.dirname, 'preview-dist') : outDir,
       emptyOutDir: true,
-      sourcemap: !isPreview,
+      // Source maps contain the complete TypeScript source and used to add
+      // more than 20 MiB to every embedded production panel. Keep them opt-in
+      // for a controlled troubleshooting build instead of shipping/serving
+      // them from every installation.
+      sourcemap: process.env.VITE_SOURCEMAP === '1',
       target: 'es2020',
       chunkSizeWarningLimit: 1500,
       rollupOptions: {
@@ -271,53 +275,6 @@ export default defineConfig(async ({ mode, command }) => {
           index: path.resolve(import.meta.dirname, 'index.html'),
           login: path.resolve(import.meta.dirname, 'login.html'),
           subpage: path.resolve(import.meta.dirname, 'subpage.html'),
-        },
-        output: {
-          manualChunks(id) {
-            if (!id.includes('node_modules')) return undefined;
-            if (id.includes('/node_modules/antd/')) return 'vendor-antd';
-            if (id.includes('/@ant-design/icons/') || id.includes('/@ant-design/icons-svg/')) return 'vendor-icons';
-            if (
-              id.includes('/node_modules/@rc-component/')
-              || id.includes('/node_modules/rc-')
-              || id.includes('/@ant-design/cssinjs')
-              || id.includes('/@ant-design/colors')
-              || id.includes('/@ant-design/fast-color')
-              || id.includes('/@ant-design/react-slick')
-              || id.includes('/@ctrl/tinycolor')
-            ) return 'vendor-antd';
-            if (
-              id.includes('/node_modules/react-i18next/')
-              || id.includes('/node_modules/i18next/')
-            ) return 'vendor-i18next';
-            if (
-              id.includes('/node_modules/react/')
-              || id.includes('/node_modules/react-dom/')
-              || id.includes('/node_modules/scheduler/')
-            ) return 'vendor-react';
-            if (
-              id.includes('/node_modules/codemirror/')
-              || id.includes('/node_modules/@codemirror/')
-              || id.includes('/node_modules/@lezer/')
-            ) return 'vendor-codemirror';
-            if (id.includes('/node_modules/persian-calendar-suite/')) return 'vendor-jalali';
-            if (id.includes('/node_modules/otpauth/')) return 'vendor-otpauth';
-            if (id.includes('/node_modules/@tanstack/')) return 'vendor-tanstack';
-            if (id.includes('/node_modules/react-router')) return 'vendor-router';
-            if (
-              id.includes('/node_modules/swagger-ui-react/')
-              || id.includes('/node_modules/swagger-ui/')
-              || id.includes('/node_modules/swagger-client/')
-            ) return 'vendor-swagger';
-            if (
-              id.includes('/node_modules/recharts/')
-              || id.includes('/node_modules/victory-vendor/')
-              || id.includes('/node_modules/d3-')
-            ) return 'vendor-recharts';
-            if (id.includes('dayjs')) return 'vendor-dayjs';
-            if (id.includes('axios')) return 'vendor-axios';
-            return 'vendor';
-          },
         },
       },
     },

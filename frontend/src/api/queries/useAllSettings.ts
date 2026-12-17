@@ -50,7 +50,11 @@ export function useAllSettings() {
       return HttpUtil.post('/panel/api/setting/update', body.success ? body.data : next);
     },
     onSuccess: (msg) => {
-      if (msg?.success) queryClient.invalidateQueries({ queryKey: keys.settings.all() });
+      if (!msg?.success) return;
+      queryClient.invalidateQueries({ queryKey: keys.settings.all() });
+      // Shared list/dashboard/calendar defaults derive from the same setting
+      // mutation, so refresh their single cache entry for already-mounted UI.
+      queryClient.invalidateQueries({ queryKey: keys.settings.defaults() });
     },
   });
 

@@ -51,7 +51,11 @@ export default function XrayPage() {
   const { isMobile } = useMediaQuery();
   const [messageApi, messageContextHolder] = message.useMessage();
   useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
-  const xs = useXraySetting();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const sectionSlug = location.hash.replace(/^#/, '');
+  const activeSection = SECTION_SLUGS.includes(sectionSlug) ? sectionSlug : 'basic';
+  const xs = useXraySetting({ loadOutboundsTraffic: activeSection === 'outbound' });
   const {
     fetched,
     spinning,
@@ -84,10 +88,6 @@ export default function XrayPage() {
   const [nordOpen, setNordOpen] = useState(false);
   const [windscribeOpen, setWindscribeOpen] = useState(false);
   const [advSettings, setAdvSettings] = useState<AdvKey>('xraySetting');
-  const location = useLocation();
-  const navigate = useNavigate();
-  const sectionSlug = location.hash.replace(/^#/, '');
-  const activeSection = SECTION_SLUGS.includes(sectionSlug) ? sectionSlug : 'basic';
 
   const sections = useMemo(() => [
     { slug: 'basic', icon: <SettingOutlined />, label: t('pages.xray.basicTemplate') },

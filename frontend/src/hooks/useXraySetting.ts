@@ -42,6 +42,13 @@ export type SetTemplate = (
   next: XraySettingsValue | null | ((prev: XraySettingsValue | null) => XraySettingsValue | null),
 ) => void;
 
+export interface UseXraySettingOptions {
+  // Traffic is rendered exclusively by the Outbounds section. Callers that
+  // open another Xray section can defer this separate database request until
+  // it is needed.
+  loadOutboundsTraffic?: boolean;
+}
+
 export interface UseXraySettingResult {
   fetched: boolean;
   spinning: boolean;
@@ -107,7 +114,9 @@ async function fetchOutboundsTraffic(): Promise<OutboundTrafficRow[]> {
   return Array.isArray(validated.obj) ? validated.obj : [];
 }
 
-export function useXraySetting(): UseXraySettingResult {
+export function useXraySetting(
+  { loadOutboundsTraffic = true }: UseXraySettingOptions = {},
+): UseXraySettingResult {
   const queryClient = useQueryClient();
 
   const configQuery = useQuery({
@@ -120,6 +129,7 @@ export function useXraySetting(): UseXraySettingResult {
     queryKey: keys.xray.outboundsTraffic(),
     queryFn: fetchOutboundsTraffic,
     staleTime: Infinity,
+    enabled: loadOutboundsTraffic,
   });
 
   const [saveDisabled, setSaveDisabled] = useState(true);

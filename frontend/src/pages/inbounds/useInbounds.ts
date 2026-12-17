@@ -6,11 +6,10 @@ import { parseMsg } from '@/utils/zodValidate';
 import { DBInbound, coerceInboundJsonField } from '@/models/dbinbound';
 import { Protocols } from '@/schemas/primitives';
 import { isSSMultiUser } from '@/lib/xray/protocol-capabilities';
-import { setDatepicker } from '@/hooks/useDatepicker';
 import { keys } from '@/api/queryKeys';
+import { useDefaultSettings } from '@/api/queries/useDefaultSettings';
 import { SlimInboundListSchema, LastOnlineMapSchema, InboundDetailSchema } from '@/schemas/inbound';
 import { OnlinesSchema, OnlineByNodeSchema, ActiveInboundsByNodeSchema } from '@/schemas/client';
-import { DefaultsPayloadSchema, type DefaultsPayload } from '@/schemas/defaults';
 
 export interface SubSettings {
   enable: boolean;
@@ -136,13 +135,6 @@ async function fetchLastOnlineMap(): Promise<Record<string, number>> {
   return (validated.obj && typeof validated.obj === 'object') ? validated.obj : {};
 }
 
-async function fetchDefaultSettings(): Promise<DefaultsPayload> {
-  const msg = await HttpUtil.post('/panel/api/setting/defaultSettings', undefined, { silent: true });
-  if (!msg?.success) throw new Error(msg?.msg || 'Failed to fetch defaults');
-  const validated = parseMsg(msg, DefaultsPayloadSchema, 'setting/defaultSettings');
-  return validated.obj ?? {};
-}
-
 export function useInbounds() {
   const queryClient = useQueryClient();
 
@@ -186,11 +178,7 @@ export function useInbounds() {
     staleTime: Infinity,
   });
 
-  const defaultsQuery = useQuery({
-    queryKey: keys.settings.defaults(),
-    queryFn: fetchDefaultSettings,
-    staleTime: Infinity,
-  });
+  const defaultsQuery = useDefaultSettings();
 
   const defaults = defaultsQuery.data ?? {};
   const expireDiff = (defaults.expireDiff ?? 0) * 86400000;
@@ -209,10 +197,6 @@ export function useInbounds() {
     subJsonEnable: !!defaults.subJsonEnable,
     publicHost: defaults.subDomain || defaults.webDomain || '',
   }), [defaults.subEnable, defaults.subTitle, defaults.subURI, defaults.subJsonURI, defaults.subJsonEnable, defaults.subDomain, defaults.webDomain]);
-
-  useEffect(() => {
-    if (defaults.datepicker) setDatepicker(datepicker);
-  }, [datepicker, defaults.datepicker]);
 
   const expireDiffRef = useRef(expireDiff);
   expireDiffRef.current = expireDiff;

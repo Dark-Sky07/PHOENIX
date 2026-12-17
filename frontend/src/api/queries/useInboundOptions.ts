@@ -12,10 +12,15 @@ async function fetchInboundOptions(): Promise<InboundOption[]> {
   return Array.isArray(validated.obj) ? validated.obj : [];
 }
 
-export function useInboundOptions() {
+export interface UseInboundOptionsOptions {
+  enabled?: boolean;
+}
+
+export function useInboundOptions({ enabled = true }: UseInboundOptionsOptions = {}) {
   return useQuery({
     queryKey: keys.inbounds.options(),
     queryFn: fetchInboundOptions,
     staleTime: Infinity,
+    enabled,
   });
 }
