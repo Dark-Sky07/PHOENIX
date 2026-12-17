@@ -6,6 +6,7 @@ import { parseMsg } from '@/utils/zodValidate';
 import { Status } from '@/models/status';
 import { StatusSchema } from '@/schemas/status';
 import { keys } from '@/api/queryKeys';
+import { useRecentStatusPush } from '@/api/statusTransport';
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -17,11 +18,18 @@ async function fetchStatus(): Promise<Status> {
 }
 
 export function useStatusQuery(refreshSeconds = 2) {
+  const hasRecentStatusPush = useRecentStatusPush();
+  const pollInterval = Math.max(2, Math.min(60, refreshSeconds)) * 1000 || POLL_INTERVAL_MS;
   const query = useQuery({
     queryKey: keys.server.status(),
     queryFn: fetchStatus,
-    refetchInterval: Math.max(2, Math.min(60, refreshSeconds)) * 1000 || POLL_INTERVAL_MS,
+    // The admin WebSocket already carries the same full snapshot every two
+    // seconds. Do not duplicate it with an HTTP request while that transport
+    // is healthy; the transport store re-enables this configured interval if
+    // pushes stop for more than the grace period.
+    refetchInterval: hasRecentStatusPush ? false : pollInterval,
     refetchIntervalInBackground: false,
+    refetchOnWindowFocus: !hasRecentStatusPush,
     staleTime: 0,
   });
 
