@@ -136,7 +136,7 @@ func collectAndCommitPPP(state *pppPollState, collect func() (*pppvpn.TrafficBat
 }
 
 func (j *PPPVPNJob) reconcile() bool {
-	inbounds, err := j.inboundService.GetAllInbounds()
+	inbounds, err := j.inboundService.GetEnabledLocalInboundsForProtocols(model.SSTP, model.PPTP)
 	if err != nil {
 		logger.Warning("pppvpn job: get inbounds failed:", err)
 		return false

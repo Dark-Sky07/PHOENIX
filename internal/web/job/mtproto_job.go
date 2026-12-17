@@ -24,7 +24,7 @@ func NewMtprotoJob() *MtprotoJob {
 // Run reconciles desired mtproto inbounds with running mtg processes and
 // records traffic deltas.
 func (j *MtprotoJob) Run() {
-	inbounds, err := j.inboundService.GetAllInbounds()
+	inbounds, err := j.inboundService.GetEnabledLocalInboundsForProtocols(model.MTProto)
 	if err != nil {
 		logger.Warning("mtproto job: get inbounds failed:", err)
 		return
