@@ -1,5 +1,13 @@
 export type WebSocketListener = (...args: unknown[]) => void;
 
+// These are server-originated data topics, not local client lifecycle events
+// such as connected, disconnected, error, or message. Sending the current
+// union lets the backend avoid producing large snapshots for hidden routes.
+const SERVER_TOPICS = new Set([
+  'status', 'traffic', 'inbounds', 'outbounds', 'nodes', 'notification',
+  'xray_state', 'client_stats', 'clients', 'invalidate',
+]);
+
 interface WebSocketMessage {
   type: string;
   payload?: unknown;
@@ -62,6 +70,7 @@ export class WebSocketClient {
       this.listeners.set(event, set);
     }
     set.add(callback);
+    this.#syncSubscriptions();
   }
 
   off(event: string, callback: WebSocketListener): void {
@@ -69,6 +78,7 @@ export class WebSocketClient {
     if (!set) return;
     set.delete(callback);
     if (set.size === 0) this.listeners.delete(event);
+    this.#syncSubscriptions();
   }
 
   send(data: unknown): void {
@@ -94,6 +104,7 @@ export class WebSocketClient {
       if (this.ws !== socket) return;
       this.isConnected = true;
       this.reconnectAttempts = 0;
+      this.#syncSubscriptions();
       this.#emit('connected');
     });
 
@@ -122,6 +133,17 @@ export class WebSocketClient {
     if (!basePath.startsWith('/')) basePath = '/' + basePath;
     if (!basePath.endsWith('/')) basePath += '/';
     return `${protocol}//${window.location.host}${basePath}ws`;
+  }
+
+  #syncSubscriptions(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const topics = Array.from(this.listeners.keys()).filter((event) => SERVER_TOPICS.has(event));
+    try {
+      this.ws.send(JSON.stringify({ type: 'subscriptions', topics }));
+    } catch {
+      // A socket may close between readyState and send. The reconnect path
+      // resends the complete desired topic set after its next open event.
+    }
   }
 
   #onMessage(event: MessageEvent): void {

@@ -121,48 +121,47 @@ func (j *NodeTrafficSyncJob) Run() {
 
 	j.maybePushGlobals(mgr, nodes)
 
-	lastOnline, err := j.inboundService.GetClientsLastOnline()
-	if err != nil {
-		logger.Warning("node traffic sync: get last-online failed:", err)
-	}
-	if lastOnline == nil {
-		lastOnline = map[string]int64{}
-	}
-
 	// Prune stale local-online entries (no local active emails or inbound tags
 	// to add here — only the local xray poll feeds those) so a stopped local
 	// xray's clients and inbounds still age out between traffic polls.
 	j.inboundService.RefreshLocalOnlineClients(nil, nil)
 
-	if !websocket.HasClients() {
-		return
+	if websocket.HasSubscribers(websocket.MessageTypeTraffic) {
+		lastOnline, err := j.inboundService.GetClientsLastOnline()
+		if err != nil {
+			logger.Warning("node traffic sync: get last-online failed:", err)
+		}
+		if lastOnline == nil {
+			lastOnline = map[string]int64{}
+		}
+		online := j.inboundService.GetOnlineClients()
+		if online == nil {
+			online = []string{}
+		}
+		websocket.BroadcastTraffic(map[string]any{
+			"onlineClients":            online,
+			"onlineByGuid":             j.inboundService.GetOnlineClientsByGuid(),
+			"unattributedOnlineByGuid": j.inboundService.GetUnattributedOnlineClientsByGuid(),
+			"activeInbounds":           j.inboundService.GetActiveInboundsByGuid(),
+			"lastOnlineMap":            lastOnline,
+		})
 	}
 
-	online := j.inboundService.GetOnlineClients()
-	if online == nil {
-		online = []string{}
-	}
-	websocket.BroadcastTraffic(map[string]any{
-		"onlineClients":            online,
-		"onlineByGuid":             j.inboundService.GetOnlineClientsByGuid(),
-		"unattributedOnlineByGuid": j.inboundService.GetUnattributedOnlineClientsByGuid(),
-		"activeInbounds":           j.inboundService.GetActiveInboundsByGuid(),
-		"lastOnlineMap":            lastOnline,
-	})
-
-	clientStats := map[string]any{}
-	if stats, err := j.inboundService.GetAllClientTraffics(); err != nil {
-		logger.Warning("node traffic sync: get all client traffics for websocket failed:", err)
-	} else if len(stats) > 0 {
-		clientStats["clients"] = stats
-	}
-	if summary, err := j.inboundService.GetInboundsTrafficSummary(); err != nil {
-		logger.Warning("node traffic sync: get inbounds summary for websocket failed:", err)
-	} else if len(summary) > 0 {
-		clientStats["inbounds"] = summary
-	}
-	if len(clientStats) > 0 {
-		websocket.BroadcastClientStats(clientStats)
+	if websocket.HasSubscribers(websocket.MessageTypeClientStats) {
+		clientStats := map[string]any{}
+		if stats, err := j.inboundService.GetAllClientTraffics(); err != nil {
+			logger.Warning("node traffic sync: get all client traffics for websocket failed:", err)
+		} else if len(stats) > 0 {
+			clientStats["clients"] = stats
+		}
+		if summary, err := j.inboundService.GetInboundsTrafficSummary(); err != nil {
+			logger.Warning("node traffic sync: get inbounds summary for websocket failed:", err)
+		} else if len(summary) > 0 {
+			clientStats["inbounds"] = summary
+		}
+		if len(clientStats) > 0 {
+			websocket.BroadcastClientStats(clientStats)
+		}
 	}
 
 	if j.structural.takeAndReset() {

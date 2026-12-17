@@ -25,10 +25,18 @@ func GetHub() *Hub {
 }
 
 // HasClients returns true if any WebSocket client is connected.
-// Use this to skip expensive work (DB queries, serialization) when no browser is open.
+// Use this only when the caller has no topic-specific work to distinguish.
 func HasClients() bool {
 	hub := GetHub()
 	return hub != nil && hub.GetClientCount() > 0
+}
+
+// HasSubscribers reports whether a connected browser currently consumes a
+// particular topic. Producers should prefer this over HasClients before doing
+// expensive database reads or snapshot serialization.
+func HasSubscribers(messageType MessageType) bool {
+	hub := GetHub()
+	return hub != nil && hub.HasSubscribers(messageType)
 }
 
 // BroadcastStatus broadcasts server status update to all connected clients.

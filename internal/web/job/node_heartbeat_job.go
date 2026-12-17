@@ -56,7 +56,7 @@ func (j *NodeHeartbeatJob) Run() {
 	}
 	wg.Wait()
 
-	if !websocket.HasClients() {
+	if !websocket.HasSubscribers(websocket.MessageTypeNodes) {
 		return
 	}
 	updated, err := j.nodeService.GetNodeTree()
