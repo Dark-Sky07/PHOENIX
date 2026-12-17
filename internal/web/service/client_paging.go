@@ -197,10 +197,15 @@ func (s *ClientService) listPagedNative(inboundSvc *InboundService, settingSvc *
 		return nil, err
 	}
 
-	filteredQuery := nativeClientPageFilters(db.Model(&model.ClientRecord{}), inboundSvc, params)
-	var filtered int64
-	if err := filteredQuery.Session(&gorm.Session{}).Count(&filtered).Error; err != nil {
-		return nil, err
+	filteredQuery, hasDurableFilter := nativeClientPageFilters(db.Model(&model.ClientRecord{}), inboundSvc, params)
+	// The unfiltered view has exactly the same cardinality as `total`. Avoid a
+	// second full-table COUNT on the common first page; filtered requests retain
+	// their independent count for pagination and response compatibility.
+	filtered := total
+	if hasDurableFilter {
+		if err := filteredQuery.Session(&gorm.Session{}).Count(&filtered).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	offset := clientPageOffset(page, pageSize, filtered)
@@ -288,8 +293,10 @@ func clientPageOffset(page, pageSize int, filtered int64) int {
 	return (page - 1) * pageSize
 }
 
-func nativeClientPageFilters(query *gorm.DB, inboundSvc *InboundService, params ClientPageParams) *gorm.DB {
+func nativeClientPageFilters(query *gorm.DB, inboundSvc *InboundService, params ClientPageParams) (*gorm.DB, bool) {
+	hasDurableFilter := false
 	if needle := strings.ToLower(strings.TrimSpace(params.Search)); needle != "" {
+		hasDurableFilter = true
 		like := "%" + escapeClientPageLike(needle) + "%"
 		query = query.Where(`(
 			LOWER(clients.email) LIKE ? ESCAPE '\' OR
@@ -303,6 +310,7 @@ func nativeClientPageFilters(query *gorm.DB, inboundSvc *InboundService, params 
 	}
 
 	if protocols := parseCSVStrings(params.Protocol); len(protocols) > 0 {
+		hasDurableFilter = true
 		protocolInboundIDs := make([]int, 0)
 		if inbounds, err := inboundSvc.GetAllInbounds(); err == nil {
 			for _, inbound := range inbounds {
@@ -322,6 +330,7 @@ func nativeClientPageFilters(query *gorm.DB, inboundSvc *InboundService, params 
 		}
 	}
 	if inboundIDs := parseCSVInts(params.Inbound); len(inboundIDs) > 0 {
+		hasDurableFilter = true
 		query = query.Where(`EXISTS (
 			SELECT 1 FROM client_inbounds page_inbounds
 			WHERE page_inbounds.client_id = clients.id
@@ -329,6 +338,7 @@ func nativeClientPageFilters(query *gorm.DB, inboundSvc *InboundService, params 
 		)`, inboundIDs)
 	}
 	if params.ExpiryFrom > 0 || params.ExpiryTo > 0 {
+		hasDurableFilter = true
 		query = query.Where("clients.expiry_time > 0")
 		if params.ExpiryFrom > 0 {
 			query = query.Where("clients.expiry_time >= ?", params.ExpiryFrom)
@@ -339,26 +349,33 @@ func nativeClientPageFilters(query *gorm.DB, inboundSvc *InboundService, params 
 	}
 	switch strings.ToLower(strings.TrimSpace(params.AutoRenew)) {
 	case "on":
+		hasDurableFilter = true
 		query = query.Where("clients.reset > 0")
 	case "off":
+		hasDurableFilter = true
 		query = query.Where("clients.reset <= 0")
 	}
 	switch strings.ToLower(strings.TrimSpace(params.HasTgID)) {
 	case "yes":
+		hasDurableFilter = true
 		query = query.Where("clients.tg_id <> 0")
 	case "no":
+		hasDurableFilter = true
 		query = query.Where("clients.tg_id = 0")
 	}
 	switch strings.ToLower(strings.TrimSpace(params.HasComment)) {
 	case "yes":
+		hasDurableFilter = true
 		query = query.Where("TRIM(clients.comment) <> ''")
 	case "no":
+		hasDurableFilter = true
 		query = query.Where("TRIM(clients.comment) = ''")
 	}
 	if groups := parseCSVStrings(params.Group); len(groups) > 0 {
+		hasDurableFilter = true
 		query = query.Where("LOWER(TRIM(clients.group_name)) IN ?", groups)
 	}
-	return query
+	return query, hasDurableFilter
 }
 
 func escapeClientPageLike(value string) string {
