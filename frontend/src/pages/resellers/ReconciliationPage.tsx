@@ -45,6 +45,7 @@ interface ReconciliationReport {
     activePollCount?: number;
     fallbackPresent: boolean;
     maintenanceActive?: boolean;
+    maintenanceRecoveryPending?: boolean;
     pendingInProcess: boolean;
     daemonIdentityCount: number;
   };
@@ -119,6 +120,7 @@ export function normalizeReconciliationReport(value: unknown): ReconciliationRep
       ...(typeof counterIncident.activePollCount === 'number' ? { activePollCount: numberOr(counterIncident.activePollCount) } : {}),
       fallbackPresent: counterIncident.fallbackPresent === true,
       ...(typeof counterIncident.maintenanceActive === 'boolean' ? { maintenanceActive: counterIncident.maintenanceActive } : {}),
+      ...(typeof counterIncident.maintenanceRecoveryPending === 'boolean' ? { maintenanceRecoveryPending: counterIncident.maintenanceRecoveryPending } : {}),
       pendingInProcess: counterIncident.pendingInProcess === true,
       daemonIdentityCount: numberOr(counterIncident.daemonIdentityCount),
     },

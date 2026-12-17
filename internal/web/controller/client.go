@@ -142,6 +142,7 @@ func (a *ClientController) initRouter(g *gin.RouterGroup) {
 	g.POST("/devices/:email/del", a.removeClientDevice)
 	g.POST("/onlines", a.onlines)
 	g.POST("/onlinesByGuid", a.onlinesByGuid)
+	g.POST("/unattributedOnlinesByGuid", a.unattributedOnlinesByGuid)
 	g.POST("/activeInbounds", a.activeInbounds)
 	g.POST("/lastOnline", a.lastOnline)
 	g.POST("/revokeSub/:email", a.revokeSub)
@@ -1343,6 +1344,31 @@ func (a *ClientController) onlines(c *gin.Context) {
 
 func (a *ClientController) onlinesByGuid(c *gin.Context) {
 	byGuid := a.inboundService.GetOnlineClientsByGuid()
+	if reseller := resellerSession(c); reseller != nil {
+		owned, err := newResellerService().OwnedEmailSet(reseller.Id)
+		if err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+			return
+		}
+		scoped := make(map[string][]string, len(byGuid))
+		for guid, emails := range byGuid {
+			if filtered := filterOwnedEmails(owned, emails); len(filtered) > 0 {
+				scoped[guid] = filtered
+			}
+		}
+		jsonObj(c, scoped, nil)
+		return
+	}
+	jsonObj(c, byGuid, nil)
+}
+
+// unattributedOnlinesByGuid exposes only connection-API users for which Xray
+// cannot supply an inbound tag. The inbounds UI uses it to avoid hiding an
+// idle-but-connected user because a different inbound carried the latest byte
+// delta. It contains no source IPs and follows the same reseller scoping as the
+// normal GUID-keyed online endpoint.
+func (a *ClientController) unattributedOnlinesByGuid(c *gin.Context) {
+	byGuid := a.inboundService.GetUnattributedOnlineClientsByGuid()
 	if reseller := resellerSession(c); reseller != nil {
 		owned, err := newResellerService().OwnedEmailSet(reseller.Id)
 		if err != nil {

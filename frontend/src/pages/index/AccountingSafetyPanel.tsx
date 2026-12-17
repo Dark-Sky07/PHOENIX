@@ -11,7 +11,7 @@ import {
 import type { CounterIncidentStatus, NodeSnapshotSafetyStatus } from '@/models/status';
 import './AccountingSafetyPanel.css';
 
-type SafetyTone = 'healthy' | 'polling' | 'review' | 'unknown';
+type SafetyTone = 'healthy' | 'polling' | 'maintenance' | 'review' | 'unknown';
 
 interface AccountingSafetyPanelProps {
   status?: CounterIncidentStatus;
@@ -24,7 +24,13 @@ function safetyTone(status?: CounterIncidentStatus, nodeSafety?: NodeSnapshotSaf
   // activePollCount is optional during a rolling upgrade. Missing data is
   // intentionally treated as zero, preserving the previous fail-closed UI.
   const activePollCount = status.activePollCount ?? 0;
-  if (status.databaseCount > activePollCount || status.fallbackPresent || status.pendingInProcess || status.daemonIdentityCount > 0 || nodeSafety.nodeCount > 0) return 'review';
+  // The updater's dead-but-recognized hand-off remains fail-closed until the
+  // next successful poll, but has no unresolved traffic evidence. Present it
+  // as bounded maintenance rather than telling an operator to reconcile zero
+  // incidents.
+  const maintenanceRecoveryPending = status.maintenanceRecoveryPending === true;
+  if (status.databaseCount > activePollCount || status.fallbackPresent || (status.pendingInProcess && !maintenanceRecoveryPending) || status.daemonIdentityCount > 0 || nodeSafety.nodeCount > 0) return 'review';
+  if (maintenanceRecoveryPending) return 'maintenance';
   if (activePollCount > 0) return 'polling';
   return 'healthy';
 }
@@ -51,6 +57,12 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
           title: t('pages.index.accountingSafetyPolling', 'Accounting poll in progress'),
           description: t('pages.index.accountingSafetyPollingDescription', 'A recent Xray poll is being captured and persisted. It is still protected by its durable marker and does not require reconciliation unless it remains after the collection window.'),
         };
+      case 'maintenance':
+        return {
+          icon: <SafetyCertificateOutlined />,
+          title: t('pages.index.accountingSafetyMaintenance', 'Finalizing a safe update'),
+          description: t('pages.index.accountingSafetyMaintenanceDescription', 'The updater has completed its hand-off. One protected Xray poll is verifying the replacement baseline; no administrator review is needed unless new accounting evidence appears.'),
+        };
       case 'review':
         return {
           icon: <ExclamationCircleFilled />,
@@ -71,9 +83,11 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
     ? (status.fallbackPresent ? t('pages.index.accountingSafetyDetected', 'Detected') : t('pages.index.accountingSafetyClear', 'Clear'))
     : '—';
   const captureValue = status?.available
-    ? (status.pendingInProcess
-      ? t('pages.index.accountingSafetyPending', 'Pending')
-      : (status.activePollCount ?? 0) > 0
+    ? (status.maintenanceRecoveryPending
+      ? t('pages.index.accountingSafetyMaintenance', 'Finalizing update')
+      : status.pendingInProcess
+        ? t('pages.index.accountingSafetyPending', 'Pending')
+        : (status.activePollCount ?? 0) > 0
         ? t('pages.index.accountingSafetyPolling', 'Polling')
         : t('pages.index.accountingSafetyClear', 'Clear'))
     : '—';
@@ -101,7 +115,7 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
         </div>
         <div className="accounting-safety-metric">
           <span>{t('pages.index.accountingSafetyCapture', 'Capture')}</span>
-          <Tag color={tone === 'unknown' ? 'default' : status?.pendingInProcess ? 'orange' : tone === 'polling' ? 'blue' : 'green'}>{captureValue}</Tag>
+          <Tag color={tone === 'unknown' ? 'default' : tone === 'maintenance' || tone === 'polling' ? 'blue' : status?.pendingInProcess ? 'orange' : 'green'}>{captureValue}</Tag>
         </div>
         <div className="accounting-safety-metric">
           <span>{t('pages.index.accountingSafetyNodes', 'Remote nodes to review')}</span>

@@ -1028,6 +1028,12 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/clients/unattributedOnlinesByGuid',
+        summary: 'Connection-API-confirmed online client emails grouped by the hosting panelGuid when Xray cannot identify the inbound tag. The inbounds UI uses this optional subset to avoid hiding an idle connected client because another inbound carried the latest byte delta.',
+        response: '{\n  "success": true,\n  "obj": {\n    "a1b2-...": ["idle-user"]\n  }\n}',
+      },
+      {
+        method: 'POST',
         path: '/panel/api/clients/activeInbounds',
         summary: 'Inbound tags that carried traffic within the heartbeat window, grouped by the hosting node\'s panelGuid. Pairs with onlinesByGuid so the inbounds page only marks a multi-inbound client online on the inbounds it actually used. Nodes that do not report per-inbound activity are absent.',
         response: '{\n  "success": true,\n  "obj": {\n    "a1b2-...": ["in-443-tcp", "in-8443-tcp"]\n  }\n}',
