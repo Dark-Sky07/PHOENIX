@@ -183,6 +183,13 @@ func (j *TuicJob) replayTuicJournal() error {
 // recoverCommittedTuicPoll only cleans up a journal if the shared receipt
 // proves that this exact payload already committed. Uncommitted samples lack a
 // durable ownership snapshot and must not be applied automatically on restart.
+//
+// A process can crash after removing its journal and marker, then a restored
+// filesystem snapshot can reintroduce just the journal. The receipt is the
+// durable commit proof in that case; the absent marker is evidence of completed
+// cleanup, not evidence that the traffic was uncommitted. We still reject any
+// other live marker, because it belongs to a different unresolved interval and
+// must be recovered before this batch releases the global allocation fence.
 // The caller holds tuicJournalMu; on a later cleanup failure the same process
 // retains state for retry and keeps the lock only for an uncertain deletion.
 func (j *TuicJob) recoverCommittedTuicPoll(batch tuicTrafficBatch) error {
@@ -193,13 +200,34 @@ func (j *TuicJob) recoverCommittedTuicPoll(batch tuicTrafficBatch) error {
 	if err != nil {
 		return err
 	}
-	if err := service.VerifyExclusiveXrayPollMarker(batch.ID); err != nil {
+	present, markerCount, err := service.InspectXrayPollMarker(batch.ID)
+	if err != nil {
 		unlock()
-		return fmt.Errorf("verify TUIC poll marker: %w", err)
+		return fmt.Errorf("inspect TUIC poll marker: %w", err)
+	}
+	if markerCount != 0 && (!present || markerCount != 1) {
+		unlock()
+		return fmt.Errorf("verify TUIC poll marker: another poll marker requires recovery before retry")
 	}
 	if err := service.VerifyCommittedTuicTrafficBatch(batch.ID, batch.Deltas); err != nil {
 		unlock()
 		return err
+	}
+	// Missing marker plus matching receipt is a completed batch whose final
+	// marker deletion already happened. Do not recreate the marker just to
+	// remove a stale journal: that would reintroduce a global barrier.
+	if !present {
+		path := filepath.Join(tuicJournalDir(), batch.ID+".json")
+		if err := os.Remove(path); err != nil {
+			unlock()
+			return fmt.Errorf("remove recovered TUIC journal: %w", err)
+		}
+		if err := syncJournalDir(tuicJournalDir()); err != nil {
+			unlock()
+			return fmt.Errorf("sync recovered TUIC journal removal: %w", err)
+		}
+		unlock()
+		return nil
 	}
 	sharedTuicPoll = tuicPollState{unlock: unlock, batch: &batch, committed: true}
 	_, _, disabled, err := collectAndCommitTuic(&sharedTuicPoll, nil, &j.inboundService)

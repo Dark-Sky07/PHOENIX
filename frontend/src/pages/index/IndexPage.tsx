@@ -370,6 +370,15 @@ export default function IndexPage() {
   const accountingPollInProgress = status.counterIncidents?.available
     && activePollCount > 0
     && !accountingNeedsReview;
+  // The database marker count alone cannot describe restored local journals:
+  // after a committed TUIC poll finishes, only its durable journal may remain.
+  // Name that evidence beside the database total so operators have an
+  // actionable explanation instead of a misleading "zero incidents" alert.
+  const accountingJournalSummary = [
+    status.counterIncidents?.xrayJournalCount ? t('pages.index.accountingSafetyXrayJournals', 'Xray journals: {count}', { count: status.counterIncidents.xrayJournalCount }) : '',
+    status.counterIncidents?.tuicJournalCount ? t('pages.index.accountingSafetyTuicJournals', 'TUIC journals: {count}', { count: status.counterIncidents.tuicJournalCount }) : '',
+    status.counterIncidents?.nativeJournalCount ? t('pages.index.accountingSafetyNativeJournals', 'Native journals: {count}', { count: status.counterIncidents.nativeJournalCount }) : '',
+  ].filter(Boolean).join('; ');
   const services: { key: string; name: string; state: string }[] = [
     { key: 'xray', name: 'Xray', state: status.xray.state },
     { key: 'openvpn', name: 'OpenVPN', state: status.openvpn.state },
@@ -467,7 +476,7 @@ export default function IndexPage() {
                       showIcon
                       title={t('pages.index.counterIncidentTitle')}
                       description={status.counterIncidents?.available
-                        ? t('pages.index.counterIncidentDescription', { count: status.counterIncidents.databaseCount })
+                        ? `${t('pages.index.counterIncidentDescription', { count: status.counterIncidents.databaseCount })}${accountingJournalSummary ? ` ${t('pages.index.accountingSafetyJournalEvidence', 'Local journal evidence: {journals}.', { journals: accountingJournalSummary })}` : ''}`
                         : t('pages.index.counterIncidentUnavailable')}
                     />
                   )}

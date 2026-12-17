@@ -79,8 +79,16 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
   }, [t, tone]);
 
   const databaseValue = status?.available ? String(status.databaseCount) : '—';
+  // Database barriers and local journals are intentionally shown separately:
+  // a retained TUIC journal can be the only fail-closed evidence after its
+  // committed poll marker was already removed.
+  const journalEvidence = [
+    status?.xrayJournalCount ? t('pages.index.accountingSafetyXrayJournals', 'Xray journals: {count}', { count: status.xrayJournalCount }) : '',
+    status?.tuicJournalCount ? t('pages.index.accountingSafetyTuicJournals', 'TUIC journals: {count}', { count: status.tuicJournalCount }) : '',
+    status?.nativeJournalCount ? t('pages.index.accountingSafetyNativeJournals', 'Native journals: {count}', { count: status.nativeJournalCount }) : '',
+  ].filter(Boolean).join(' · ');
   const evidenceValue = status?.available
-    ? (status.fallbackPresent ? t('pages.index.accountingSafetyDetected', 'Detected') : t('pages.index.accountingSafetyClear', 'Clear'))
+    ? (status.fallbackPresent ? journalEvidence || t('pages.index.accountingSafetyDetected', 'Detected') : t('pages.index.accountingSafetyClear', 'Clear'))
     : '—';
   const captureValue = status?.available
     ? (status.maintenanceRecoveryPending

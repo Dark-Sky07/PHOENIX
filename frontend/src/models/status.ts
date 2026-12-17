@@ -82,6 +82,10 @@ export interface CounterIncidentStatus {
   databaseCount: number;
   /** Recent in-flight polls; these are transient collection work, not cleared evidence. */
   activePollCount?: number;
+  /** Local fail-closed journals, reported separately from database barriers. */
+  xrayJournalCount?: number;
+  tuicJournalCount?: number;
+  nativeJournalCount?: number;
   fallbackPresent: boolean;
   /** The updater's fail-closed replacement barrier is still present. */
   maintenanceActive?: boolean;

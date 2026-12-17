@@ -60,6 +60,7 @@ func TestTuicCommittedPollRecoveryPostgres(t *testing.T) {
 	if err := service.VerifyXrayPollMarker(id); err == nil {
 		t.Fatal("committed poll marker remains")
 	}
+
 	// PostgreSQL's trim does not remove tabs; this colliding row must still
 	// block a fresh batch and leave neither a receipt nor changed counters.
 	canonical := []model.Client{{Email: row.Email, Enable: true, TotalGB: 100}}
