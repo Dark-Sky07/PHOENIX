@@ -244,7 +244,7 @@ func ReadReconciliationReport(db *gorm.DB) ReconciliationReport {
 		report.Warnings = append(report.Warnings, "Counter incident status is unavailable; treat the panel as degraded.")
 	}
 	report.UpdateMaintenanceMarkerPresent = report.CounterIncident.MaintenanceActive
-	if report.UpdateMaintenanceMarkerPresent {
+	if report.UpdateMaintenanceMarkerPresent && !report.CounterIncident.MaintenanceRecoveryPending {
 		report.Warnings = append(report.Warnings, "The transactional update maintenance marker is still present. Accounting remains paused until the replacement runtime is verified and the marker is explicitly archived.")
 	}
 	if report.DanglingMappings, err = listDanglingResellerClientMappings(db); err != nil {
@@ -562,7 +562,7 @@ func ReconciliationNeeded(report ReconciliationReport) bool {
 		len(report.DBIncidents) > 0 ||
 		len(report.InFlightPolls) > 0 ||
 		len(report.FallbackFiles) > 0 ||
-		report.UpdateMaintenanceMarkerPresent ||
+		(report.UpdateMaintenanceMarkerPresent && !report.CounterIncident.MaintenanceRecoveryPending) ||
 		report.L2TPMarkerPresent ||
 		len(report.L2TPEvidenceFiles) > 0 ||
 		len(report.XrayJournals) > 0 ||

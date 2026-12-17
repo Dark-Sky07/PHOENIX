@@ -74,6 +74,16 @@ async function fetchOnlineClientsByGuid(): Promise<Record<string, string[]>> {
   return (validated.obj && typeof validated.obj === 'object') ? (validated.obj as Record<string, string[]>) : {};
 }
 
+// Idle Xray connections are accurately online but lack an inbound tag in
+// GetUsersStats. This optional companion map tells the rollup not to suppress
+// those accounts merely because another inbound had the latest byte delta.
+async function fetchUnattributedOnlineClientsByGuid(): Promise<Record<string, string[]>> {
+  const msg = await HttpUtil.post('/panel/api/clients/unattributedOnlinesByGuid', undefined, { silent: true });
+  if (!msg?.success) throw new Error(msg?.msg || 'Failed to fetch unattributedOnlinesByGuid');
+  const validated = parseMsg(msg, OnlineByNodeSchema, 'clients/unattributedOnlinesByGuid');
+  return (validated.obj && typeof validated.obj === 'object') ? (validated.obj as Record<string, string[]>) : {};
+}
+
 // Inbound tags that carried traffic recently, grouped by node (local = key 0).
 // Pairs with the per-node online map so a client attached to several inbounds
 // is only marked online on the ones that actually moved bytes — Xray's
@@ -85,13 +95,38 @@ async function fetchActiveInboundsByNode(): Promise<Record<string, string[]>> {
   return (validated.obj && typeof validated.obj === 'object') ? (validated.obj as Record<string, string[]>) : {};
 }
 
-function toGuidOnlineMap(data: Record<string, string[]>): Map<string, Set<string>> {
+// Xray and node snapshots preserve the spelling emitted by their local
+// configuration, while client settings and database rows are compared without
+// case or surrounding whitespace. Normalizing only the lookup key prevents a
+// connected `Alice@example.test` from disappearing when its inbound stores
+// `alice@example.test`, without altering the value rendered to the operator.
+export function onlineEmailKey(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function toGuidOnlineMap(data: Record<string, string[]>): Map<string, Set<string>> {
   const map = new Map<string, Set<string>>();
   for (const [key, emails] of Object.entries(data)) {
     if (!Array.isArray(emails)) continue;
-    map.set(key, new Set(emails));
+    const normalized = emails.map(onlineEmailKey).filter(Boolean);
+    map.set(key, new Set(normalized));
   }
   return map;
+}
+
+// The user-level connection API cannot identify an inbound. When it confirms a
+// live-only user, favour showing that truly connected account over pretending a
+// different inbound's traffic delta proves the user disconnected. Traffic and
+// quota accounting remain entirely server-side and are not changed by this UI
+// attribution fallback.
+export function isOnlineOnInbound(
+  email: string,
+  nodeOnline: Set<string> | undefined,
+  unattributedOnline: Set<string> | undefined,
+  inboundActive: boolean,
+): boolean {
+  const key = onlineEmailKey(email);
+  return !!key && nodeOnline?.has(key) === true && (inboundActive || unattributedOnline?.has(key) === true);
 }
 
 async function fetchLastOnlineMap(): Promise<Record<string, number>> {
@@ -126,6 +161,16 @@ export function useInbounds() {
   const onlinesByGuidQuery = useQuery({
     queryKey: keys.clients.onlinesByGuid(),
     queryFn: fetchOnlineClientsByGuid,
+    staleTime: Infinity,
+  });
+
+  const unattributedOnlinesByGuidQuery = useQuery({
+    queryKey: keys.clients.unattributedOnlinesByGuid(),
+    queryFn: fetchUnattributedOnlineClientsByGuid,
+    // Older nodes do not expose this companion endpoint. The main online map
+    // remains authoritative, so a missing optional refinement must not make
+    // the inbounds page fail to load.
+    retry: false,
     staleTime: Infinity,
   });
 
@@ -193,6 +238,10 @@ export function useInbounds() {
   // hosts it, attributing a sub-node's clients to that sub-node (#4983).
   const onlineByGuidRef = useRef<Map<string, Set<string>>>(new Map());
 
+  // A subset of onlineByGuid whose live Xray connection has no attributable
+  // inbound tag. It is intentionally separate from traffic-derived activity.
+  const unattributedOnlineByGuidRef = useRef<Map<string, Set<string>>>(new Map());
+
   // Recently-active inbound tags keyed by the hosting node's panelGuid. A GUID
   // missing from this map means "no per-inbound activity reported" (e.g. remote
   // nodes), so the rollup leaves that node's inbounds ungated and falls back to
@@ -222,10 +271,12 @@ export function useInbounds() {
       // the master-local synthetic id for an old-build node without one (#4983).
       const guid = dbInbound.originNodeGuid || (dbInbound.nodeId != null ? `node:${dbInbound.nodeId}` : '');
       const nodeOnline = onlineByGuidRef.current.get(guid);
+      const unattributedOnline = unattributedOnlineByGuidRef.current.get(guid);
       // A node absent from the active map reports no per-inbound activity, so
-      // leave its inbounds ungated. When present, only mark a client online on
-      // this inbound if its tag actually carried traffic — that's what stops a
-      // multi-inbound client lighting up every inbound it's attached to.
+      // leave its inbounds ungated. When present, tag activity prevents a
+      // multi-inbound client lighting up every inbound it is attached to. The
+      // explicitly live-but-unattributed subset below is the one safe exception:
+      // Xray proved it connected but cannot expose its inbound tag.
       const activeForNode = activeByGuidRef.current.get(guid);
       const inboundActive = activeForNode === undefined || !dbInbound.tag || activeForNode.has(dbInbound.tag);
 
@@ -253,7 +304,7 @@ export function useInbounds() {
             continue;
           }
           active.push(client.email);
-          if (inboundActive && nodeOnline?.has(client.email)) online.push(client.email);
+          if (isOnlineOnInbound(client.email, nodeOnline, unattributedOnline, inboundActive)) online.push(client.email);
           if (stats) {
             const expiringSoon =
               (stats.expiryTime > 0 && stats.expiryTime - now < expireDiffRef.current) ||
@@ -333,6 +384,13 @@ export function useInbounds() {
   }, [onlinesByGuidQuery.data, rebuildClientCount]);
 
   useEffect(() => {
+    if (unattributedOnlinesByGuidQuery.data) {
+      unattributedOnlineByGuidRef.current = toGuidOnlineMap(unattributedOnlinesByGuidQuery.data);
+      rebuildClientCount();
+    }
+  }, [unattributedOnlinesByGuidQuery.data, rebuildClientCount]);
+
+  useEffect(() => {
     if (activeInboundsQuery.data) {
       activeByGuidRef.current = toGuidOnlineMap(activeInboundsQuery.data);
       rebuildClientCount();
@@ -358,6 +416,7 @@ export function useInbounds() {
       queryClient.invalidateQueries({ queryKey: keys.inbounds.root() }),
       queryClient.invalidateQueries({ queryKey: keys.clients.onlines() }),
       queryClient.invalidateQueries({ queryKey: keys.clients.onlinesByGuid() }),
+      queryClient.invalidateQueries({ queryKey: keys.clients.unattributedOnlinesByGuid() }),
       queryClient.invalidateQueries({ queryKey: keys.clients.activeInbounds() }),
       queryClient.invalidateQueries({ queryKey: keys.clients.lastOnline() }),
       queryClient.invalidateQueries({ queryKey: keys.xray.config() }),
@@ -388,13 +447,16 @@ export function useInbounds() {
   const applyTrafficEvent = useCallback(
     (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return;
-      const p = payload as { onlineClients?: string[]; onlineByGuid?: Record<string, string[]>; activeInbounds?: Record<string, string[]>; lastOnlineMap?: Record<string, number> };
+      const p = payload as { onlineClients?: string[]; onlineByGuid?: Record<string, string[]>; unattributedOnlineByGuid?: Record<string, string[]>; activeInbounds?: Record<string, string[]>; lastOnlineMap?: Record<string, number> };
       if (Array.isArray(p.onlineClients)) {
         onlineClientsRef.current = p.onlineClients;
         setOnlineClients(p.onlineClients);
       }
       if (p.onlineByGuid && typeof p.onlineByGuid === 'object') {
         onlineByGuidRef.current = toGuidOnlineMap(p.onlineByGuid);
+      }
+      if (p.unattributedOnlineByGuid && typeof p.unattributedOnlineByGuid === 'object') {
+        unattributedOnlineByGuidRef.current = toGuidOnlineMap(p.unattributedOnlineByGuid);
       }
       if (p.activeInbounds && typeof p.activeInbounds === 'object') {
         activeByGuidRef.current = toGuidOnlineMap(p.activeInbounds);

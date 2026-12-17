@@ -100,6 +100,7 @@ func isReadOnlyPanelPath(path string, method string) bool {
 		"/panel/api/inbounds/lastOnline",
 		"/panel/api/clients/onlines",
 		"/panel/api/clients/onlinesByGuid",
+		"/panel/api/clients/unattributedOnlinesByGuid",
 		"/panel/api/clients/activeInbounds",
 		"/panel/api/clients/lastOnline",
 		"/panel/api/clients/ips/",

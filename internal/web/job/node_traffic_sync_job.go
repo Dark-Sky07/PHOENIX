@@ -143,10 +143,11 @@ func (j *NodeTrafficSyncJob) Run() {
 		online = []string{}
 	}
 	websocket.BroadcastTraffic(map[string]any{
-		"onlineClients":  online,
-		"onlineByGuid":   j.inboundService.GetOnlineClientsByGuid(),
-		"activeInbounds": j.inboundService.GetActiveInboundsByGuid(),
-		"lastOnlineMap":  lastOnline,
+		"onlineClients":            online,
+		"onlineByGuid":             j.inboundService.GetOnlineClientsByGuid(),
+		"unattributedOnlineByGuid": j.inboundService.GetUnattributedOnlineClientsByGuid(),
+		"activeInbounds":           j.inboundService.GetActiveInboundsByGuid(),
+		"lastOnlineMap":            lastOnline,
 	})
 
 	clientStats := map[string]any{}

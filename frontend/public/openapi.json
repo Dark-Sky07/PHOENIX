@@ -9570,6 +9570,44 @@
         }
       }
     },
+    "/panel/api/clients/unattributedOnlinesByGuid": {
+      "post": {
+        "tags": [
+          "Clients"
+        ],
+        "summary": "Connection-API-confirmed online client emails grouped by the hosting panelGuid when Xray cannot identify the inbound tag. The inbounds UI uses this optional subset to avoid hiding an idle connected client because another inbound carried the latest byte delta.",
+        "operationId": "post_panel_api_clients_unattributedOnlinesByGuid",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "a1b2-...": [
+                      "idle-user"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/clients/activeInbounds": {
       "post": {
         "tags": [

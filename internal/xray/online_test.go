@@ -99,6 +99,30 @@ func TestRefreshLocalOnlineGraceWindow(t *testing.T) {
 // TestGetLocalActiveInboundsTracksGraceWindow pins #4859: a multi-inbound
 // client only counts online on inbounds that actually carried traffic, and the
 // active-inbound signal honours the same grace window as the online signal.
+func TestRefreshLocalOnlineKeepsLiveOnlyUsersUnattributed(t *testing.T) {
+	p := newOnlineTestProcess()
+	const grace = 20000
+
+	// Alice has an idle, connection-API-confirmed session while Bob transferred
+	// bytes on another inbound. A global active-tag list must not make Alice
+	// disappear just because her connection cannot be attributed to a tag.
+	p.RefreshLocalOnlineWithLiveUsers([]string{"alice", "bob"}, []string{"inbound-b"}, []string{"alice"}, 1000, grace)
+	assertSameSet(t, "all local online", p.GetLocalOnlineClients(), []string{"alice", "bob"})
+	assertSameSet(t, "live-only unattributed", p.GetLocalUnattributedOnlineClients(), []string{"alice"})
+
+	// A byte delta for Alice restores a concrete activity signal, so she no
+	// longer needs the conservative un-attributed display fallback.
+	p.RefreshLocalOnlineWithLiveUsers([]string{"alice"}, []string{"inbound-a"}, nil, 2000, grace)
+	if got := p.GetLocalUnattributedOnlineClients(); len(got) != 0 {
+		t.Fatalf("delta-active alice remained unattributed: %v", got)
+	}
+
+	p.RefreshLocalOnline(nil, nil, 23000, grace)
+	if got := p.GetLocalUnattributedOnlineClients(); len(got) != 0 {
+		t.Fatalf("stale unattributed users were not pruned: %v", got)
+	}
+}
+
 func TestGetLocalActiveInboundsTracksGraceWindow(t *testing.T) {
 	p := newOnlineTestProcess()
 	const grace = 20000

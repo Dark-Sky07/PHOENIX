@@ -288,11 +288,14 @@ func (j *XrayTrafficJob) prepareXrayBatch(
 
 func (j *XrayTrafficJob) run() {
 	// The shell updater creates this barrier before stopping the panel and only
-	// removes it after a stable replacement API is confirmed. Skipping the poll
-	// avoids creating a durable in-flight marker from the deliberately absent
-	// runtime; it also prevents quota/expiry enforcement from acting on a
-	// transition rather than a real traffic observation.
-	if service.UpdateMaintenanceActive() {
+	// removes it after a stable replacement API is confirmed. Usually we skip
+	// the poll entirely: quota/expiry enforcement must not act on a replacement
+	// interval. The sole exception is a recognized, dead updater hand-off with
+	// no other evidence. One normal journaled poll can then prove the new core's
+	// baseline and archive that stale marker; AddTraffic still sees the marker
+	// during this poll and therefore keeps enforcement paused until it commits.
+	maintenanceRecoveryPending := service.UpdateMaintenanceRecoveryPending()
+	if service.UpdateMaintenanceActive() && !maintenanceRecoveryPending {
 		return
 	}
 	// Never advance the in-memory baseline again while a previous batch is
@@ -343,6 +346,13 @@ func (j *XrayTrafficJob) run() {
 		j.refreshOnlinePresence(batch.traffic, batch.clients)
 		j.broadcastOnlineSnapshot()
 		return
+	}
+	if maintenanceRecoveryPending {
+		if settled, settleErr := service.ArchiveRecoveredUpdateMaintenance(); settleErr != nil {
+			logger.Warning("archive recovered update maintenance marker failed; accounting remains paused:", settleErr)
+		} else if settled {
+			logger.Info("archived a stale update maintenance marker after a successful replacement-core traffic poll")
+		}
 	}
 	traffics, clientTraffics := batch.traffic, batch.clients
 	err, needRestart1 := j.outboundService.AddTraffic(traffics, clientTraffics)
@@ -441,6 +451,8 @@ func mergeLiveOnlineEmails(activeEmails []string, deltaActive map[string]bool, o
 
 func (j *XrayTrafficJob) refreshOnlinePresence(traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) {
 	activeEmails, deltaActive := onlineEmailsFromDeltas(clientTraffics)
+	var liveOnly []string
+	liveUsersObserved := false
 
 	// Union connection-based onlines with delta activity. Delta activity still
 	// catches a short-lived client which closed before the query; the live API
@@ -448,7 +460,7 @@ func (j *XrayTrafficJob) refreshOnlinePresence(traffics []*xray.Traffic, clientT
 	if onlineUsers, apiMode, err := j.xrayService.GetOnlineUsers(); err != nil {
 		logger.Debug("get online users from xray api failed:", err)
 	} else if apiMode {
-		var liveOnly []string
+		liveUsersObserved = true
 		activeEmails, liveOnly = mergeLiveOnlineEmails(activeEmails, deltaActive, onlineUsers)
 		// Traffic persistence normally updates last_online only for a non-zero
 		// delta. Keep the informational last-online field fresh for a client
@@ -469,7 +481,11 @@ func (j *XrayTrafficJob) refreshOnlinePresence(traffics []*xray.Traffic, clientT
 			activeInboundTags = append(activeInboundTags, tr.Tag)
 		}
 	}
-	j.inboundService.RefreshLocalOnlineClients(activeEmails, activeInboundTags)
+	if liveUsersObserved {
+		j.inboundService.RefreshLocalOnlineClientsWithLiveUsers(activeEmails, activeInboundTags, liveOnly)
+	} else {
+		j.inboundService.RefreshLocalOnlineClients(activeEmails, activeInboundTags)
+	}
 }
 
 // onlineSnapshotPayload is intentionally separate from traffic persistence so
@@ -488,10 +504,11 @@ func (j *XrayTrafficJob) onlineSnapshotPayload() map[string]any {
 		onlineClients = []string{}
 	}
 	return map[string]any{
-		"onlineClients":  onlineClients,
-		"onlineByGuid":   j.inboundService.GetOnlineClientsByGuid(),
-		"activeInbounds": j.inboundService.GetActiveInboundsByGuid(),
-		"lastOnlineMap":  lastOnlineMap,
+		"onlineClients":            onlineClients,
+		"onlineByGuid":             j.inboundService.GetOnlineClientsByGuid(),
+		"unattributedOnlineByGuid": j.inboundService.GetUnattributedOnlineClientsByGuid(),
+		"activeInbounds":           j.inboundService.GetActiveInboundsByGuid(),
+		"lastOnlineMap":            lastOnlineMap,
 	}
 }
 

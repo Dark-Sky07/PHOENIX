@@ -358,10 +358,15 @@ export default function IndexPage() {
   // an administrator incident. Older panel responses omit activePollCount, so
   // they remain conservatively reviewable until the backend is upgraded too.
   const activePollCount = status.counterIncidents?.activePollCount ?? 0;
+  // A recognized updater hand-off is still fail-closed until the first
+  // journaled replacement-core poll, but it is not evidence that traffic was
+  // lost. Keep its short recovery window visibly distinct from an incident so
+  // a completed update with zero barriers does not show an admin-review error.
+  const maintenanceRecoveryPending = status.counterIncidents?.maintenanceRecoveryPending === true;
   const accountingNeedsReview = !status.counterIncidents?.available
     || status.counterIncidents.databaseCount > activePollCount
     || status.counterIncidents.fallbackPresent
-    || status.counterIncidents.pendingInProcess;
+    || (status.counterIncidents.pendingInProcess && !maintenanceRecoveryPending);
   const accountingPollInProgress = status.counterIncidents?.available
     && activePollCount > 0
     && !accountingNeedsReview;
