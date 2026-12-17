@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
@@ -137,6 +137,11 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
   const { isMobile } = useMediaQuery();
   const [modal, modalContextHolder] = Modal.useModal();
   const [messageApi, messageContextHolder] = message.useMessage();
+  const [activeSubTab, setActiveSubTab] = useState('1');
+  // A Settings visit previously fetched every security collection once at
+  // mount. Keep that once-per-visit behavior, but wait until the collection's
+  // tab is actually opened.
+  const loadedTabsRef = useRef(new Set<string>());
 
   const [tfa, setTfa] = useState<TfaState>(TFA_INITIAL);
   const [user, setUser] = useState({
@@ -278,9 +283,10 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
   }, []);
 
   useEffect(() => {
-     
-    loadApiTokens();
-  }, [loadApiTokens]);
+    if (activeSubTab !== '3' || loadedTabsRef.current.has('3')) return;
+    loadedTabsRef.current.add('3');
+    void loadApiTokens();
+  }, [activeSubTab, loadApiTokens]);
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -323,11 +329,28 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
   }, []);
 
   useEffect(() => {
+    if (activeSubTab !== '5' || loadedTabsRef.current.has('5')) return;
+    loadedTabsRef.current.add('5');
     void loadSessions();
+  }, [activeSubTab, loadSessions]);
+
+  useEffect(() => {
+    if (activeSubTab !== '6' || loadedTabsRef.current.has('6')) return;
+    loadedTabsRef.current.add('6');
     void loadWebhooks();
+  }, [activeSubTab, loadWebhooks]);
+
+  useEffect(() => {
+    if (activeSubTab !== '7' || loadedTabsRef.current.has('7')) return;
+    loadedTabsRef.current.add('7');
     void loadDNSProfiles();
+  }, [activeSubTab, loadDNSProfiles]);
+
+  useEffect(() => {
+    if (activeSubTab !== '8' || loadedTabsRef.current.has('8')) return;
+    loadedTabsRef.current.add('8');
     void loadOIDCConfig();
-  }, [loadSessions, loadWebhooks, loadDNSProfiles, loadOIDCConfig]);
+  }, [activeSubTab, loadOIDCConfig]);
 
   async function createDNSProfile() {
     const domains = dnsDomains.split(',').map((value) => value.trim()).filter(Boolean);
@@ -442,8 +465,10 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
   }, []);
 
   useEffect(() => {
+    if (activeSubTab !== '4' || loadedTabsRef.current.has('4')) return;
+    loadedTabsRef.current.add('4');
     void loadAdmins();
-  }, [loadAdmins]);
+  }, [activeSubTab, loadAdmins]);
 
   function parseAdminPermissions(raw: string): string[] {
     if (!raw) return [];
@@ -640,7 +665,7 @@ export default function SecurityTab({ allSetting, updateSetting }: SecurityTabPr
     <>
       {messageContextHolder}
       {modalContextHolder}
-      <Tabs defaultActiveKey="1" items={[
+      <Tabs activeKey={activeSubTab} onChange={setActiveSubTab} items={[
         {
           key: '1',
           label: catTabLabel(<UserOutlined />, t('pages.settings.security.admin'), isMobile),
