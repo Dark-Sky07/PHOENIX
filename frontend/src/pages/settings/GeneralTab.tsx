@@ -227,10 +227,18 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
     }
   }, [auditActorType, auditModule, auditSearch]);
 
+  // These operational views can query logs or live daemon state. Defer them
+  // until their own tab is visible so opening ordinary panel settings does not
+  // spend requests and database work on hidden diagnostics.
   useEffect(() => {
-    loadWatchdogStatus();
-    loadAuditLogs();
-  }, [loadWatchdogStatus, loadAuditLogs]);
+    if (activeSubTab !== '8') return;
+    void loadWatchdogStatus();
+  }, [activeSubTab, loadWatchdogStatus]);
+
+  useEffect(() => {
+    if (activeSubTab !== '9') return;
+    void loadAuditLogs();
+  }, [activeSubTab, loadAuditLogs]);
 
   async function runWatchdogCheckNow() {
     setWatchdogChecking(true);
@@ -285,8 +293,9 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
   }, []);
 
   useEffect(() => {
-    loadCertStatus();
-  }, [loadCertStatus]);
+    if (activeSubTab !== '3') return;
+    void loadCertStatus();
+  }, [activeSubTab, loadCertStatus]);
 
   async function confirmIssueCert() {
     const domain = issueDomain.trim();
@@ -314,6 +323,10 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
   }
 
   useEffect(() => {
+    // LDAP and Check-Host are the only consumers of inbound options. Load the
+    // slim picker payload when either tab is opened, rather than for every
+    // settings visit.
+    if (activeSubTab !== '6' && activeSubTab !== '10') return;
     let cancelled = false;
     (async () => {
       // /options is the slim picker-shaped endpoint — it skips the heavy
@@ -342,9 +355,13 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [activeSubTab]);
 
   useEffect(() => {
+    // Only Panel and Outbound Watchdog settings need the full Xray template to
+    // populate their tag pickers. It can be large on established installations,
+    // so leave it untouched for unrelated settings tabs.
+    if (activeSubTab !== '1' && activeSubTab !== '8') return;
     let cancelled = false;
     (async () => {
       // Candidates for the panel egress picker: template outbounds plus
@@ -386,7 +403,7 @@ export default function GeneralTab({ allSetting, updateSetting, defaultSubTab = 
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [activeSubTab]);
 
   // Outbound tags and balancer tags share one picker. When balancers exist they
   // get their own labeled group so it's clear the selection routes through a
