@@ -28,6 +28,25 @@ func TestVPSOptimizerMutationsRejectBearerTokenPrincipals(t *testing.T) {
 	}
 }
 
+func TestVPSOptimizerActionKeepsSessionOnExpiredReauthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(sessions.Sessions("phoenix", cookie.NewStore([]byte("optimizer-stale-auth-test-secret-key-123456"))))
+	controller := &ServerController{}
+	router.POST("/panel/api/server/optimizer/actions", func(c *gin.Context) {
+		session.SetAPIAuthUser(c, &model.User{Id: 1})
+		controller.optimizerAction(c)
+	})
+
+	writer := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/panel/api/server/optimizer/actions", bytes.NewBufferString(`{"action":"clean_package_cache"}`))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(writer, request)
+	if writer.Code != http.StatusPreconditionRequired || !bytes.Contains(writer.Body.Bytes(), []byte("recent reauthentication required")) {
+		t.Fatalf("stale optimizer session status=%d body=%s", writer.Code, writer.Body.String())
+	}
+}
+
 func TestVPSOptimizerActionRejectsMalformedInputAfterFreshGate(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
