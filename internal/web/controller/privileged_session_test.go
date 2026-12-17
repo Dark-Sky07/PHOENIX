@@ -97,8 +97,8 @@ func TestRecentInteractiveSuperadminRequiresFreshProof(t *testing.T) {
 
 	stale := httptest.NewRecorder()
 	router.ServeHTTP(stale, httptest.NewRequest(http.MethodGet, "/stale", nil))
-	if stale.Code != http.StatusUnauthorized {
-		t.Fatalf("stale interactive session status = %d, want %d", stale.Code, http.StatusUnauthorized)
+	if stale.Code != http.StatusPreconditionRequired {
+		t.Fatalf("stale interactive session status = %d, want %d", stale.Code, http.StatusPreconditionRequired)
 	}
 
 	fresh := httptest.NewRecorder()

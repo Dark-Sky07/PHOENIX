@@ -7,6 +7,7 @@ import {
   Card,
   ConfigProvider,
   Descriptions,
+  Input,
   InputNumber,
   Layout,
   Modal,
@@ -187,6 +188,10 @@ function safeNumber(value: unknown): number {
   return Number.isFinite(numberValue) ? numberValue : 0;
 }
 
+function requiresRecentReauthentication(messageText: string): boolean {
+  return messageText.toLowerCase().includes('recent reauthentication required');
+}
+
 function formatRate(value: number): string {
   return `${SizeFormatter.sizeFormat(Math.max(0, safeNumber(value)))}/s`;
 }
@@ -349,6 +354,11 @@ export default function VPSOptimizerPage() {
   const [swappiness, setSwappiness] = useState(50);
   const [lastResult, setLastResult] = useState<OptimizerActionResult | null>(null);
   const [liveHistory, setLiveHistory] = useState<MetricHistory>(emptyMetricHistory);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthCode, setReauthCode] = useState('');
+  const [reauthing, setReauthing] = useState(false);
+  const [pendingReauthAction, setPendingReauthAction] = useState<OptimizerActionRequest | null>(null);
   const appliedReportedSwappiness = useRef<number | null>(null);
 
   useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
@@ -419,7 +429,16 @@ export default function VPSOptimizerPage() {
   const execute = useCallback(async (request: OptimizerActionRequest) => {
     const response = await actionMutation.mutateAsync(request);
     if (!response.success || !response.obj) {
-      messageApi.error(response.msg || 'The VPS Optimizer action could not be completed.');
+      const errorMessage = response.msg || 'The VPS Optimizer action could not be completed.';
+      if (requiresRecentReauthentication(errorMessage)) {
+        // A valid panel session can expire its short proof-of-presence window.
+        // Keep the selected action and ask in place rather than losing the
+        // optimizer route through the generic unauthenticated-session handler.
+        setPendingReauthAction(request);
+        setReauthOpen(true);
+        return;
+      }
+      messageApi.error(errorMessage);
       return;
     }
     setLastResult(response.obj);
@@ -430,6 +449,40 @@ export default function VPSOptimizerPage() {
       queryClient.invalidateQueries({ queryKey: ['server', 'optimizer', 'history'] }),
     ]);
   }, [actionMutation, messageApi, queryClient]);
+
+  const confirmRecentAuthentication = useCallback(async () => {
+    if (!reauthPassword) {
+      messageApi.error('Password is required.');
+      return;
+    }
+    setReauthing(true);
+    try {
+      const response = await HttpUtil.post('/reauth', {
+        password: reauthPassword,
+        twoFactorCode: reauthCode,
+      }, JSON_OPTIONS);
+      if (!response.success) {
+        messageApi.error(response.msg || 'Could not confirm this sensitive action.');
+        return;
+      }
+      const actionToResume = pendingReauthAction;
+      setReauthPassword('');
+      setReauthCode('');
+      setReauthOpen(false);
+      setPendingReauthAction(null);
+      messageApi.success('Sensitive actions are confirmed for the next 10 minutes.');
+      if (actionToResume) await execute(actionToResume);
+    } finally {
+      setReauthing(false);
+    }
+  }, [execute, messageApi, pendingReauthAction, reauthCode, reauthPassword]);
+
+  const cancelRecentAuthentication = useCallback(() => {
+    setReauthOpen(false);
+    setReauthPassword('');
+    setReauthCode('');
+    setPendingReauthAction(null);
+  }, []);
 
   const confirmAction = useCallback((request: OptimizerActionRequest, title: string, content: React.ReactNode, danger = false, destructive = false) => {
     modal.confirm({
@@ -504,6 +557,37 @@ export default function VPSOptimizerPage() {
     <ConfigProvider theme={antdThemeConfig}>
       {messageContextHolder}
       {modalContextHolder}
+      <Modal
+        open={reauthOpen}
+        title="Confirm sensitive VPS actions"
+        okText="Confirm and continue"
+        confirmLoading={reauthing}
+        onOk={() => void confirmRecentAuthentication()}
+        onCancel={cancelRecentAuthentication}
+      >
+        <Typography.Paragraph>
+          Confirm your password to continue the selected VPS Optimizer action. This verification is valid for 10 minutes and does not log you out or leave this page.
+        </Typography.Paragraph>
+        <Input.Password
+          autoFocus
+          aria-label="Current password"
+          placeholder="Current password"
+          autoComplete="current-password"
+          value={reauthPassword}
+          onChange={(event) => setReauthPassword(event.target.value)}
+          onPressEnter={() => void confirmRecentAuthentication()}
+        />
+        <Input
+          aria-label="Two-factor or recovery code"
+          placeholder="Two-factor or recovery code, if enabled"
+          autoComplete="one-time-code"
+          inputMode="numeric"
+          style={{ marginTop: 12 }}
+          value={reauthCode}
+          onChange={(event) => setReauthCode(event.target.value)}
+          onPressEnter={() => void confirmRecentAuthentication()}
+        />
+      </Modal>
       <Layout className={pageClass}>
         <AppSidebar />
         <Layout className="content-shell">
@@ -572,6 +656,7 @@ export default function VPSOptimizerPage() {
                     icon={<SafetyCertificateOutlined />}
                     title="Sensitive host actions require recent confirmation"
                     description="Every mutation requires an interactive superadmin browser session reauthenticated in the last 10 minutes. API tokens, package names, shell commands, URLs, repositories, scripts and custom command arguments are never accepted."
+                    action={<Button size="small" onClick={() => setReauthOpen(true)}>Confirm identity</Button>}
                   />
                   {status.recovery.available ? (
                     <Alert

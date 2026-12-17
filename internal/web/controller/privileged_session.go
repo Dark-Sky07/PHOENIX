@@ -37,7 +37,11 @@ func requireRecentInteractiveSuperAdmin(c *gin.Context) bool {
 	if session.HasRecentAuthentication(c) {
 		return true
 	}
-	c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+	// The browser session itself is still valid; only the short proof of
+	// presence expired. Keep this distinct from a real 401 login expiry so the
+	// frontend can ask for a password in place instead of navigating the
+	// operator away from the action they just confirmed.
+	c.AbortWithStatusJSON(http.StatusPreconditionRequired, gin.H{
 		"success": false,
 		"msg":     "recent reauthentication required; confirm your password before this sensitive action",
 	})
