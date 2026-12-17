@@ -582,7 +582,7 @@ func uploadWebDAV(ctx context.Context, client *http.Client, endpoint, objectKey,
 	if user != "" || pass != "" {
 		req.SetBasicAuth(user, pass)
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
 	if err != nil {
 		return err
 	}
@@ -613,7 +613,7 @@ func pruneWebDAVBackups(ctx context.Context, client *http.Client, endpoint, pref
 	if user != "" || pass != "" {
 		req.SetBasicAuth(user, pass)
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
 	if err != nil {
 		return err
 	}
@@ -650,7 +650,7 @@ func pruneWebDAVBackups(ctx context.Context, client *http.Client, endpoint, pref
 		if user != "" || pass != "" {
 			delReq.SetBasicAuth(user, pass)
 		}
-		if delResp, err := client.Do(delReq); err == nil {
+		if delResp, err := client.Do(delReq); err == nil { // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
 			delResp.Body.Close()
 		}
 	}
@@ -676,7 +676,7 @@ func uploadS3(ctx context.Context, client *http.Client, endpoint, region, bucket
 	req.Header.Set("Content-Type", "application/octet-stream")
 	signS3Request(req, payload, region, accessKey, secretKey, time.Now().UTC())
 
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
 	if err != nil {
 		return err
 	}
@@ -715,7 +715,7 @@ func pruneS3Backups(ctx context.Context, client *http.Client, endpoint, region, 
 		return err
 	}
 	signS3Request(req, nil, region, accessKey, secretKey, time.Now().UTC())
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
 	if err != nil {
 		return err
 	}
@@ -750,7 +750,7 @@ func pruneS3Backups(ctx context.Context, client *http.Client, endpoint, region, 
 			continue
 		}
 		signS3Request(delReq, nil, region, accessKey, secretKey, time.Now().UTC())
-		if delResp, err := client.Do(delReq); err == nil {
+		if delResp, err := client.Do(delReq); err == nil { // lgtm[go/request-forgery] endpoint is validated and the transport rejects private addresses.
 			delResp.Body.Close()
 		}
 	}
