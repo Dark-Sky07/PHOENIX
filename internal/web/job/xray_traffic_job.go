@@ -347,18 +347,8 @@ func (j *XrayTrafficJob) run() {
 		j.broadcastOnlineSnapshot()
 		return
 	}
-	if maintenanceRecoveryPending {
-		if settled, settleErr := service.ArchiveRecoveredUpdateMaintenance(); settleErr != nil {
-			logger.Warning("archive recovered update maintenance marker failed; accounting remains paused:", settleErr)
-		} else if settled {
-			logger.Info("archived a stale update maintenance marker after a successful replacement-core traffic poll")
-		}
-	}
 	traffics, clientTraffics := batch.traffic, batch.clients
-	err, needRestart1 := j.outboundService.AddTraffic(traffics, clientTraffics)
-	if err != nil {
-		logger.Warning("add outbound traffic failed:", err)
-	}
+	needRestart1 := j.addOutboundTrafficAndSettleRecoveredUpdateMaintenance(traffics, clientTraffics, maintenanceRecoveryPending)
 	if clientsDisabled {
 		restartOnDisable, settingErr := j.settingService.GetRestartXrayOnClientDisable()
 		if settingErr != nil {
@@ -412,6 +402,28 @@ func (j *XrayTrafficJob) run() {
 	} else if err != nil {
 		logger.Warning("get all outbounds for websocket failed:", err)
 	}
+}
+
+// addOutboundTrafficAndSettleRecoveredUpdateMaintenance preserves the update
+// barrier until every portion of the candidate replacement-core poll has been
+// persisted. Inbound/client traffic is committed before this method runs; the
+// marker cannot be archived while the outbound accounting transaction is still
+// retryable or has failed.
+func (j *XrayTrafficJob) addOutboundTrafficAndSettleRecoveredUpdateMaintenance(traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic, maintenanceRecoveryPending bool) bool {
+	err, needRestart := j.outboundService.AddTraffic(traffics, clientTraffics)
+	if err != nil {
+		logger.Warning("add outbound traffic failed; recovered update maintenance remains active:", err)
+		return needRestart
+	}
+	if !maintenanceRecoveryPending {
+		return needRestart
+	}
+	if settled, settleErr := service.ArchiveRecoveredUpdateMaintenance(); settleErr != nil {
+		logger.Warning("archive recovered update maintenance marker failed; accounting remains paused:", settleErr)
+	} else if settled {
+		logger.Info("archived a stale update maintenance marker after a successful replacement-core traffic poll")
+	}
+	return needRestart
 }
 
 // refreshOnlinePresence updates the local view independently of whether the
