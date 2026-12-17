@@ -31,7 +31,7 @@ func (j *NodeHeartbeatJob) Run() {
 	}
 	defer j.running.Unlock()
 
-	nodes, err := j.nodeService.GetAll()
+	nodes, err := j.nodeService.GetSyncTargets()
 	if err != nil {
 		logger.Warning("node heartbeat: load nodes failed:", err)
 		return
@@ -56,7 +56,7 @@ func (j *NodeHeartbeatJob) Run() {
 	}
 	wg.Wait()
 
-	if !websocket.HasClients() {
+	if !websocket.HasSubscribers(websocket.MessageTypeNodes) {
 		return
 	}
 	updated, err := j.nodeService.GetNodeTree()

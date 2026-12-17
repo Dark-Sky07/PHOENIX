@@ -1,11 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 
 import { HttpUtil } from '@/utils';
 import { parseMsg } from '@/utils/zodValidate';
 import { NodeListSchema } from '@/schemas/node';
 import type { NodeRecord } from '@/schemas/node';
 import { keys } from '@/api/queryKeys';
+import { useWebSocket } from '@/hooks/useWebSocket';
 
 export type { NodeRecord };
 
@@ -28,6 +29,13 @@ async function fetchNodes(): Promise<NodeRecord[]> {
 }
 
 export function useNodesQuery() {
+  const queryClient = useQueryClient();
+  const applyNodes = useCallback((payload: unknown) => {
+    if (!Array.isArray(payload)) return;
+    queryClient.setQueryData(keys.nodes.list(), payload);
+  }, [queryClient]);
+  useWebSocket({ nodes: applyNodes });
+
   const query = useQuery({
     queryKey: keys.nodes.list(),
     queryFn: fetchNodes,

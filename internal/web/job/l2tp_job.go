@@ -95,7 +95,7 @@ func pollL2TPWithIncidentBarrier(collector *XrayTrafficJob, publish func() error
 }
 
 func (j *L2TPJob) desiredInstances() ([]l2tp.Instance, bool) {
-	inbounds, err := j.inboundService.GetAllInbounds()
+	inbounds, err := j.inboundService.GetEnabledLocalInboundsForProtocols(model.L2TP)
 	if err != nil {
 		logger.Warning("l2tp job: get inbounds failed:", err)
 		return nil, false

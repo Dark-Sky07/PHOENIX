@@ -34,6 +34,23 @@ const (
 	hubRestartAttempts   = 3
 )
 
+// subscriptionTypes is the complete allowlist of server-originated topics.
+// A client with no explicit subscription map is treated as a legacy client and
+// receives every topic. This preserves existing browser tabs across a rolling
+// panel upgrade; current frontend builds replace that default immediately.
+var subscriptionTypes = map[MessageType]struct{}{
+	MessageTypeStatus:       {},
+	MessageTypeTraffic:      {},
+	MessageTypeInbounds:     {},
+	MessageTypeOutbounds:    {},
+	MessageTypeNodes:        {},
+	MessageTypeNotification: {},
+	MessageTypeXrayState:    {},
+	MessageTypeClientStats:  {},
+	MessageTypeClients:      {},
+	MessageTypeInvalidate:   {},
+}
+
 type clientOpKind int
 
 const (
@@ -46,7 +63,9 @@ type clientOp struct {
 	c    *Client
 }
 
-// NewClient builds a Client ready for hub registration.
+// NewClient builds a Client ready for hub registration. subscriptions stays
+// nil until the browser sends its first topic list; nil deliberately means
+// "legacy subscribe to all" for a rolling-upgrade-safe protocol transition.
 func NewClient(id string) *Client {
 	return &Client{
 		ID:   id,
@@ -66,12 +85,50 @@ type Client struct {
 	ID        string
 	Send      chan []byte
 	closeOnce sync.Once
+
+	subscriptionsMu sync.RWMutex
+	// nil is the legacy all-topics default. A non-nil empty map is a valid,
+	// explicit subscription to no topics.
+	subscriptions map[MessageType]struct{}
+}
+
+func (c *Client) setSubscriptions(topics []MessageType) {
+	if c == nil {
+		return
+	}
+	next := make(map[MessageType]struct{}, len(topics))
+	for _, topic := range topics {
+		if _, allowed := subscriptionTypes[topic]; allowed {
+			next[topic] = struct{}{}
+		}
+	}
+	c.subscriptionsMu.Lock()
+	c.subscriptions = next
+	c.subscriptionsMu.Unlock()
+}
+
+func (c *Client) subscribesTo(topic MessageType) bool {
+	if c == nil {
+		return false
+	}
+	c.subscriptionsMu.RLock()
+	defer c.subscriptionsMu.RUnlock()
+	if c.subscriptions == nil {
+		return true
+	}
+	_, ok := c.subscriptions[topic]
+	return ok
+}
+
+type queuedMessage struct {
+	messageType MessageType
+	data        []byte
 }
 
 // Hub fan-outs messages to all connected clients.
 type Hub struct {
 	clients   map[*Client]struct{}
-	broadcast chan []byte
+	broadcast chan *queuedMessage
 	ops       chan clientOp
 	mu        sync.RWMutex
 	ctx       context.Context
@@ -79,18 +136,25 @@ type Hub struct {
 
 	throttleMu    sync.Mutex
 	lastBroadcast map[MessageType]time.Time
+
+	// pendingSnapshots keeps at most one queued snapshot per supersedable
+	// topic. The channel stores pointers so a newer snapshot can replace bytes
+	// that have not reached the fanout loop yet.
+	pendingSnapshotsMu sync.Mutex
+	pendingSnapshots   map[MessageType]*queuedMessage
 }
 
 // NewHub creates a hub. Call Run in a goroutine to start its event loop.
 func NewHub() *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Hub{
-		clients:       make(map[*Client]struct{}),
-		broadcast:     make(chan []byte, hubBroadcastQueue),
-		ops:           make(chan clientOp, hubOpsQueue),
-		ctx:           ctx,
-		cancel:        cancel,
-		lastBroadcast: make(map[MessageType]time.Time),
+		clients:          make(map[*Client]struct{}),
+		broadcast:        make(chan *queuedMessage, hubBroadcastQueue),
+		ops:              make(chan clientOp, hubOpsQueue),
+		ctx:              ctx,
+		cancel:           cancel,
+		lastBroadcast:    make(map[MessageType]time.Time),
+		pendingSnapshots: make(map[MessageType]*queuedMessage),
 	}
 }
 
@@ -99,6 +163,23 @@ var throttledMessageTypes = map[MessageType]struct{}{
 	MessageTypeOutbounds:   {},
 	MessageTypeTraffic:     {},
 	MessageTypeClientStats: {},
+}
+
+// coalescedSnapshotTypes are state snapshots where only the newest value is
+// useful to a browser. Notifications, Xray state transitions, and invalidation
+// signals intentionally retain their ordered, timeout-and-drop behavior.
+var coalescedSnapshotTypes = map[MessageType]struct{}{
+	MessageTypeStatus:      {},
+	MessageTypeTraffic:     {},
+	MessageTypeInbounds:    {},
+	MessageTypeOutbounds:   {},
+	MessageTypeNodes:       {},
+	MessageTypeClientStats: {},
+}
+
+func isCoalescedSnapshotType(messageType MessageType) bool {
+	_, ok := coalescedSnapshotTypes[messageType]
+	return ok
 }
 
 func (h *Hub) shouldThrottle(msgType MessageType) bool {
@@ -171,7 +252,7 @@ func (h *Hub) runOnce() (stopped bool) {
 			}
 
 		case msg := <-h.broadcast:
-			h.fanout(msg)
+			h.fanout(h.dequeue(msg))
 		}
 	}
 }
@@ -184,6 +265,9 @@ func (h *Hub) shutdown() {
 	}
 	h.clients = make(map[*Client]struct{})
 	h.mu.Unlock()
+	h.pendingSnapshotsMu.Lock()
+	clear(h.pendingSnapshots)
+	h.pendingSnapshotsMu.Unlock()
 	logger.Info("WebSocket hub stopped")
 }
 
@@ -199,13 +283,37 @@ func (h *Hub) removeClient(c *Client) {
 	logger.Debugf("WebSocket client disconnected: %s (total: %d)", c.ID, n)
 }
 
+// dequeue snapshots the latest queued bytes and marks a coalesced message as
+// in-flight. A producer that arrives after this point queues a new entry behind
+// the current one, so clients never see a newer snapshot followed by an older
+// one of the same type.
+func (h *Hub) dequeue(msg *queuedMessage) queuedMessage {
+	if msg == nil {
+		return queuedMessage{}
+	}
+	if !isCoalescedSnapshotType(msg.messageType) {
+		return *msg
+	}
+
+	h.pendingSnapshotsMu.Lock()
+	if h.pendingSnapshots[msg.messageType] == msg {
+		delete(h.pendingSnapshots, msg.messageType)
+	}
+	current := queuedMessage{
+		messageType: msg.messageType,
+		data:        msg.data,
+	}
+	h.pendingSnapshotsMu.Unlock()
+	return current
+}
+
 // fanout delivers msg to every client. Each send is non-blocking — a client
 // whose buffer is full is collected for direct removal at the end. We do NOT
 // route slow-client unregistrations through the unregister channel: under
 // burst load (panel restart, network blip) that channel can fill up while the
 // hub itself is the consumer, causing a self-deadlock.
-func (h *Hub) fanout(msg []byte) {
-	if msg == nil {
+func (h *Hub) fanout(msg queuedMessage) {
+	if msg.data == nil {
 		return
 	}
 	h.mu.RLock()
@@ -221,7 +329,10 @@ func (h *Hub) fanout(msg []byte) {
 
 	var dead []*Client
 	for _, c := range targets {
-		if !trySend(c, msg) {
+		if !c.subscribesTo(msg.messageType) {
+			continue
+		}
+		if !trySend(c, msg.data) {
 			dead = append(dead, c)
 		}
 	}
@@ -265,7 +376,7 @@ func trySend(c *Client, msg []byte) (ok bool) {
 // the previous one are dropped — the next legitimate mutation will push the
 // fresh state.
 func (h *Hub) Broadcast(messageType MessageType, payload any) {
-	if h == nil || payload == nil || h.GetClientCount() == 0 {
+	if h == nil || payload == nil || !h.HasSubscribers(messageType) {
 		return
 	}
 	if h.shouldThrottle(messageType) {
@@ -285,12 +396,15 @@ func (h *Hub) Broadcast(messageType MessageType, payload any) {
 		h.broadcastInvalidate(messageType)
 		return
 	}
-	h.enqueue(data)
+	h.enqueue(messageType, data)
 }
 
 // broadcastInvalidate queues a lightweight signal telling clients to re-fetch
 // the named data type via REST.
 func (h *Hub) broadcastInvalidate(originalType MessageType) {
+	if h == nil || !h.HasSubscribers(MessageTypeInvalidate) {
+		return
+	}
 	data, err := json.Marshal(Message{
 		Type:    MessageTypeInvalidate,
 		Payload: map[string]string{"type": string(originalType)},
@@ -300,18 +414,85 @@ func (h *Hub) broadcastInvalidate(originalType MessageType) {
 		logger.Error("WebSocket invalidate marshal failed:", err)
 		return
 	}
-	h.enqueue(data)
+	h.enqueue(MessageTypeInvalidate, data)
 }
 
-// enqueue submits raw bytes to the broadcast channel. Dropped on backpressure
-// (channel full for >100ms) or shutdown.
-func (h *Hub) enqueue(data []byte) {
+// enqueue submits raw bytes to the broadcast channel. Supersedable snapshots
+// share one queued entry per type: while that entry waits in the bounded queue,
+// later updates replace its bytes instead of consuming more queue memory.
+// Ordered control-plane events retain the legacy timeout-and-drop behavior.
+func (h *Hub) enqueue(messageType MessageType, data []byte) {
+	msg := &queuedMessage{messageType: messageType, data: data}
+	if !isCoalescedSnapshotType(messageType) {
+		h.enqueueOrdered(msg)
+		return
+	}
+
+	h.pendingSnapshotsMu.Lock()
+	if pending := h.pendingSnapshots[messageType]; pending != nil {
+		pending.data = data
+		h.pendingSnapshotsMu.Unlock()
+		return
+	}
+	h.pendingSnapshots[messageType] = msg
+
+	// Keep the lock until this first entry is in the channel (or discarded).
+	// That prevents a newer producer from updating a pointer which timed out
+	// before it was ever queued.
 	select {
-	case h.broadcast <- data:
+	case h.broadcast <- msg:
+		h.pendingSnapshotsMu.Unlock()
+	case <-time.After(enqueueTimeout):
+		delete(h.pendingSnapshots, messageType)
+		h.pendingSnapshotsMu.Unlock()
+		logger.Warningf("WebSocket broadcast channel full, dropping %s snapshot", messageType)
+	case <-h.ctx.Done():
+		delete(h.pendingSnapshots, messageType)
+		h.pendingSnapshotsMu.Unlock()
+	}
+}
+
+func (h *Hub) enqueueOrdered(msg *queuedMessage) {
+	select {
+	case h.broadcast <- msg:
 	case <-time.After(enqueueTimeout):
 		logger.Warning("WebSocket broadcast channel full, dropping message")
 	case <-h.ctx.Done():
 	}
+}
+
+// SetSubscriptions replaces one connection's requested server topics. Unknown
+// topics are ignored, and an explicit empty list intentionally receives no
+// broadcasts. A client that never calls this remains in legacy all-topics mode.
+func (h *Hub) SetSubscriptions(c *Client, topics []string) {
+	if h == nil || c == nil {
+		return
+	}
+	parsed := make([]MessageType, 0, len(topics))
+	for _, topic := range topics {
+		candidate := MessageType(topic)
+		if _, allowed := subscriptionTypes[candidate]; allowed {
+			parsed = append(parsed, candidate)
+		}
+	}
+	c.setSubscriptions(parsed)
+}
+
+// HasSubscribers reports whether at least one connected client wants a topic.
+// It lets producers skip database reads and JSON serialization when the active
+// panel route cannot consume their payload.
+func (h *Hub) HasSubscribers(messageType MessageType) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if c.subscribesTo(messageType) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetClientCount returns the number of connected clients.

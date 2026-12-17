@@ -5,6 +5,7 @@
 package panel
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/logger"
@@ -53,8 +54,25 @@ func (s *WebSocketService) HandleConnection(conn *ws.Conn, remoteIP string) {
 	go s.readPump(client, conn)
 }
 
+// subscriptionCommand is deliberately narrow: browser clients may only choose
+// which read-only server event topics they receive. It carries no mutation or
+// request capability.
+type subscriptionCommand struct {
+	Type   string   `json:"type"`
+	Topics []string `json:"topics"`
+}
+
+func (s *WebSocketService) applyClientCommand(client *websocket.Client, data []byte) {
+	var command subscriptionCommand
+	if err := json.Unmarshal(data, &command); err != nil || command.Type != "subscriptions" {
+		return
+	}
+	s.hub.SetSubscriptions(client, command.Topics)
+}
+
 // readPump consumes inbound frames so the gorilla deadline/pong machinery keeps
-// running. Clients send no commands today; frames are discarded.
+// running. Browser clients may replace their read-only event topic list; every
+// other frame is intentionally ignored.
 func (s *WebSocketService) readPump(client *websocket.Client, conn *ws.Conn) {
 	defer func() {
 		if r := common.Recover("WebSocket readPump panic"); r != nil {
@@ -71,11 +89,15 @@ func (s *WebSocketService) readPump(client *websocket.Client, conn *ws.Conn) {
 	})
 
 	for {
-		if _, _, err := conn.ReadMessage(); err != nil {
+		messageType, data, err := conn.ReadMessage()
+		if err != nil {
 			if ws.IsUnexpectedCloseError(err, ws.CloseGoingAway, ws.CloseAbnormalClosure) {
 				logger.Debugf("WebSocket read error for client %s: %v", client.ID, err)
 			}
 			return
+		}
+		if messageType == ws.TextMessage {
+			s.applyClientCommand(client, data)
 		}
 	}
 }

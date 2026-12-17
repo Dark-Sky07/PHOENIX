@@ -18,11 +18,15 @@ type MetricSample struct {
 	V float64 `json:"v"`
 }
 
-// metricCapacityDefault caps each ring buffer at ~5h worth of @2s samples
-// or ~25h worth of @10s samples. Plenty for the bucketed aggregation
-// view and small enough that the working set per metric stays under
-// ~150 KiB.
-const metricCapacityDefault = 9000
+const (
+	// metricCapacityDefault retains the complete five-hour history window at
+	// the two-second cadence used by system and Xray metric samplers.
+	metricCapacityDefault = 9000
+	// Node heartbeat samples arrive every five seconds. The public history API
+	// exposes at most 60 five-minute buckets (five hours), so retaining 3,600
+	// points keeps that full contract without the former 12.5-hour footprint.
+	nodeMetricCapacity = 3600
+)
 
 // metricHistory is a thread-safe, in-memory ring buffer keyed by
 // arbitrary strings. Two singletons live below: one for system-wide
@@ -30,12 +34,16 @@ const metricCapacityDefault = 9000
 // (rather than scattered across services) makes the storage model
 // easy to reason about and avoids double-locking.
 type metricHistory struct {
-	mu      sync.Mutex
-	metrics map[string][]MetricSample
+	mu       sync.Mutex
+	metrics  map[string][]MetricSample
+	capacity int
 }
 
-func newMetricHistory() *metricHistory {
-	return &metricHistory{metrics: map[string][]MetricSample{}}
+func newMetricHistory(capacity int) *metricHistory {
+	if capacity <= 0 {
+		capacity = metricCapacityDefault
+	}
+	return &metricHistory{metrics: map[string][]MetricSample{}, capacity: capacity}
 }
 
 // append stores a single sample for the given metric, deduping when
@@ -51,8 +59,8 @@ func (h *metricHistory) append(metric string, t time.Time, v float64) {
 	} else {
 		buf = append(buf, p)
 	}
-	if len(buf) > metricCapacityDefault {
-		buf = buf[len(buf)-metricCapacityDefault:]
+	if len(buf) > h.capacity {
+		buf = buf[len(buf)-h.capacity:]
 	}
 	h.metrics[metric] = buf
 }
@@ -86,8 +94,8 @@ func (h *metricHistory) restore(data map[string][]MetricSample) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for k, v := range data {
-		if len(v) > metricCapacityDefault {
-			v = v[len(v)-metricCapacityDefault:]
+		if len(v) > h.capacity {
+			v = v[len(v)-h.capacity:]
 		}
 		h.metrics[k] = v
 	}
@@ -159,12 +167,12 @@ func (h *metricHistory) aggregate(metric string, bucketSeconds int, maxPoints in
 
 // systemMetrics holds whole-host time series (cpu, mem, netUp, etc.)
 // fed by ServerService.RefreshStatus every 2s. nodeMetrics holds
-// per-node CPU/Mem fed by NodeHeartbeatJob every 10s. Both are
+// per-node CPU/Mem fed by NodeHeartbeatJob every 5s. Both are
 // process-local — survival across panel restart is not required.
 var (
-	systemMetrics = newMetricHistory()
-	nodeMetrics   = newMetricHistory()
-	xrayMetrics   = newMetricHistory()
+	systemMetrics = newMetricHistory(metricCapacityDefault)
+	nodeMetrics   = newMetricHistory(nodeMetricCapacity)
+	xrayMetrics   = newMetricHistory(metricCapacityDefault)
 )
 
 // SystemMetricKeys lists the metric names ServerService writes on every
