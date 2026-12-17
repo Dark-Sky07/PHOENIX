@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -25,8 +27,21 @@ func newTestVPSOptimizer(t *testing.T) (*VPSOptimizerService, *[]recordedVPSComm
 	svc.sysctlConfigPath = filepath.Join(dir, "sysctl.d", "99-phoenix-vps-optimizer.conf")
 
 	commands := make([]recordedVPSCommand, 0)
+	liveSwappiness := 60
+	originalReadFile := svc.readFile
+	svc.readFile = func(path string) ([]byte, error) {
+		if path == "/proc/sys/vm/swappiness" {
+			return []byte(fmt.Sprintf("%d\n", liveSwappiness)), nil
+		}
+		return originalReadFile(path)
+	}
 	svc.runCommand = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		commands = append(commands, recordedVPSCommand{name: name, args: append([]string(nil), args...)})
+		if len(args) == 2 && args[0] == "-w" && strings.HasPrefix(args[1], "vm.swappiness=") {
+			if value, err := strconv.Atoi(strings.TrimPrefix(args[1], "vm.swappiness=")); err == nil {
+				liveSwappiness = value
+			}
+		}
 		return []byte("fixed command completed"), nil
 	}
 	return svc, &commands
@@ -130,6 +145,168 @@ func TestVPSOptimizerSwappinessPersistsOnlyValidatedSetting(t *testing.T) {
 	invalid := 101
 	if _, err := svc.Run(VPSOptimizerActionRequest{Action: "set_swappiness", Swappiness: &invalid}); err == nil {
 		t.Fatal("out-of-range swappiness was accepted")
+	}
+}
+
+func TestVPSOptimizerSwappinessRejectsUnverifiedKernelValue(t *testing.T) {
+	svc, commands := newTestVPSOptimizer(t)
+	svc.lookupPath = func(name string) (string, error) {
+		if name == "sysctl" {
+			return "/usr/sbin/sysctl", nil
+		}
+		return "", os.ErrNotExist
+	}
+	originalReadFile := svc.readFile
+	svc.readFile = func(path string) ([]byte, error) {
+		if path == "/proc/sys/vm/swappiness" {
+			return []byte("60\n"), nil
+		}
+		return originalReadFile(path)
+	}
+	// Simulate a constrained host that accepts the fixed sysctl command but
+	// leaves the effective procfs value unchanged. It must never report success
+	// or leave a PHOENIX persistence file behind in that case.
+	svc.runCommand = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		*commands = append(*commands, recordedVPSCommand{name: name, args: append([]string(nil), args...)})
+		return []byte("fixed command completed"), nil
+	}
+
+	value := 50
+	if _, err := svc.Run(VPSOptimizerActionRequest{Action: "set_swappiness", Swappiness: &value}); err == nil || !strings.Contains(err.Error(), "kernel reports 60, wanted 50") {
+		t.Fatalf("set swappiness error = %v", err)
+	}
+	if _, err := os.Stat(svc.sysctlConfigPath); !os.IsNotExist(err) {
+		t.Fatalf("unverified persistence file = %v, want absent", err)
+	}
+	want := []recordedVPSCommand{
+		{name: "/usr/sbin/sysctl", args: []string{"-w", "vm.swappiness=50"}},
+		{name: "/usr/sbin/sysctl", args: []string{"-w", "vm.swappiness=60"}},
+	}
+	if !reflect.DeepEqual(*commands, want) {
+		t.Fatalf("commands = %#v, want %#v", *commands, want)
+	}
+}
+
+func TestVPSOptimizerStatusFlagsSwappinessPersistenceMismatch(t *testing.T) {
+	svc, _ := newTestVPSOptimizer(t)
+	if err := os.MkdirAll(filepath.Dir(svc.sysctlConfigPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contents := vpsOptimizerSysctlMarker + "\nvm.swappiness = 50\n"
+	if err := os.WriteFile(svc.sysctlConfigPath, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	originalReadFile := svc.readFile
+	svc.readFile = func(path string) ([]byte, error) {
+		if path == "/proc/sys/vm/swappiness" {
+			return []byte("60\n"), nil
+		}
+		return originalReadFile(path)
+	}
+
+	status := svc.Status()
+	if !status.Swappiness.Persisted || status.Swappiness.PersistedValue != 50 || status.Swappiness.LiveMatchesPersisted {
+		t.Fatalf("swappiness status = %#v", status.Swappiness)
+	}
+	if !strings.Contains(strings.Join(status.Warnings, "\n"), "does not match the effective kernel value") {
+		t.Fatalf("warnings = %#v", status.Warnings)
+	}
+}
+
+func TestVPSOptimizerRemoveManagedSwapDeletesFileAndDisablesRollback(t *testing.T) {
+	svc, commands := newTestVPSOptimizer(t)
+	path := svc.managedSwapPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("managed swap"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.updateManagedFstab(path, true); err != nil {
+		t.Fatal(err)
+	}
+	active := true
+	originalReadFile := svc.readFile
+	svc.readFile = func(name string) ([]byte, error) {
+		if name == "/proc/swaps" {
+			if active {
+				return []byte("Filename Type Size Used Priority\n" + path + " file 1024 0 -2\n"), nil
+			}
+			return []byte("Filename Type Size Used Priority\n"), nil
+		}
+		return originalReadFile(name)
+	}
+	originalRunCommand := svc.runCommand
+	svc.runCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if len(args) == 1 && args[0] == path && strings.Contains(name, "swapoff") {
+			active = false
+		}
+		return originalRunCommand(ctx, name, args...)
+	}
+	svc.lookupPath = func(name string) (string, error) {
+		if name == "swapoff" {
+			return "/sbin/swapoff", nil
+		}
+		return "", os.ErrNotExist
+	}
+
+	result, err := svc.Run(VPSOptimizerActionRequest{Action: "remove_managed_swap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Message, "deleted") || !strings.Contains(result.Message, "reclaimed") {
+		t.Fatalf("result message = %q", result.Message)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("managed swap after removal = %v, want absent", err)
+	}
+	if svc.fstabContainsManagedSwap(path) {
+		t.Fatal("PHOENIX fstab entry remained after removal")
+	}
+	latest := svc.recoverySlotPath(recoveryLatestSlot)
+	if _, err := os.Stat(recoverySwapPath(latest)); !os.IsNotExist(err) {
+		t.Fatalf("hidden recovery swap after removal = %v, want absent", err)
+	}
+	if recovery := svc.recoveryStatus(); !recovery.Available || recovery.RollbackAvailable || !strings.Contains(recovery.RollbackReason, "intentionally destructive") {
+		t.Fatalf("removal recovery status = %#v", recovery)
+	}
+	want := []recordedVPSCommand{{name: "/sbin/swapoff", args: []string{path}}}
+	if !reflect.DeepEqual(*commands, want) {
+		t.Fatalf("commands = %#v, want %#v", *commands, want)
+	}
+}
+
+func TestVPSOptimizerRemoveManagedSwapReclaimsLegacyRecoveryCopy(t *testing.T) {
+	svc, _ := newTestVPSOptimizer(t)
+	path := svc.managedSwapPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("legacy managed swap"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	latest, _, err := svc.createLatestRecoveryPoint("remove_managed_swap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := recoverySwapPath(latest)
+	if err := svc.rename(path, legacyPath); err != nil {
+		t.Fatal(err)
+	}
+	status := svc.Status()
+	if !status.ManagedSwap.LegacyRecoveryCopy || status.ManagedSwap.LegacyRecoverySizeBytes == 0 {
+		t.Fatalf("legacy recovery status = %#v", status.ManagedSwap)
+	}
+
+	result, err := svc.Run(VPSOptimizerActionRequest{Action: "remove_managed_swap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Message, "legacy PHOENIX recovery copy") {
+		t.Fatalf("result message = %q", result.Message)
+	}
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Fatalf("legacy recovery file = %v, want absent", err)
 	}
 }
 

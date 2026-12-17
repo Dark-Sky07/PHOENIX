@@ -58,8 +58,10 @@ func recoveryManifestPath(dir string) string { return filepath.Join(dir, "packag
 
 func actionHasSafeAutomaticRollback(action string) (bool, string) {
 	switch action {
-	case "set_swappiness", "create_managed_swap", "remove_managed_swap", "rollback_latest":
+	case "set_swappiness", "create_managed_swap", "rollback_latest":
 		return true, ""
+	case "remove_managed_swap":
+		return false, "Managed swap removal is intentionally destructive: the PHOENIX-managed file is deleted to reclaim its disk space and cannot be restored automatically. Create a new managed swap file explicitly if it is needed again."
 	case "update_system", "install_operational_tools":
 		return false, "Package versions were recorded, but a generic package rollback can remove dependencies or require versions that are no longer available. Use a provider or VM snapshot for package rollback."
 	case "clean_package_cache":
