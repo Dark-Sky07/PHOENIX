@@ -56,6 +56,11 @@ export const CounterIncidentStatusSchema = z.object({
   // Optional for a rolling upgrade: an older panel's status response has no
   // transient-poll classification and must remain conservatively reviewable.
   activePollCount: z.number().int().nonnegative().optional(),
+  // Added after the initial safety summary. Missing counts from an older
+  // backend remain unknown rather than being interpreted as zero evidence.
+  xrayJournalCount: z.number().int().nonnegative().optional(),
+  tuicJournalCount: z.number().int().nonnegative().optional(),
+  nativeJournalCount: z.number().int().nonnegative().optional(),
   fallbackPresent: z.boolean(),
   maintenanceActive: z.boolean().optional(),
   maintenanceRecoveryPending: z.boolean().optional(),

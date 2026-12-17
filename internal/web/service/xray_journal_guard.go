@@ -27,16 +27,23 @@ func NativeTrafficJournalDir() string {
 	return filepath.Join(config.GetDBFolderPath(), "native-traffic-journal")
 }
 
-func trafficJournalPresent(dir, label string) (bool, error) {
+// trafficJournalEntryCount includes unknown files and interrupted temporary
+// writes. Those entries are durable evidence too and must never be silently
+// ignored by either the guard or the operator status view.
+func trafficJournalEntryCount(dir, label string) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("cannot inspect %s traffic journal: %w", label, err)
+		return 0, fmt.Errorf("cannot inspect %s traffic journal: %w", label, err)
 	}
-	// Unknown files and interrupted temp writes are not silently ignored.
-	return len(entries) != 0, nil
+	return len(entries), nil
+}
+
+func trafficJournalPresent(dir, label string) (bool, error) {
+	count, err := trafficJournalEntryCount(dir, label)
+	return count != 0, err
 }
 
 func xrayJournalPresent() (bool, error) {

@@ -301,6 +301,23 @@ describe('smoke: redesigned pages', () => {
     expect(container.querySelector('.ant-alert-error')).toBeNull();
   });
 
+  it('names retained TUIC journal evidence even when database barriers are zero', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.counterIncidents = {
+      available: true,
+      databaseCount: 0,
+      fallbackPresent: true,
+      tuicJournalCount: 1,
+      pendingInProcess: false,
+      daemonIdentityCount: 0,
+    };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.accounting-safety-panel.is-review')).toBeTruthy();
+    expect(screen.getByText('TUIC journals: 1')).toBeTruthy();
+    expect(container.querySelector('.reseller-traffic-warning')?.textContent).toContain('Local journal evidence: TUIC journals: 1.');
+  });
+
   it('shows a recognized stale update hand-off as bounded maintenance, not administrator review', async () => {
     const { default: IndexPage } = await import('@/pages/index/IndexPage');
     statusObj.counterIncidents = {
