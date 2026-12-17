@@ -32,6 +32,18 @@ func TestGetAllSettingViewRedactsSecrets(t *testing.T) {
 	if err := s.saveSetting("ldapPassword", "ldap-secret"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.saveSetting("cloudBackupProvider", "gdrive"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveSetting("cloudBackupAccessKey", "cloud-access-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveSetting("cloudBackupSecretKey", "cloud-credentials-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveSetting("cloudBackupEndpoint", "cloud-google-client-secret"); err != nil {
+		t.Fatal(err)
+	}
 	if err := database.GetDB().Create(&model.ApiToken{Name: "test", Token: "api-secret", Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -40,10 +52,10 @@ func TestGetAllSettingViewRedactsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.TgBotToken != "" || view.TwoFactorToken != "" || view.LdapPassword != "" {
+	if view.TgBotToken != "" || view.TwoFactorToken != "" || view.LdapPassword != "" || view.CloudBackupAccessKey != "" || view.CloudBackupSecretKey != "" || view.CloudBackupEndpoint != "" {
 		t.Fatalf("settings view leaked secrets: %#v", view)
 	}
-	if !view.HasTgBotToken || !view.HasTwoFactorToken || !view.HasLdapPassword || !view.HasApiToken {
+	if !view.HasTgBotToken || !view.HasTwoFactorToken || !view.HasLdapPassword || !view.HasApiToken || !view.HasCloudBackupAccessKey || !view.HasCloudBackupSecretKey || !view.HasCloudBackupEndpointSecret {
 		t.Fatalf("settings view did not report configured secret flags: %#v", view)
 	}
 }
@@ -63,6 +75,16 @@ func TestUpdateAllSettingPreservesRedactedSecrets(t *testing.T) {
 	if err := s.saveSetting("twoFactorToken", "totp-secret"); err != nil {
 		t.Fatal(err)
 	}
+	for key, value := range map[string]string{
+		"cloudBackupProvider":  "gdrive",
+		"cloudBackupAccessKey": "google-client-id",
+		"cloudBackupSecretKey": "google-refresh-token",
+		"cloudBackupEndpoint":  "google-client-secret",
+	} {
+		if err := s.saveSetting(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	view, err := s.GetAllSettingView()
 	if err != nil {
@@ -80,6 +102,29 @@ func TestUpdateAllSettingPreservesRedactedSecrets(t *testing.T) {
 	}
 	if got, _ := s.GetTwoFactorToken(); got != "totp-secret" {
 		t.Fatalf("2fa token = %q, want preserved secret", got)
+	}
+	if got, _ := s.GetCloudBackupAccessKey(); got != "google-client-id" {
+		t.Fatalf("cloud backup access key = %q, want preserved secret", got)
+	}
+	if got, _ := s.GetCloudBackupSecretKey(); got != "google-refresh-token" {
+		t.Fatalf("cloud backup secret key = %q, want preserved secret", got)
+	}
+	if got, _ := s.GetCloudBackupEndpoint(); got != "google-client-secret" {
+		t.Fatalf("cloud backup OAuth client secret = %q, want preserved secret", got)
+	}
+}
+
+func TestUpdateSecretValidatesDiscordWebhookURL(t *testing.T) {
+	setupSettingTestDB(t)
+	s := &SettingService{}
+	if err := s.UpdateSecret("discordWebhookURL", "http://8.8.8.8/webhook"); err == nil {
+		t.Fatal("non-HTTPS Discord webhook was accepted through secret update")
+	}
+	if err := s.UpdateSecret("discordWebhookURL", "https://8.8.8.8/webhook"); err != nil {
+		t.Fatalf("valid public HTTPS Discord webhook rejected: %v", err)
+	}
+	if got, err := s.GetDiscordWebhookURL(); err != nil || got != "https://8.8.8.8/webhook" {
+		t.Fatalf("saved Discord webhook = %q, %v", got, err)
 	}
 }
 

@@ -233,6 +233,22 @@ PY
 # traffic accounting. A new panel needs a brief startup window to render
 # config.json and launch the managed core, so wait for both instead of sampling
 # the file once immediately after service start.
+show_runtime_failure_diagnostics() {
+    local config_path="${xui_folder}/bin/config.json"
+    echo -e "${yellow}Runtime diagnostics (the panel configuration itself is not printed):${plain}"
+    if [[ "${release}" == "alpine" ]]; then
+        rc-service x-ui status 2>&1 || true
+    else
+        systemctl status x-ui.service --no-pager --full 2>&1 || true
+        journalctl -u x-ui.service -n 80 --no-pager 2>&1 || true
+    fi
+    if [[ ! -s "${config_path}" ]]; then
+        echo -e "${yellow}No generated Xray configuration exists at ${config_path}.${plain}"
+    elif ! read_xray_api_port "${config_path}" > /dev/null 2>&1; then
+        echo -e "${yellow}The generated Xray configuration at ${config_path} is incomplete or invalid JSON.${plain}"
+    fi
+}
+
 verify_started_panel_runtime() {
     local config_path port attempt
     if ! command -v python3 >/dev/null 2>&1; then
@@ -721,10 +737,48 @@ ensure_pg_client() {
     command -v psql > /dev/null 2>&1 && command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
 }
 
+# acme.sh runs with root privileges when issuing and renewing certificates.
+# Fetch a pinned, checksummed source archive rather than executing a mutable
+# network response. Automatic self-upgrades are disabled so renewals continue
+# to run the reviewed version until PHOENIX pins a new checksum.
+PHOENIX_ACME_VERSION="3.1.7"
+PHOENIX_ACME_SHA256="1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+
+install_pinned_acme() {
+    local work_dir archive source_dir
+    work_dir="$(mktemp -d "${TMPDIR:-/tmp}/phoenix-acme.XXXXXX")" || return 1
+    archive="${work_dir}/acme.sh.tar.gz"
+    source_dir="${work_dir}/source"
+
+    if ! curl -4fL --retry 3 --connect-timeout 15 --proto '=https' --tlsv1.2 \
+        -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}"; then
+        echo -e "${red}Failed to download the pinned acme.sh archive.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! printf '%s  %s\n' "${PHOENIX_ACME_SHA256}" "${archive}" | sha256sum -c - >/dev/null 2>&1; then
+        echo -e "${red}The acme.sh archive checksum did not match.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! mkdir -p "${source_dir}" || ! tar -xzf "${archive}" -C "${source_dir}" --strip-components=1 || [[ ! -s "${source_dir}/acme.sh" ]]; then
+        echo -e "${red}Failed to prepare the verified acme.sh source.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    if ! "${source_dir}/acme.sh" --install --auto-upgrade 0; then
+        echo -e "${red}Installation of acme.sh failed.${plain}" >&2
+        rm -rf "${work_dir}"
+        return 1
+    fi
+    rm -rf "${work_dir}"
+    return 0
+}
+
 install_acme() {
     echo -e "${green}Installing acme.sh for SSL certificate management...${plain}"
     cd ~ || return 1
-    curl -s https://get.acme.sh | sh > /dev/null 2>&1
+    install_pinned_acme
     if [ $? -ne 0 ]; then
         echo -e "${red}Failed to install acme.sh${plain}"
         return 1
@@ -962,7 +1016,7 @@ ssl_cert_issue() {
     if ! command -v ~/.acme.sh/acme.sh &> /dev/null; then
         echo "acme.sh could not be found. Installing now..."
         cd ~ || return 1
-        curl -s https://get.acme.sh | sh
+        install_pinned_acme
         if [ $? -ne 0 ]; then
             echo -e "${red}Failed to install acme.sh${plain}"
             return 1
@@ -1328,13 +1382,9 @@ prompt_and_setup_ssl() {
 config_after_install() {
     local existing_hasDefaultCredential=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasDefaultCredential: .+' | awk '{print $2}')
     local existing_hasUser=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasUser: .+' | awk '{print $2}')
-    # A fresh Phase-A install intentionally has no user yet. It still needs
-    # the same port/base-path/database setup as a legacy fresh install, but
-    # the first admin is created only through the one-time setup screen.
-    local fresh_bootstrap="false"
-    if [[ "$existing_hasUser" != "true" ]]; then
-        fresh_bootstrap="true"
-    fi
+    # A new panel has no account at this point. Provision its random first
+    # administrator here, before the service starts, so the normal login page
+    # is ready immediately and no browser-side setup step is required.
     local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}' | sed 's#^/##')
     local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
     # Properly detect empty cert by checking if cert: line exists and has content after it
@@ -1370,9 +1420,14 @@ config_after_install() {
         done
     fi
 
-    if [[ ${#existing_webBasePath} -lt 4 ]]; then
-        if [[ "$existing_hasDefaultCredential" == "true" || "$fresh_bootstrap" == "true" ]]; then
-            local config_webBasePath=$(gen_random_string 18)
+    if [[ ${#existing_webBasePath} -lt 4 || "$existing_hasUser" != "true" ]]; then
+        if [[ "$existing_hasDefaultCredential" == "true" || "$existing_hasUser" != "true" ]]; then
+            local config_webBasePath
+            if [[ ${#existing_webBasePath} -lt 4 ]]; then
+                config_webBasePath=$(gen_random_string 18)
+            else
+                config_webBasePath="$existing_webBasePath"
+            fi
             local config_username=$(gen_random_string 24)
             local config_password=$(gen_random_string 24)
 
@@ -1481,13 +1536,18 @@ EOF
                 echo -e "${yellow}Generated random port: ${config_port}${plain}"
             fi
 
-            if [[ "$fresh_bootstrap" == "true" ]]; then
-                # Do not smuggle a shared/default credential back in through
-                # the installer. Starting the panel creates the 0600 local
-                # setup token consumed by /setup.
-                ${xui_folder}/x-ui setting -port "${config_port}" -webBasePath "${config_webBasePath}"
-            else
-                ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"
+            # Provision the first administrator before x-ui.service is started.
+            # The generated secret is shown only in this installer session; the
+            # panel stores only its bcrypt hash. Verify the result because the
+            # legacy settings command reports some database errors on stdout.
+            if ! ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"; then
+                echo -e "${red}Failed to provision the initial panel administrator.${plain}"
+                return 1
+            fi
+            local provisioned_hasUser=$(${xui_folder}/x-ui setting -show true | grep -Eo 'hasUser: .+' | awk '{print $2}')
+            if [[ "$provisioned_hasUser" != "true" ]]; then
+                echo -e "${red}Initial administrator provisioning did not complete; x-ui.service was not started.${plain}"
+                return 1
             fi
 
             echo ""
@@ -1509,22 +1569,13 @@ EOF
             echo -e "${green}═══════════════════════════════════════════${plain}"
             echo -e "${green}     Panel Installation Complete!         ${plain}"
             echo -e "${green}═══════════════════════════════════════════${plain}"
-            if [[ "$fresh_bootstrap" == "true" ]]; then
-                echo -e "${green}First administrator: create it at /setup with the one-time local token${plain}"
-            else
-                echo -e "${green}Username:    ${config_username}${plain}"
-                echo -e "${green}Password:    ${config_password}${plain}"
-            fi
+            echo -e "${green}Username:    ${config_username}${plain}"
+            echo -e "${green}Password:    ${config_password}${plain}"
             echo -e "${green}Port:        ${config_port}${plain}"
             echo -e "${green}WebBasePath: ${config_webBasePath}${plain}"
             echo -e "${green}Database:    ${db_label}${plain}"
             echo -e "${green}Access URL:  ${SSL_SCHEME}://${SSL_HOST}:${config_port}/${config_webBasePath}${plain}"
-            if [[ "$fresh_bootstrap" == "true" ]]; then
-                echo -e "${yellow}On this server run: sudo cat /etc/x-ui/initial-setup-token${plain}"
-                echo -e "${yellow}Enter that token at: ${SSL_SCHEME}://${SSL_HOST}:${config_port}/${config_webBasePath}/setup${plain}"
-            else
-                echo -e "${green}API Token:   ${config_apiToken}${plain}"
-            fi
+            echo -e "${green}API Token:   ${config_apiToken}${plain}"
             echo -e "${green}═══════════════════════════════════════════${plain}"
             echo -e "${yellow}⚠ IMPORTANT: Save these credentials securely!${plain}"
             if [[ "$SSL_SCHEME" == "https" ]]; then
@@ -1638,13 +1689,66 @@ if [[ -z "${phoenix_ref}" ]]; then
     echo -e "${red}Could not resolve the latest PHOENIX release tag; installation aborted.${plain}"
     exit 1
 fi
+if ! [[ "${phoenix_ref}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]]; then
+    echo -e "${red}Resolved PHOENIX release tag is invalid; installation aborted.${plain}"
+    exit 1
+fi
 phoenix_raw_fetch() {
     local out="$1" path="$2"
-    if ! curl -fLRo "$out" "https://raw.githubusercontent.com/${PHOENIX_REPO}/${phoenix_ref}/${path}" > /dev/null 2>&1; then
+    if ! curl -fLR --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$out" "https://raw.githubusercontent.com/${PHOENIX_REPO}/${phoenix_ref}/${path}" > /dev/null 2>&1; then
         echo -e "${red}Release '${phoenix_ref}' does not contain ${path}; installation aborted.${plain}"
         rm -f "$out"
         return 1
     fi
+}
+
+valid_phoenix_release_tag() {
+    [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]]
+}
+
+verify_sha256_file() {
+    local expected="$1" file="$2"
+    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 1
+    printf '%s  %s\n' "$expected" "$file" | sha256sum -c --status -
+}
+
+release_archive_sha256() {
+    local checksum_file="$1" archive_name="$2" hashes
+    hashes="$(awk -v name="$archive_name" '
+        $2 == name && length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ {
+            print tolower($1)
+        }
+    ' "$checksum_file")"
+    [[ "$(printf '%s\n' "$hashes" | sed '/^$/d' | wc -l)" -eq 1 ]] || return 1
+    printf '%s' "${hashes//$'\n'/}"
+}
+
+verify_panel_release_archive() {
+    local archive_path="$1" tag="$2" archive_name checksum_path expected_hash
+    archive_name="$(basename "$archive_path")"
+    checksum_path="${archive_path}.sha256"
+    if ! curl -4fLR --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        -o "$checksum_path" "https://github.com/${PHOENIX_REPO}/releases/download/${tag}/${archive_name}.sha256"; then
+        rm -f "$checksum_path"
+        return 1
+    fi
+    expected_hash="$(release_archive_sha256 "$checksum_path" "$archive_name")" || {
+        rm -f "$checksum_path"
+        return 1
+    }
+    rm -f "$checksum_path"
+    verify_sha256_file "$expected_hash" "$archive_path"
+}
+
+extract_xray_sha256() {
+    local digest_file="$1"
+    awk -F '= ' '
+        tolower($1) == "sha2-256" || tolower($1) == "sha256" {
+            if (length($2) == 64 && $2 ~ /^[[:xdigit:]]+$/) {
+                print tolower($2)
+            }
+        }
+    ' "$digest_file"
 }
 
 # The panel archive may contain an older bundled core. Resolve and stage the
@@ -1652,6 +1756,7 @@ phoenix_raw_fetch() {
 # then install it over the archive copy after extraction.
 XRAY_VERSION=""
 xray_install_archive=""
+xray_install_digest=""
 
 resolve_latest_xray_version() {
     local releases version
@@ -1666,7 +1771,7 @@ resolve_latest_xray_version() {
 }
 
 stage_latest_xray() {
-    local xray_arch archive_url
+    local xray_arch archive_url digest_url expected_hash hashes
     XRAY_VERSION="${PHOENIX_XRAY_VERSION:-$(resolve_latest_xray_version)}" || {
         echo -e "${red}Failed to resolve the latest Xray-core release; installation aborted before changing the current panel.${plain}"
         exit 1
@@ -1682,11 +1787,43 @@ stage_latest_xray() {
         *) echo -e "${red}Unsupported architecture for Xray-core: $(arch)${plain}"; exit 1 ;;
     esac
     archive_url="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-${xray_arch}.zip"
+    digest_url="${archive_url}.dgst"
     xray_install_archive="$(mktemp "/tmp/xray-${XRAY_VERSION#v}.XXXXXX.zip")" || exit 1
-    if ! curl -4fsSL --retry 3 -o "$xray_install_archive" "$archive_url" || ! unzip -tq "$xray_install_archive" > /dev/null 2>&1; then
+    xray_install_digest="$(mktemp "/tmp/xray-${XRAY_VERSION#v}.XXXXXX.dgst")" || {
         rm -f "$xray_install_archive"
         xray_install_archive=""
-        echo -e "${red}Failed to stage latest Xray-core ${XRAY_VERSION}; installation aborted before changing the current panel.${plain}"
+        exit 1
+    }
+    if ! curl -4fsSL --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$xray_install_archive" "$archive_url" || \
+       ! curl -4fsSL --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$xray_install_digest" "$digest_url"; then
+        rm -f "$xray_install_archive" "$xray_install_digest"
+        xray_install_archive=""
+        xray_install_digest=""
+        echo -e "${red}Failed to download latest Xray-core ${XRAY_VERSION} and its SHA-256 digest; installation aborted before changing the current panel.${plain}"
+        exit 1
+    fi
+    hashes="$(extract_xray_sha256 "$xray_install_digest")"
+    if [[ "$(printf '%s\n' "$hashes" | sed '/^$/d' | wc -l)" -ne 1 ]]; then
+        rm -f "$xray_install_archive" "$xray_install_digest"
+        xray_install_archive=""
+        xray_install_digest=""
+        echo -e "${red}Latest Xray-core ${XRAY_VERSION} did not publish one valid SHA-256 digest; installation aborted.${plain}"
+        exit 1
+    fi
+    expected_hash="${hashes//$'\n'/}"
+    if ! verify_sha256_file "$expected_hash" "$xray_install_archive"; then
+        rm -f "$xray_install_archive" "$xray_install_digest"
+        xray_install_archive=""
+        xray_install_digest=""
+        echo -e "${red}Latest Xray-core ${XRAY_VERSION} SHA-256 verification failed; installation aborted.${plain}"
+        exit 1
+    fi
+    rm -f "$xray_install_digest"
+    xray_install_digest=""
+    if ! unzip -tq "$xray_install_archive" > /dev/null 2>&1; then
+        rm -f "$xray_install_archive"
+        xray_install_archive=""
+        echo -e "${red}Failed to validate latest Xray-core ${XRAY_VERSION}; installation aborted before changing the current panel.${plain}"
         exit 1
     fi
     echo -e "${green}Staged latest Xray-core ${XRAY_VERSION}${plain}"
@@ -1717,6 +1854,95 @@ install_staged_xray() {
     echo -e "${green}Installed latest Xray-core ${XRAY_VERSION}${plain}"
 }
 
+installer_env_file_path() {
+    case "${release}" in
+        ubuntu | debian | armbian) printf '%s\n' /etc/default/x-ui ;;
+        arch | manjaro | parch | alpine) printf '%s\n' /etc/conf.d/x-ui ;;
+        *) printf '%s\n' /etc/sysconfig/x-ui ;;
+    esac
+}
+
+# Read one simple EnvironmentFile assignment without sourcing it. An installer
+# must not execute shell content left by a partial/old installation merely to
+# discover where its data lives.
+installer_env_value() {
+    local key="$1" env_file value
+    env_file="$(installer_env_file_path)"
+    [[ -r "${env_file}" ]] || return 0
+    value="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*//p" "${env_file}" | head -n 1)"
+    value="${value%$'\r'}"
+    case "${value}" in
+        \"*\") value="${value#\"}"; value="${value%\"}" ;;
+        \'*\') value="${value#\'}"; value="${value%\'}" ;;
+    esac
+    printf '%s\n' "${value}"
+}
+
+# A missing binary/unit is not proof of a fresh host. Reinstalling over the
+# surviving database or a systemd drop-in makes the installer silently restore
+# old accounts/settings and can start the new binary with an obsolete path.
+# Refuse that ambiguous state unless the administrator explicitly requests a
+# recovery install.
+guard_orphaned_panel_state() {
+    local env_file data_dir old_folder artifact
+    PHOENIX_ORPHANED_STATE_RECOVERY=0
+    env_file="$(installer_env_file_path)"
+    data_dir="${XUI_DB_FOLDER:-$(installer_env_value XUI_DB_FOLDER)}"
+    data_dir="${data_dir:-/etc/x-ui}"
+    old_folder="${XUI_MAIN_FOLDER:-$(installer_env_value XUI_MAIN_FOLDER)}"
+    old_folder="${old_folder:-/usr/local/x-ui}"
+    local leftovers=()
+    for artifact in "${data_dir}" "${old_folder}" "${env_file}" /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.d; do
+        [[ -e "${artifact}" || -L "${artifact}" ]] && leftovers+=("${artifact}")
+    done
+    [[ ${#leftovers[@]} -gt 0 ]] || return 0
+    if [[ "${PHOENIX_RECOVER_ORPHANED_INSTALL:-0}" == "1" ]]; then
+        PHOENIX_ORPHANED_STATE_RECOVERY=1
+        echo -e "${yellow}Continuing with explicitly requested recovery install over: ${leftovers[*]}${plain}"
+        return 0
+    fi
+    echo -e "${red}Residual PHOENIX files were found, so this is not a clean installation:${plain}" >&2
+    printf '  %s\n' "${leftovers[@]}" >&2
+    echo -e "${yellow}Run 'phoenix uninstall' to remove the broken/old installation, then rerun the installer.${plain}" >&2
+    echo -e "${yellow}If you deliberately need to recover that exact data, rerun with PHOENIX_RECOVER_ORPHANED_INSTALL=1.${plain}" >&2
+    return 1
+}
+
+# A partial/manual uninstall can leave a systemd drop-in or an EnvironmentFile
+# that redirects the replacement service to a deleted Xray bin directory. The
+# panel process itself remains active in that state, but can never render the
+# expected ${xui_folder}/bin/config.json. A recovery install must use the new
+# release's unit and default bin path; database settings are deliberately kept.
+prepare_reinstall_runtime() {
+    local env_file unit_dir
+
+    if [[ "${release}" == "alpine" ]]; then
+        rc-service x-ui stop > /dev/null 2>&1 || true
+    else
+        systemctl stop x-ui.service > /dev/null 2>&1 || true
+        for unit_dir in /etc/systemd/system /run/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+            [[ -d "${unit_dir}" ]] || continue
+            if [[ -d "${unit_dir}/x-ui.service.d" ]]; then
+                rm -rf -- "${unit_dir}/x-ui.service.d"
+                echo -e "${yellow}Removed stale x-ui.service override from ${unit_dir}.${plain}"
+            fi
+        done
+        systemctl daemon-reload > /dev/null 2>&1 || true
+        systemctl reset-failed x-ui.service > /dev/null 2>&1 || true
+    fi
+
+    # Preserve XUI_DB_* so an explicitly chosen local/custom PostgreSQL store
+    # remains available, but an old relative/absolute binary path must never
+    # survive into a newly extracted panel tree.
+    for env_file in /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui; do
+        [[ -f "${env_file}" ]] || continue
+        if grep -Eq '^[[:space:]]*(export[[:space:]]+)?(XUI_BIN_FOLDER|XUI_MAIN_FOLDER)[[:space:]]*=' "${env_file}"; then
+            sed -i -E '/^[[:space:]]*(export[[:space:]]+)?(XUI_BIN_FOLDER|XUI_MAIN_FOLDER)[[:space:]]*=/d' "${env_file}"
+            echo -e "${yellow}Removed stale XUI binary-path override from ${env_file}.${plain}"
+        fi
+    done
+}
+
 install_x-ui() {
     cd ${xui_folder%/x-ui}/
 
@@ -1738,6 +1964,13 @@ install_x-ui() {
         return "$update_rc"
     fi
 
+    if ! guard_orphaned_panel_state; then
+        return 1
+    fi
+    if [[ "${PHOENIX_ORPHANED_STATE_RECOVERY:-0}" == "1" ]]; then
+        prepare_reinstall_runtime
+    fi
+
     # Download resources
     if [ $# == 0 ]; then
         tag_version="${PHOENIX_TAG:-$(curl -4fsSL "https://api.github.com/repos/${PHOENIX_REPO}/releases/latest" 2> /dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')}"
@@ -1749,14 +1982,22 @@ install_x-ui() {
                 exit 1
             fi
         fi
+        if ! valid_phoenix_release_tag "$tag_version"; then
+            echo -e "${red}Refusing invalid PHOENIX release tag; installation aborted.${plain}"
+            exit 1
+        fi
         echo -e "Got x-ui latest version: ${tag_version}, beginning the installation..."
-        curl -4fLRo ${xui_folder}-linux-$(arch).tar.gz https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz
+        curl -4fLR --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${xui_folder}-linux-$(arch).tar.gz" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}Downloading x-ui failed, please be sure that your server can access GitHub ${plain}"
             exit 1
         fi
     else
         tag_version=$1
+        if ! valid_phoenix_release_tag "$tag_version"; then
+            echo -e "${red}Refusing invalid PHOENIX release tag; installation aborted.${plain}"
+            exit 1
+        fi
         tag_version_numeric=${tag_version#v}
         min_version="2.3.5"
 
@@ -1767,11 +2008,22 @@ install_x-ui() {
 
         url="https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz"
         echo -e "Beginning to install x-ui $1"
-        curl -4fLRo ${xui_folder}-linux-$(arch).tar.gz ${url}
+        curl -4fLR --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${xui_folder}-linux-$(arch).tar.gz" "${url}"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}Download x-ui $1 failed, please check if the version exists ${plain}"
             exit 1
         fi
+    fi
+
+    if ! valid_phoenix_release_tag "$tag_version"; then
+        echo -e "${red}Refusing invalid PHOENIX release tag; installation aborted.${plain}"
+        exit 1
+    fi
+    archive_path="${xui_folder}-linux-$(arch).tar.gz"
+    if ! verify_panel_release_archive "$archive_path" "$tag_version"; then
+        rm -f "$archive_path"
+        echo -e "${red}Downloaded x-ui archive failed SHA-256 verification; installation aborted before changing the current panel.${plain}"
+        exit 1
     fi
 
     # Stage the current core before any service stop or directory replacement.
@@ -1947,7 +2199,8 @@ install_x-ui() {
     fi
 
     if ! verify_started_panel_runtime; then
-        echo -e "${red}PHOENIX was installed but its runtime verification failed. Inspect the x-ui service logs before using the panel.${plain}"
+        show_runtime_failure_diagnostics
+        echo -e "${red}PHOENIX was installed but its runtime verification failed. Fix the diagnostic above before using the panel.${plain}"
         exit 1
     fi
 

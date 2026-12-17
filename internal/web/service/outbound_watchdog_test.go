@@ -2,8 +2,26 @@ package service
 
 import (
 	"encoding/json"
+	"net/http"
 	"testing"
 )
+
+func TestTelegramNotificationClientUsesDirectBoundedTransport(t *testing.T) {
+	client := newTelegramNotificationHTTPClient()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport = %T, want *http.Transport", client.Transport)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("Telegram notification client must not honor ambient proxy settings")
+	}
+	if transport.MaxResponseHeaderBytes != 64<<10 {
+		t.Fatalf("MaxResponseHeaderBytes = %d, want %d", transport.MaxResponseHeaderBytes, 64<<10)
+	}
+	if client.CheckRedirect == nil || client.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Fatal("Telegram notification client must refuse redirects")
+	}
+}
 
 func TestExtractWatchdogCandidatesAndPromote(t *testing.T) {
 	tpl := `{

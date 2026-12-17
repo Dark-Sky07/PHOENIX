@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Dark-Sky07/phoenix/internal/logger"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
+	"github.com/Dark-Sky07/phoenix/internal/util/netsafe"
 	"github.com/Dark-Sky07/phoenix/internal/web/global"
 	"github.com/Dark-Sky07/phoenix/internal/web/locale"
 	"github.com/Dark-Sky07/phoenix/internal/web/service"
@@ -59,50 +61,125 @@ var (
 		timestamp time.Time
 		mutex     sync.RWMutex
 	}
-
-	// clients data to adding new client. receiver_inbound_IDs is the set of
-	// inbounds the new client will be attached to; receiver_inbound_ID mirrors
-	// the primary pick for the legacy attach-picker entry point. Per-protocol
-	// secrets (UUID, password, flow, method) are filled per-inbound on submit
-	// by ClientService.fillProtocolDefaults, so the bot only tracks universal
-	// client fields here.
-	receiver_inbound_ID  int
-	receiver_inbound_IDs []int
-	client_Email         string
-	client_LimitIP       int
-	client_TotalGB       int64
-	client_ExpiryTime    int64
-	client_Enable        bool
-	client_TgID          string
-	client_SubID         string
-	client_Comment       string
-	client_Reset         int
 )
 
-var userStates = make(map[int64]string)
+// clientDraft is the complete, protocol-neutral state of one in-progress
+// add-client interaction. It must be scoped to the Telegram chat: using
+// package-level fields allowed two administrators to overwrite one another's
+// draft and could create a client with the other administrator's choices.
+type clientDraft struct {
+	inboundID  int
+	inboundIDs []int
+	email      string
+	limitIP    int
+	totalGB    int64
+	expiryTime int64
+	enable     bool
+	tgID       string
+	subID      string
+	comment    string
+	reset      int
+}
+
+// telegramInteractionKey distinguishes administrators in the same group chat.
+// A Telegram bot can be added to a group; a chat ID alone is therefore not a
+// user/session identifier for a privileged multi-step operation.
+type telegramInteractionKey struct {
+	chatID  int64
+	actorID int64
+}
+
+func interactionKey(chatID, actorID int64) telegramInteractionKey {
+	return telegramInteractionKey{chatID: chatID, actorID: actorID}
+}
+
+var (
+	userStateMu sync.RWMutex
+	userStates  = make(map[telegramInteractionKey]string)
+
+	clientDraftMu sync.RWMutex
+	clientDrafts  = make(map[telegramInteractionKey]clientDraft)
+)
+
+func getUserState(chatID, actorID int64) (string, bool) {
+	userStateMu.RLock()
+	defer userStateMu.RUnlock()
+	state, ok := userStates[interactionKey(chatID, actorID)]
+	return state, ok
+}
+
+func setUserState(chatID, actorID int64, state string) {
+	userStateMu.Lock()
+	defer userStateMu.Unlock()
+	userStates[interactionKey(chatID, actorID)] = state
+}
+
+func clearUserState(chatID, actorID int64) {
+	userStateMu.Lock()
+	defer userStateMu.Unlock()
+	delete(userStates, interactionKey(chatID, actorID))
+}
+
+func (t *Tgbot) resetClientDraft(chatID, actorID int64) {
+	draft := clientDraft{
+		email:      t.randomLowerAndNum(8),
+		enable:     true,
+		subID:      t.randomLowerAndNum(16),
+		inboundIDs: nil,
+	}
+	clientDraftMu.Lock()
+	defer clientDraftMu.Unlock()
+	clientDrafts[interactionKey(chatID, actorID)] = draft
+}
+
+func getClientDraft(chatID, actorID int64) clientDraft {
+	clientDraftMu.RLock()
+	defer clientDraftMu.RUnlock()
+	draft := clientDrafts[interactionKey(chatID, actorID)]
+	draft.inboundIDs = slices.Clone(draft.inboundIDs)
+	return draft
+}
+
+func updateClientDraft(chatID, actorID int64, update func(*clientDraft)) clientDraft {
+	clientDraftMu.Lock()
+	defer clientDraftMu.Unlock()
+	key := interactionKey(chatID, actorID)
+	draft := clientDrafts[key]
+	update(&draft)
+	draft.inboundIDs = slices.Clone(draft.inboundIDs)
+	clientDrafts[key] = draft
+	return draft
+}
+
+func clearClientDraft(chatID, actorID int64) {
+	clientDraftMu.Lock()
+	defer clientDraftMu.Unlock()
+	delete(clientDrafts, interactionKey(chatID, actorID))
+}
 
 // Broadcast drafts and delivery state. The draft map holds the pending text
 // per admin chat between the preview and the confirm step; running guards
 // against overlapping deliveries (Telegram would rate-limit them anyway).
 var (
 	broadcastMu      sync.Mutex
-	broadcastDrafts  = make(map[int64]string)
+	broadcastDrafts  = make(map[telegramInteractionKey]string)
 	broadcastRunning = false
 )
 
-// setBroadcastDraft stores the pending broadcast text for an admin chat.
-func setBroadcastDraft(chatId int64, text string) {
+// setBroadcastDraft stores the pending broadcast text for one administrator.
+func setBroadcastDraft(chatID, actorID int64, text string) {
 	broadcastMu.Lock()
 	defer broadcastMu.Unlock()
-	broadcastDrafts[chatId] = text
+	broadcastDrafts[interactionKey(chatID, actorID)] = text
 }
 
-// takeBroadcastDraft returns and clears the pending broadcast text.
-func takeBroadcastDraft(chatId int64) (string, bool) {
+// takeBroadcastDraft returns and clears one administrator's pending draft.
+func takeBroadcastDraft(chatID, actorID int64) (string, bool) {
 	broadcastMu.Lock()
 	defer broadcastMu.Unlock()
-	text, ok := broadcastDrafts[chatId]
-	delete(broadcastDrafts, chatId)
+	key := interactionKey(chatID, actorID)
+	text, ok := broadcastDrafts[key]
+	delete(broadcastDrafts, key)
 	return text, ok
 }
 
@@ -229,16 +306,8 @@ func (t *Tgbot) Start(i18nFS embed.FS) error {
 	// Initialize worker pool for concurrent message processing (max 10 concurrent handlers)
 	messageWorkerPool = make(chan struct{}, 10)
 
-	// Initialize optimized HTTP client with connection pooling
-	optimizedHTTPClient = &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConns:        100,
-			MaxIdleConnsPerHost: 10,
-			IdleConnTimeout:     30 * time.Second,
-			DisableKeepAlives:   false,
-		},
-	}
+	// Initialize optimized HTTP client with connection pooling.
+	optimizedHTTPClient = newSubscriptionHTTPClient()
 
 	t.SetHostname()
 
@@ -314,6 +383,23 @@ func (t *Tgbot) Start(i18nFS embed.FS) error {
 	return nil
 }
 
+// newSubscriptionHTTPClient fetches the panel's configured subscription URLs
+// for the individual-links and QR-code bot actions. A manually constructed
+// transport remains direct (Proxy is nil), avoiding ambient HTTP_PROXY leakage
+// of client subscription URLs.
+func newSubscriptionHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:           100,
+			MaxIdleConnsPerHost:    10,
+			IdleConnTimeout:        30 * time.Second,
+			DisableKeepAlives:      false,
+			MaxResponseHeaderBytes: 64 << 10,
+		},
+	}
+}
+
 func (t *Tgbot) trySetBotCommands(bot *telego.Bot) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -332,6 +418,12 @@ func (t *Tgbot) trySetBotCommands(bot *telego.Bot) {
 	if err != nil {
 		logger.Warning("Failed to set bot commands:", err)
 	}
+}
+
+func guardedPublicFastHTTPDial(address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return netsafe.SSRFGuardedDialContext(ctx, "tcp", address)
 }
 
 func isSupportedBotProxyScheme(proxyUrl string) bool {
@@ -397,8 +489,15 @@ func (t *Tgbot) NewBot(token string, proxyUrl string, apiServerUrl string) (*tel
 		}
 	}
 
-	// Create robust fasthttp client
+	// Create robust fasthttp client. A configured custom API is public-only;
+	// re-check its resolved address at the connection boundary so a DNS rebind
+	// cannot turn the bot token into a request to an internal service. When an
+	// administrator intentionally selects a proxy, that proxy owns the remote
+	// dial and may itself be a private/loopback Xray bridge.
 	client := t.createRobustFastHTTPClient(proxyUrl)
+	if apiServerUrl != "" && proxyUrl == "" {
+		client.Dial = guardedPublicFastHTTPDial
+	}
 
 	// Build bot options
 	var options []telego.BotOption

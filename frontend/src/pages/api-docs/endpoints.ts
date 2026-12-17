@@ -418,6 +418,22 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/server/optimizer/status',
+        summary: 'Read the Linux VPS Optimizer capability snapshot: memory and swap use, vm.swappiness, PHOENIX-managed swap state, supported package manager, and which fixed maintenance actions are available. No host change occurs.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/optimizer/actions',
+        summary: 'Run exactly one allowlisted VPS Optimizer action. Every ordinary action first captures a local latest recovery point; reversible PHOENIX-managed swap and sysctl state can be restored with rollback_latest, while package/cache/trim operations retain a record but need a provider or VM snapshot for true rollback. Requires a recently reauthenticated interactive superadmin browser session; Bearer tokens are refused. The action accepts no shell command, package name, URL, repository, script, path, or custom arguments. Linux vm.swappiness is a reclaim preference and cannot guarantee a 50% RAM trigger or 50/50 RAM/swap use.',
+        params: [
+          { name: 'action', in: 'body (json)', type: 'string', desc: 'One of update_system, install_operational_tools, clean_package_cache, trim_filesystems, set_swappiness, create_managed_swap, remove_managed_swap, or rollback_latest. Every non-rollback action creates a latest local recovery point first; package/cache/trim actions retain a record but cannot be safely rolled back generically.' },
+          { name: 'swappiness', in: 'body (json)', type: 'integer', optional: true, desc: 'Required only for set_swappiness. Integer 1 through 100.' },
+          { name: 'swapSizeGiB', in: 'body (json)', type: 'integer', optional: true, desc: 'Required only for create_managed_swap. One of 1, 2, 4, or 8.' },
+        ],
+        body: '{\n  "action": "set_swappiness",\n  "swappiness": 50\n}',
+      },
+      {
+        method: 'GET',
         path: '/panel/api/server/cpuHistory/:bucket',
         summary: 'Legacy: aggregated CPU history. Use /history/cpu/:bucket instead — same data with a uniform {t, v} shape.',
         params: [
@@ -733,7 +749,10 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/clients/export',
-        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Resellers receive only their assigned clients and inbounds; traffic counters and database IDs are excluded.',
+        summary: 'Export a versioned client transfer envelope containing client credentials, multi-protocol fields, inbound attachments, and flow overrides. Repeat email to export only an exact selected set; unknown, blank, or reseller-out-of-scope selections are rejected instead of being silently omitted. Without email, exports every authorized client. Traffic counters and database IDs are excluded.',
+        params: [
+          { name: 'email', in: 'query', type: 'string', optional: true, desc: 'Repeat for each client email to export, for example ?email=alice&email=bob. Omit for the full authorized scope; selected values are normalized case-insensitively and must all exist in the caller scope.' },
+        ],
         response: '{\n  "format": "phoenix-client-transfer",\n  "version": 1,\n  "exportedAt": "2026-01-01T00:00:00Z",\n  "clients": []\n}',
       },
       {
@@ -741,7 +760,7 @@ export const sections: readonly Section[] = [
         path: '/panel/api/clients/checkout-link/:email',
         summary: 'Issue a signed, expiring public checkout link token for one client (resellers only for their own clients). Build the client URL as <basePath>/panel/checkout?ref=<token>.',
         params: [{ name: 'email', in: 'path', type: 'string', desc: 'Client email.' }],
-        response: '{\n  "success": true,\n  "obj": { "token": "YWxpY2VAZXhhbXBsZS5jb218MTc5OTk5OTk5OQ.8f14e45fceea167a5a36dedd4bea2543" }\n}',
+        response: '{\n  "success": true,\n  "obj": { "token": "example-checkout-token" }\n}',
       },
       {
         method: 'GET',
@@ -1661,7 +1680,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/resellers/reconciliation/repair',
         summary:
-          'Interactive-superadmin-only, backup-first repair. Bearer tokens are refused. Dry-run by default; body { "confirm": "RECONCILE_COUNTER_INCIDENTS", "dryRun": false } archives dangling mappings and marker files before deleting them. Traffic journals are never cleared and no service is stopped or restarted.',
+          'Interactive-superadmin-only, backup-first repair. Bearer tokens are refused. Dry-run by default; body { "confirm": "RECONCILE_COUNTER_INCIDENTS", "dryRun": false } archives dangling mappings, evidence and a stale update-maintenance marker before clearing eligible barriers. A marker with an Xray journal is retained for replay; traffic journals are never cleared and no service is stopped or restarted.',
         response:
           '{\n  "success": true,\n  "obj": { "dryRun": false, "backupDir": "/etc/x-ui/reconciliation-backups/20261126-220000.000", "archivedMappings": 1, "clearedIncidents": 1, "clearedPolls": 0, "movedFallbackFiles": 1 }\n}',
       },
@@ -1736,6 +1755,20 @@ export const sections: readonly Section[] = [
         path: '/panel/api/resellers/export',
         summary:
           'Download the full resellers list with live usage numbers as CSV (UTF-8 with BOM; one row per reseller).',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/resellers/transfer/:id',
+        summary:
+          'Export one reseller as a versioned portable JSON transfer. Current exports include sanitized, complete definitions for the reseller’s assigned inbounds plus explicitly assigned client configurations/attachments, so they can be restored on a new server. Reseller passwords, sessions, Telegram links, traffic counters, and payment or ledger history are intentionally excluded.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Reseller id.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/resellers/transfer/import',
+        summary:
+          'Import a portable reseller JSON transfer. Current V3 files safely create missing inbound definitions under the importing administrator so they are visible in the destination panel, restore selected-reseller client/global/archive usage exactly, reuse only an identical destination inbound, and reject accounting or configuration conflicts instead of overwriting destination state. V1 and V2 files remain supported; V1 requires matching destination inbounds and older files cannot restore usage they did not contain. A new reseller gets a generated password returned once; existing destination reseller accounts and client records stay authoritative, and imports reject client ownership conflicts or attachments outside the transferred inbound set.',
+        params: [{ name: 'transfer', in: 'body (json)', type: 'object', desc: 'A phoenix-reseller-transfer envelope returned by GET /panel/api/resellers/transfer/:id.' }],
       },
       {
         method: 'POST',

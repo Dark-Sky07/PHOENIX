@@ -16,11 +16,34 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/logger"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	"github.com/Dark-Sky07/phoenix/internal/util/link"
+	"github.com/Dark-Sky07/phoenix/internal/util/netsafe"
 )
 
 // OutboundSubscriptionService manages remote outbound subscriptions.
-type OutboundSubscriptionService struct {
-	settingService SettingService
+type OutboundSubscriptionService struct{}
+
+const (
+	outboundSubscriptionMaxBytes   = 8 << 20
+	outboundSubscriptionMaxHeaders = 64 << 10
+)
+
+// safeSubscriptionHTTPClient uses a guarded direct transport for ordinary
+// subscription URLs. A preflight DNS lookup alone is not safe: an HTTP/SOCKS
+// proxy can resolve the hostname again after validation, and a rebinding name
+// can then reach an internal address. Dialing the checked address ourselves
+// keeps the validation at the connection boundary. Administrators who opt into
+// a private subscription target retain direct private access explicitly.
+func safeSubscriptionHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
+	transport.Proxy = nil
+	transport.MaxResponseHeaderBytes = outboundSubscriptionMaxHeaders
+	if !allowPrivate {
+		transport.DialContext = netsafe.SSRFGuardedDialContext
+	}
+	return &http.Client{Timeout: timeout, Transport: transport}
 }
 
 // NewOutboundSubscriptionService returns a service for managing outbound subscriptions.
@@ -246,7 +269,7 @@ func (s *OutboundSubscriptionService) fetchAndStore(sub *model.OutboundSubscript
 	}
 	sub.Url = cleanURL // persist the cleaned version
 
-	client := s.settingService.NewProxiedHTTPClient(30 * time.Second)
+	client := safeSubscriptionHTTPClient(30*time.Second, sub.AllowPrivate)
 	// Re-validate every redirect hop: the initial host is checked above, but a
 	// redirect could still point at a private/internal address (SSRF). Cap the
 	// redirect chain as well.
@@ -262,7 +285,9 @@ func (s *OutboundSubscriptionService) fetchAndStore(sub *model.OutboundSubscript
 		return rejectPrivateHost(ctx, req.URL.Hostname())
 	}
 
-	req, err := http.NewRequest("GET", sub.Url, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.Url, nil)
 	if err != nil {
 		s.recordError(sub, err)
 		return nil, err
@@ -281,8 +306,13 @@ func (s *OutboundSubscriptionService) fetchAndStore(sub *model.OutboundSubscript
 		s.recordError(sub, err)
 		return nil, err
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, outboundSubscriptionMaxBytes+1))
 	if err != nil {
+		s.recordError(sub, err)
+		return nil, err
+	}
+	if len(body) > outboundSubscriptionMaxBytes {
+		err := common.NewError("subscription response exceeds 8 MiB limit")
 		s.recordError(sub, err)
 		return nil, err
 	}

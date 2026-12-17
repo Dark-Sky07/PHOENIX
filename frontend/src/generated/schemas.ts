@@ -770,6 +770,15 @@ export const SCHEMAS: Record<string, unknown> = {
       "hasApiToken": {
         "type": "boolean"
       },
+      "hasCloudBackupAccessKey": {
+        "type": "boolean"
+      },
+      "hasCloudBackupEndpointSecret": {
+        "type": "boolean"
+      },
+      "hasCloudBackupSecretKey": {
+        "type": "boolean"
+      },
       "hasDiscordBotToken": {
         "type": "boolean"
       },
@@ -1238,6 +1247,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "externalTrafficInformEnable",
       "externalTrafficInformURI",
       "hasApiToken",
+      "hasCloudBackupAccessKey",
+      "hasCloudBackupEndpointSecret",
+      "hasCloudBackupSecretKey",
       "hasDiscordBotToken",
       "hasDiscordWebhookURL",
       "hasLdapPassword",

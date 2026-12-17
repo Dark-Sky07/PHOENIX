@@ -11,7 +11,7 @@ import {
 import type { CounterIncidentStatus, NodeSnapshotSafetyStatus } from '@/models/status';
 import './AccountingSafetyPanel.css';
 
-type SafetyTone = 'healthy' | 'review' | 'unknown';
+type SafetyTone = 'healthy' | 'polling' | 'review' | 'unknown';
 
 interface AccountingSafetyPanelProps {
   status?: CounterIncidentStatus;
@@ -21,7 +21,11 @@ interface AccountingSafetyPanelProps {
 
 function safetyTone(status?: CounterIncidentStatus, nodeSafety?: NodeSnapshotSafetyStatus): SafetyTone {
   if (!status?.available || status.daemonIdentityCount === undefined || !nodeSafety?.available) return 'unknown';
-  if (status.databaseCount > 0 || status.fallbackPresent || status.pendingInProcess || status.daemonIdentityCount > 0 || nodeSafety.nodeCount > 0) return 'review';
+  // activePollCount is optional during a rolling upgrade. Missing data is
+  // intentionally treated as zero, preserving the previous fail-closed UI.
+  const activePollCount = status.activePollCount ?? 0;
+  if (status.databaseCount > activePollCount || status.fallbackPresent || status.pendingInProcess || status.daemonIdentityCount > 0 || nodeSafety.nodeCount > 0) return 'review';
+  if (activePollCount > 0) return 'polling';
   return 'healthy';
 }
 
@@ -40,6 +44,12 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
           icon: <CheckCircleFilled />,
           title: t('pages.index.accountingSafetyHealthy', 'Accounting protection active'),
           description: t('pages.index.accountingSafetyHealthyDescription', 'No unresolved Xray, L2TP, database, or local accounting evidence is currently blocking protected operations.'),
+        };
+      case 'polling':
+        return {
+          icon: <SafetyCertificateOutlined />,
+          title: t('pages.index.accountingSafetyPolling', 'Accounting poll in progress'),
+          description: t('pages.index.accountingSafetyPollingDescription', 'A recent Xray poll is being captured and persisted. It is still protected by its durable marker and does not require reconciliation unless it remains after the collection window.'),
         };
       case 'review':
         return {
@@ -61,7 +71,11 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
     ? (status.fallbackPresent ? t('pages.index.accountingSafetyDetected', 'Detected') : t('pages.index.accountingSafetyClear', 'Clear'))
     : '—';
   const captureValue = status?.available
-    ? (status.pendingInProcess ? t('pages.index.accountingSafetyPending', 'Pending') : t('pages.index.accountingSafetyClear', 'Clear'))
+    ? (status.pendingInProcess
+      ? t('pages.index.accountingSafetyPending', 'Pending')
+      : (status.activePollCount ?? 0) > 0
+        ? t('pages.index.accountingSafetyPolling', 'Polling')
+        : t('pages.index.accountingSafetyClear', 'Clear'))
     : '—';
   const nodeValue = nodeSafety?.available ? String(nodeSafety.nodeCount) : '—';
 
@@ -87,7 +101,7 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
         </div>
         <div className="accounting-safety-metric">
           <span>{t('pages.index.accountingSafetyCapture', 'Capture')}</span>
-          <Tag color={tone === 'unknown' ? 'default' : status?.pendingInProcess ? 'orange' : 'green'}>{captureValue}</Tag>
+          <Tag color={tone === 'unknown' ? 'default' : status?.pendingInProcess ? 'orange' : tone === 'polling' ? 'blue' : 'green'}>{captureValue}</Tag>
         </div>
         <div className="accounting-safety-metric">
           <span>{t('pages.index.accountingSafetyNodes', 'Remote nodes to review')}</span>
@@ -95,7 +109,7 @@ export default function AccountingSafetyPanel({ status, nodeSafety, onOpenReconc
         </div>
       </div>
 
-      <Button type={tone === 'healthy' ? 'default' : 'primary'} onClick={onOpenReconciliation} className="accounting-safety-action">
+      <Button type={tone === 'review' || tone === 'unknown' ? 'primary' : 'default'} onClick={onOpenReconciliation} className="accounting-safety-action">
         {t('pages.index.accountingSafetyOpen', 'Open reconciliation')}
       </Button>
     </Card>

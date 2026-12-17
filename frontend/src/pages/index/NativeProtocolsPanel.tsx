@@ -124,7 +124,7 @@ export default function NativeProtocolsPanel({
             className="native-protocol-error"
             type="error"
             showIcon
-            message={t('pages.index.nativeReconcileIssue')}
+            title={t('pages.index.nativeReconcileIssue')}
             description={<span className="native-protocol-error-message">{status?.errorMsg}</span>}
           />
         )}

@@ -28,6 +28,10 @@ import (
 
 var filenameRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-.]+$`)
 
+// Leave room for multipart headers and boundaries while keeping the uploaded
+// database payload itself bounded by service.MaxDatabaseImportBytes.
+const databaseImportMultipartOverhead int64 = 1 << 20
+
 // ServerController handles server management and status-related operations.
 type ServerController struct {
 	BaseController
@@ -37,11 +41,12 @@ type ServerController struct {
 	panelService       panel.PanelService
 	xrayMetricsService service.XrayMetricsService
 	checkHostService   service.CheckHostService
+	optimizerService   *service.VPSOptimizerService
 }
 
 // NewServerController creates a new ServerController, initializes routes, and starts background tasks.
 func NewServerController(g *gin.RouterGroup) *ServerController {
-	a := &ServerController{}
+	a := &ServerController{optimizerService: service.NewVPSOptimizerService()}
 	service.RestoreSystemMetrics()
 	a.initRouter(g)
 	a.startTask()
@@ -52,6 +57,7 @@ func NewServerController(g *gin.RouterGroup) *ServerController {
 func (a *ServerController) initRouter(g *gin.RouterGroup) {
 
 	g.GET("/status", a.status)
+	g.GET("/optimizer/status", a.optimizerStatus)
 	g.GET("/cpuHistory/:bucket", a.getCpuHistoryBucket)
 	g.GET("/history/:metric/:bucket", a.getMetricHistoryBucket)
 	g.GET("/xrayMetricsState", a.getXrayMetricsState)
@@ -90,6 +96,7 @@ func (a *ServerController) initRouter(g *gin.RouterGroup) {
 	g.POST("/updatePanel", a.updatePanel)
 	g.POST("/updateGeofile", a.updateGeofile)
 	g.POST("/updateGeofile/:fileName", a.updateGeofile)
+	g.POST("/optimizer/actions", a.optimizerAction)
 	g.POST("/logs/:count", a.getLogs)
 	g.POST("/xraylogs/:count", a.getXrayLogs)
 	g.POST("/amneziawglogs/:count", a.getAmneziaWGLogs)
@@ -122,6 +129,42 @@ func (a *ServerController) startTask() {
 
 // status returns the current server status information.
 func (a *ServerController) status(c *gin.Context) { jsonObj(c, a.serverService.LastStatus(), nil) }
+
+func (a *ServerController) getOptimizerService() *service.VPSOptimizerService {
+	if a.optimizerService != nil {
+		return a.optimizerService
+	}
+	// Keep zero-value controllers used by narrow handler tests safe without
+	// mutating shared controller state on a request path.
+	return service.NewVPSOptimizerService()
+}
+
+// optimizerStatus reports Linux swap, memory and fixed-operation capability
+// state. It is read-only and remains behind the standard authenticated server
+// API group, which already excludes reseller sessions.
+func (a *ServerController) optimizerStatus(c *gin.Context) {
+	jsonObj(c, a.getOptimizerService().Status(), nil)
+}
+
+// optimizerAction intentionally accepts only a small, typed allowlist owned by
+// VPSOptimizerService. It never accepts a shell command, package name, URL,
+// repository, script, file path, or command argument from the browser.
+func (a *ServerController) optimizerAction(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	var request service.VPSOptimizerActionRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		jsonMsg(c, "invalid VPS Optimizer action", err)
+		return
+	}
+	result, err := a.getOptimizerService().Run(request)
+	if err != nil {
+		jsonMsg(c, "VPS Optimizer action failed", err)
+		return
+	}
+	jsonObj(c, result, nil)
+}
 
 func parseHistoryBucket(c *gin.Context) (int, bool) {
 	bucket, err := strconv.Atoi(c.Param("bucket"))
@@ -470,9 +513,14 @@ func (a *ServerController) importDB(c *gin.Context) {
 	if !requireInteractiveSuperAdmin(c) {
 		return
 	}
-	file, _, err := c.Request.FormFile("db")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxDatabaseImportBytes+databaseImportMultipartOverhead)
+	file, header, err := c.Request.FormFile("db")
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.index.readDatabaseError"), err)
+		return
+	}
+	if header.Size > service.MaxDatabaseImportBytes {
+		jsonMsg(c, I18nWeb(c, "pages.index.readDatabaseError"), fmt.Errorf("database import exceeds %d MiB limit", service.MaxDatabaseImportBytes>>20))
 		return
 	}
 	defer file.Close()

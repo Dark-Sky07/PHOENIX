@@ -108,6 +108,7 @@
     "clients": "Clientes",
     "groups": "Grupos",
     "nodes": "Nodos",
+    "vpsOptimizer": "Optimizador VPS",
     "settings": "Ajustes del panel",
     "xray": "Configuración Xray",
     "apiDocs": "Documentación de la API",
@@ -889,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Copiar enlace de pago",
@@ -968,7 +969,7 @@
       "inboundTagsHint": "La selección se compara por la etiqueta del inbound. Una selección vacía no importa ninguno.",
       "inboundTagsPlaceholder": "Carga y selecciona inbounds",
       "loadInbounds": "Cargar inbounds desde el nodo",
-      "inboundsLoaded": "Se cargaron {{count}} inbounds",
+      "inboundsLoaded": "Se cargaron {count} inbounds",
       "inboundsLoadFailed": "No se pudieron cargar los inbounds",
       "enable": "Habilitado",
       "status": "Estado",
@@ -2042,22 +2043,22 @@
         "expiry": "Vencimiento"
       },
       "quota80": {
-        "title": "Cuota de tráfico asignada al {{pct}}%"
+        "title": "Cuota de tráfico asignada al {pct}%"
       },
       "quota95": {
-        "title": "Cuota de tráfico asignada al {{pct}}% — crítica"
+        "title": "Cuota de tráfico asignada al {pct}% — crítica"
       },
       "quota_out": {
         "title": "Cuota de tráfico agotada"
       },
       "climit80": {
-        "title": "{{pct}}% del límite de clientes en uso"
+        "title": "{pct}% del límite de clientes en uso"
       },
       "climit_max": {
-        "title": "Límite de clientes alcanzado ({{count}}/{{limit}})"
+        "title": "Límite de clientes alcanzado ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "La cuenta de distribuidor caduca en {{days}} días"
+        "title": "La cuenta de distribuidor caduca en {days} días"
       },
       "expired": {
         "title": "La cuenta de distribuidor ha caducado"

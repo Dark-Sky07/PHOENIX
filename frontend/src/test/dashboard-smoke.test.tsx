@@ -301,12 +301,34 @@ describe('smoke: redesigned pages', () => {
     expect(container.querySelector('.ant-alert-error')).toBeNull();
   });
 
+  it('distinguishes a recent in-flight poll from persistent accounting evidence', async () => {
+    const { default: IndexPage } = await import('@/pages/index/IndexPage');
+    statusObj.counterIncidents = {
+      available: true,
+      databaseCount: 1,
+      activePollCount: 1,
+      fallbackPresent: false,
+      pendingInProcess: false,
+      daemonIdentityCount: 0,
+    };
+    const { container } = wrap(<IndexPage />);
+
+    expect(container.querySelector('.reseller-traffic-warning')).toBeNull();
+    expect(container.querySelector('.reseller-traffic-polling')).toBeTruthy();
+    expect(container.querySelector('.accounting-safety-panel.is-polling')).toBeTruthy();
+    expect(screen.getByText('Traffic accounting poll in progress')).toBeTruthy();
+  });
+
   it('opens the non-destructive reconciliation review from the accounting safety card', async () => {
     const { default: IndexPage } = await import('@/pages/index/IndexPage');
     statusObj.counterIncidents = { available: true, databaseCount: 2, fallbackPresent: false, pendingInProcess: false, daemonIdentityCount: 0 };
     const { container } = wrap(<><IndexPage /><CurrentPath /></>);
 
     expect(container.querySelector('.accounting-safety-panel.is-review')).toBeTruthy();
+    // i18next is configured for {count}, not its default {{count}} syntax.
+    // The operator must see the actual evidence count in this safety alert.
+    expect(container.querySelector('.reseller-traffic-warning')?.textContent).toContain('Detected 2 database incident');
+    expect(container.querySelector('.reseller-traffic-warning')?.textContent).not.toContain('{{count}}');
     expect(screen.getByText('Accounting review required')).toBeTruthy();
     expect(container.querySelector('.accounting-safety-metric b')?.textContent).toBe('2');
     fireEvent.click(screen.getByRole('button', { name: 'Open reconciliation' }));
@@ -409,6 +431,22 @@ describe('smoke: redesigned pages', () => {
     expect(container.querySelectorAll('.ant-table-row').length).toBe(2);
     const realErrors = errors.filter(isRealError);
     expect(realErrors, JSON.stringify(realErrors.map((a) => String(a[0]).slice(0, 300)))).toEqual([]);
+  });
+
+  it('uses compact group cards on a mobile viewport', async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      const { default: GroupsPage } = await import('@/pages/groups/GroupsPage');
+      const { container } = wrap(<GroupsPage />);
+      await waitFor(() => expect(container.querySelectorAll('.group-card')).toHaveLength(2));
+      expect(container.querySelector('.ant-table-wrapper')).toBeNull();
+      expect(screen.getAllByLabelText('Actions')).toHaveLength(2);
+      const realErrors = errors.filter(isRealError);
+      expect(realErrors, JSON.stringify(realErrors.map((a) => String(a[0]).slice(0, 300)))).toEqual([]);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
   });
 
   it('renders the nodes page without runtime errors', async () => {

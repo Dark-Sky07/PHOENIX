@@ -643,10 +643,11 @@ func (a *InboundController) importInbound(c *gin.Context) {
 }
 
 // resolveHost mirrors what sub.SubService.ResolveRequest does for the host
-// field: prefers X-Forwarded-Host (first entry of any list, port stripped),
-// then X-Real-IP, then the host portion of c.Request.Host. Keeping it in the
-// controller layer means the service interface stays HTTP-agnostic — service
-// methods receive a plain host string instead of a *gin.Context.
+// field: accepts X-Forwarded-Host only from a trusted proxy (first entry of
+// any list, port stripped), then uses the request Host. X-Real-IP identifies
+// a client, not the public hostname, and must never appear in client links.
+// Keeping it in the controller layer means service methods receive a plain
+// host string instead of a *gin.Context.
 func resolveHost(c *gin.Context) string {
 	if isTrustedForwardedRequest(c) {
 		if h := strings.TrimSpace(c.GetHeader("X-Forwarded-Host")); h != "" {
@@ -656,9 +657,6 @@ func resolveHost(c *gin.Context) string {
 			if hp, _, err := net.SplitHostPort(h); err == nil {
 				return hp
 			}
-			return h
-		}
-		if h := c.GetHeader("X-Real-IP"); h != "" {
 			return h
 		}
 	}

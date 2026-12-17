@@ -109,7 +109,7 @@ func (t *Tgbot) prepareServerUsageInfo() string {
 	}
 	onlines := service.XrayProcess().GetOnlineClients()
 
-	info += t.I18nBot("tgbot.messages.hostname", "Hostname=="+hostname)
+	info += t.I18nBot("tgbot.messages.hostname", "Hostname=="+escapeTelegramHTML(hostname))
 	info += t.I18nBot("tgbot.messages.version", "Version=="+config.GetVersion())
 	info += t.I18nBot("tgbot.messages.xrayVersion", "XrayVersion=="+fmt.Sprint(t.lastStatus.Xray.Version))
 
@@ -184,16 +184,16 @@ func (t *Tgbot) UserLoginNotify(attempt LoginAttempt) {
 	switch attempt.Status {
 	case LoginSuccess:
 		msg += t.I18nBot("tgbot.messages.loginSuccess")
-		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+hostname)
+		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+escapeTelegramHTML(hostname))
 	case LoginFail:
 		msg += t.I18nBot("tgbot.messages.loginFailed")
-		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+hostname)
+		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+escapeTelegramHTML(hostname))
 		if attempt.Reason != "" {
-			msg += t.I18nBot("tgbot.messages.reason", "Reason=="+attempt.Reason)
+			msg += t.I18nBot("tgbot.messages.reason", "Reason=="+escapeTelegramHTML(attempt.Reason))
 		}
 	}
-	msg += t.I18nBot("tgbot.messages.username", "Username=="+attempt.Username)
-	msg += t.I18nBot("tgbot.messages.ip", "IP=="+attempt.IP)
+	msg += t.I18nBot("tgbot.messages.username", "Username=="+escapeTelegramHTML(attempt.Username))
+	msg += t.I18nBot("tgbot.messages.ip", "IP=="+escapeTelegramHTML(attempt.IP))
 	msg += t.I18nBot("tgbot.messages.time", "Time=="+attempt.Time)
 	go t.SendMsgToTgbotAdmins(msg)
 }
@@ -254,7 +254,7 @@ func (t *Tgbot) getExhausted(chatId int64) {
 		output += t.I18nBot("tgbot.messages.depleteSoon", "Deplete=="+t.I18nBot("tgbot.inbounds"))
 
 		for _, inbound := range exhaustedInbounds {
-			output += t.I18nBot("tgbot.messages.inbound", "Remark=="+inbound.Remark)
+			output += t.I18nBot("tgbot.messages.inbound", "Remark=="+escapeTelegramHTML(inbound.Remark))
 			output += t.I18nBot("tgbot.messages.port", "Port=="+strconv.Itoa(inbound.Port))
 			output += t.I18nBot("tgbot.messages.traffic", "Total=="+common.FormatTraffic((inbound.Up+inbound.Down)), "Upload=="+common.FormatTraffic(inbound.Up), "Download=="+common.FormatTraffic(inbound.Down))
 			if inbound.ExpiryTime == 0 {

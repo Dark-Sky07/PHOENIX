@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
-	"github.com/Dark-Sky07/phoenix/internal/xray"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
@@ -26,9 +25,7 @@ import (
 // during `x-ui migrate-db --dsn` (SQLite → PostgreSQL data migration) and in
 // related tests.
 //
-// Important: When adding a new top-level model (like OutboundSubscription),
-// you must add it here **in addition to** the list in internal/database/db.go:initModels().
-// This list is used for:
+// This list is shared with InitDB's persistent model inventory. It is used for:
 //   - Creating the destination schema during cross-DB migration
 //   - Truncating tables
 //   - Copying data row-by-row
@@ -37,45 +34,7 @@ import (
 // DumpSQLite / RestoreSQLite are schema-introspective (they read sqlite_master)
 // so they do not need manual updates.
 func migrationModels() []any {
-	return []any{
-		&model.User{},
-		&model.Setting{},
-		&model.HistoryOfSeeders{},
-		&model.Node{},
-		&model.ApiToken{},
-		&model.Inbound{},
-		&xray.ClientTraffic{},
-		&model.OutboundTraffics{},
-		&model.InboundClientIps{},
-		&model.ClientRecord{},
-		&model.ClientInbound{},
-		&model.InboundFallback{},
-		&model.NodeClientTraffic{},
-		&model.ResellerNodeCounterIncident{},
-		&model.ClientGlobalTraffic{},
-		&model.XrayTrafficReceipt{},
-		&model.XrayTrafficInFlight{},
-		&model.TrafficSnapshotReceiver{},
-		&model.TrafficSnapshotSender{},
-		&model.PPPClientTrafficCounter{},
-		&model.OpenVPNSessionCounter{},
-		&model.OutboundSubscription{},
-		&model.Reseller{},
-		&model.ResellerInbound{},
-		&model.ResellerClient{},
-		&model.ResellerTransaction{},
-		&model.ResellerSale{},
-		&model.ResellerCreationIntent{},
-		&model.ResellerHistoricalSale{},
-		&model.ResellerTrafficArchive{},
-		&model.TuicTrafficReceipt{},
-		&model.UserTemplate{},
-		&model.SupportTicket{},
-		&model.SupportTicketMessage{},
-		&model.PaymentOrder{},
-		&model.AuditLog{},
-		&model.ResellerVoucher{},
-	}
+	return persistentModels()
 }
 
 // Missing safety tables are not equivalent to empty tables: the source may

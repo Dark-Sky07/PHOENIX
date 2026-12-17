@@ -334,8 +334,7 @@ func TestExperimentalShadowsocks2022TCPDisconnect(t *testing.T) {
 		}
 		ports[p] = true
 	}
-	serverKey := "ZmVkY2JhOTg3NjU0MzIxMA=="
-	firstID, secondID := "MDEyMzQ1Njc4OWFiY2RlZg==", "YWJjZGVmZ2hpamtsbW5vcA=="
+	serverKey, firstID, secondID := shadowsocks2022TestKey('s'), shadowsocks2022TestKey('1'), shadowsocks2022TestKey('2')
 	echoPort := echo.Addr().(*net.TCPAddr).Port
 	cfg := map[string]any{
 		"log": map[string]any{"loglevel": "warning"},

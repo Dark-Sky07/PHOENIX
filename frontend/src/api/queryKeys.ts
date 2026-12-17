@@ -13,6 +13,7 @@ export const keys = {
   },
   server: {
     status: () => ['server', 'status'] as const,
+    optimizer: () => ['server', 'optimizer'] as const,
     panelUpdateInfo: () => ['server', 'panelUpdateInfo'] as const,
   },
   nodes: {

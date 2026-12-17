@@ -1,10 +1,15 @@
 package job
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"sync"
+	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/l2tp"
 	"github.com/Dark-Sky07/phoenix/internal/logger"
@@ -14,7 +19,6 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/xray"
 
 	"github.com/google/uuid"
-	"github.com/valyala/fasthttp"
 )
 
 // XrayTrafficJob collects and processes traffic statistics from Xray, updating the database and optionally informing external APIs.
@@ -296,14 +300,32 @@ func (j *XrayTrafficJob) run() {
 	if j.pending == nil {
 		if err := j.replayXrayJournal(); err != nil {
 			logger.Warning("recover Xray traffic journal failed:", err)
+			// Accounting recovery must remain fail-closed, but a supported
+			// connection-based online query is read-only and can still accurately
+			// report an idle connected client while the journal is reviewed.
+			j.refreshOnlinePresence(nil, nil)
+			j.broadcastOnlineSnapshot()
 			return
 		}
 		if !j.xrayService.IsXrayRunning() {
+			j.refreshOnlinePresence(nil, nil)
+			j.broadcastOnlineSnapshot()
 			return
 		}
 	}
 	if err := j.prepareXrayBatch(j.xrayService.GetXrayTraffic, j.inboundService.CaptureXrayTrafficIdentities); err != nil {
 		logger.Warning("prepare Xray traffic batch failed; retaining capture lock when necessary:", err)
+		var traffic []*xray.Traffic
+		var clients []*xray.ClientTraffic
+		if j.pending != nil {
+			traffic = j.pending.traffic
+			clients = j.pending.clients
+		}
+		// Do not make online presence depend on successfully accounting the
+		// same interval. On older Xray cores this only prunes the previous
+		// delta-derived set; on supported cores live connections remain visible.
+		j.refreshOnlinePresence(traffic, clients)
+		j.broadcastOnlineSnapshot()
 		return
 	}
 	batch := j.pending
@@ -315,6 +337,11 @@ func (j *XrayTrafficJob) run() {
 			j.xrayService.SetToNeedRestart()
 		}
 		logger.Warning("add inbound traffic failed; retaining batch for retry:", err)
+		// The runtime poll already produced this batch. Keep its accounting
+		// journal/marker for retry, while separately publishing read-only online
+		// state so an accounting incident cannot blank the clients list.
+		j.refreshOnlinePresence(batch.traffic, batch.clients)
+		j.broadcastOnlineSnapshot()
 		return
 	}
 	traffics, clientTraffics := batch.traffic, batch.clients
@@ -344,75 +371,16 @@ func (j *XrayTrafficJob) run() {
 		j.xrayService.SetToNeedRestart()
 	}
 
-	// Derive the local online set from this poll's per-email deltas rather
-	// than the shared last_online column, which remote-node syncs also bump
-	// and would otherwise make a client active only on a remote node appear
-	// online on local inbounds.
-	activeEmails := make([]string, 0, len(clientTraffics))
-	deltaActive := make(map[string]bool, len(clientTraffics))
-	for _, ct := range clientTraffics {
-		if ct != nil && ct.Up+ct.Down > 0 {
-			activeEmails = append(activeEmails, ct.Email)
-			deltaActive[ct.Email] = true
-		}
-	}
-	// When the core supports the online-stats API, union in connection-based
-	// onlines. Neither signal alone covers everything: an idle-but-connected
-	// client moves no bytes between polls (the delta heuristic's blind spot),
-	// while a short-lived connection can close before this poll yet still show
-	// in the delta. Older cores fall back to deltas alone.
-	if onlineUsers, apiMode, ouErr := j.xrayService.GetOnlineUsers(); ouErr != nil {
-		logger.Debug("get online users from xray api failed:", ouErr)
-	} else if apiMode {
-		idleOnline := make([]string, 0, len(onlineUsers))
-		for _, u := range onlineUsers {
-			if !deltaActive[u.Email] {
-				activeEmails = append(activeEmails, u.Email)
-				idleOnline = append(idleOnline, u.Email)
-			}
-		}
-		// The traffic path only bumps last_online on a non-zero delta; keep the
-		// column fresh for clients kept online purely by a live connection.
-		if err := j.inboundService.BumpClientsLastOnline(idleOnline); err != nil {
-			logger.Warning("bump last online for connected clients failed:", err)
-		}
-	}
-	// Pair the email signal with the inbound tags that moved bytes this poll.
-	// Xray's user>>>email counter aggregates across every inbound a client is
-	// attached to, so an online email alone can't say which inbound it used —
-	// gating the per-inbound view on these tags keeps a multi-inbound client
-	// off inbounds that saw no traffic. See issue #4859.
-	activeInboundTags := make([]string, 0, len(traffics))
-	for _, tr := range traffics {
-		if tr != nil && tr.IsInbound && tr.Up+tr.Down > 0 {
-			activeInboundTags = append(activeInboundTags, tr.Tag)
-		}
-	}
-	j.inboundService.RefreshLocalOnlineClients(activeEmails, activeInboundTags)
+	j.refreshOnlinePresence(traffics, clientTraffics)
 
 	if !websocket.HasClients() {
 		return
 	}
 
-	lastOnlineMap, err := j.inboundService.GetClientsLastOnline()
-	if err != nil {
-		logger.Warning("get clients last online failed:", err)
-	}
-	if lastOnlineMap == nil {
-		lastOnlineMap = make(map[string]int64)
-	}
-	onlineClients := j.inboundService.GetOnlineClients()
-	if onlineClients == nil {
-		onlineClients = []string{}
-	}
-	websocket.BroadcastTraffic(map[string]any{
-		"traffics":       traffics,
-		"clientTraffics": clientTraffics,
-		"onlineClients":  onlineClients,
-		"onlineByGuid":   j.inboundService.GetOnlineClientsByGuid(),
-		"activeInbounds": j.inboundService.GetActiveInboundsByGuid(),
-		"lastOnlineMap":  lastOnlineMap,
-	})
+	payload := j.onlineSnapshotPayload()
+	payload["traffics"] = traffics
+	payload["clientTraffics"] = clientTraffics
+	websocket.BroadcastTraffic(payload)
 
 	clientStatsPayload := map[string]any{}
 	if stats, err := j.inboundService.GetAllClientTraffics(); err != nil {
@@ -436,6 +404,103 @@ func (j *XrayTrafficJob) run() {
 	}
 }
 
+// refreshOnlinePresence updates the local view independently of whether the
+// sampled traffic batch could be committed. The traffic paths remain fully
+// fail-closed: this function neither writes usage nor removes accounting
+// evidence. On a core that supports GetUsersStats it observes current
+// connections, so an idle-but-connected client survives a blocked accounting
+// retry. On older cores it has no live source and only lets the existing
+// delta-based grace window age out, avoiding a false "online" claim.
+func onlineEmailsFromDeltas(clientTraffics []*xray.ClientTraffic) ([]string, map[string]bool) {
+	activeEmails := make([]string, 0, len(clientTraffics))
+	deltaActive := make(map[string]bool, len(clientTraffics))
+	for _, ct := range clientTraffics {
+		if ct != nil && ct.Email != "" && ct.Up+ct.Down > 0 {
+			activeEmails = append(activeEmails, ct.Email)
+			deltaActive[ct.Email] = true
+		}
+	}
+	return activeEmails, deltaActive
+}
+
+// mergeLiveOnlineEmails retains the byte-delta signal while adding users that
+// are alive according to Xray's connection map. It returns the latter subset
+// separately because only those need a last_online update.
+func mergeLiveOnlineEmails(activeEmails []string, deltaActive map[string]bool, onlineUsers []xray.OnlineUser) ([]string, []string) {
+	liveOnly := make([]string, 0, len(onlineUsers))
+	for _, user := range onlineUsers {
+		if user.Email == "" || deltaActive[user.Email] {
+			continue
+		}
+		deltaActive[user.Email] = true
+		activeEmails = append(activeEmails, user.Email)
+		liveOnly = append(liveOnly, user.Email)
+	}
+	return activeEmails, liveOnly
+}
+
+func (j *XrayTrafficJob) refreshOnlinePresence(traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) {
+	activeEmails, deltaActive := onlineEmailsFromDeltas(clientTraffics)
+
+	// Union connection-based onlines with delta activity. Delta activity still
+	// catches a short-lived client which closed before the query; the live API
+	// covers an idle connection that transfers no bytes between polls.
+	if onlineUsers, apiMode, err := j.xrayService.GetOnlineUsers(); err != nil {
+		logger.Debug("get online users from xray api failed:", err)
+	} else if apiMode {
+		var liveOnly []string
+		activeEmails, liveOnly = mergeLiveOnlineEmails(activeEmails, deltaActive, onlineUsers)
+		// Traffic persistence normally updates last_online only for a non-zero
+		// delta. Keep the informational last-online field fresh for a client
+		// whose connection is currently idle. Failure here does not affect the
+		// in-memory online view or any accounting barrier.
+		if err := j.inboundService.BumpClientsLastOnline(liveOnly); err != nil {
+			logger.Warning("bump last online for connected clients failed:", err)
+		}
+	}
+
+	// User-level online stats cannot attribute an idle connection to one inbound
+	// tag. Tags are therefore derived only from byte deltas; if there is no
+	// recent tag the frontend deliberately falls back to the accurate email-level
+	// online signal instead of fabricating an inbound attribution.
+	activeInboundTags := make([]string, 0, len(traffics))
+	for _, tr := range traffics {
+		if tr != nil && tr.IsInbound && tr.Up+tr.Down > 0 {
+			activeInboundTags = append(activeInboundTags, tr.Tag)
+		}
+	}
+	j.inboundService.RefreshLocalOnlineClients(activeEmails, activeInboundTags)
+}
+
+// onlineSnapshotPayload is intentionally separate from traffic persistence so
+// a failed or quarantined accounting batch can still notify connected browser
+// clients of the best available online state.
+func (j *XrayTrafficJob) onlineSnapshotPayload() map[string]any {
+	lastOnlineMap, err := j.inboundService.GetClientsLastOnline()
+	if err != nil {
+		logger.Warning("get clients last online failed:", err)
+	}
+	if lastOnlineMap == nil {
+		lastOnlineMap = make(map[string]int64)
+	}
+	onlineClients := j.inboundService.GetOnlineClients()
+	if onlineClients == nil {
+		onlineClients = []string{}
+	}
+	return map[string]any{
+		"onlineClients":  onlineClients,
+		"onlineByGuid":   j.inboundService.GetOnlineClientsByGuid(),
+		"activeInbounds": j.inboundService.GetActiveInboundsByGuid(),
+		"lastOnlineMap":  lastOnlineMap,
+	}
+}
+
+func (j *XrayTrafficJob) broadcastOnlineSnapshot() {
+	if websocket.HasClients() {
+		websocket.BroadcastTraffic(j.onlineSnapshotPayload())
+	}
+}
+
 func (j *XrayTrafficJob) informTrafficToExternalAPI(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) {
 	informURL, err := j.settingService.GetExternalTrafficInformURI()
 	if err != nil {
@@ -452,15 +517,25 @@ func (j *XrayTrafficJob) informTrafficToExternalAPI(inboundTraffics []*xray.Traf
 		logger.Warning("parse client/inbound traffic failed:", err)
 		return
 	}
-	request := fasthttp.AcquireRequest()
-	defer fasthttp.ReleaseRequest(request)
-	request.Header.SetMethod("POST")
-	request.Header.SetContentType("application/json; charset=UTF-8")
-	request.SetBody([]byte(requestBody))
-	request.SetRequestURI(informURL)
-	response := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseResponse(response)
-	if err := fasthttp.Do(request, response); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, informURL, bytes.NewReader(requestBody))
+	if err != nil {
+		logger.Warning("create ExternalTrafficInformURI request failed:", err)
+		return
+	}
+	request.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	response, err := service.NewSafePublicHTTPClient(15 * time.Second).Do(request)
+	if err != nil {
 		logger.Warning("POST ExternalTrafficInformURI failed:", err)
+		return
+	}
+	defer response.Body.Close()
+	// The delivery endpoint's response is not part of the accounting contract.
+	// Drain only a small bounded prefix so a hostile server cannot consume panel
+	// memory or leave an unbounded connection in the transport pool.
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		logger.Warningf("POST ExternalTrafficInformURI returned HTTP %d", response.StatusCode)
 	}
 }
