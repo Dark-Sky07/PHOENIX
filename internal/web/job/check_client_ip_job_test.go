@@ -282,16 +282,45 @@ func TestCheckFail2BanInstalled_EnabledEnvProbesClient(t *testing.T) {
 	}
 }
 
+func TestCachedFail2BanInstalled_ReusesRecentProbe(t *testing.T) {
+	t.Setenv("XUI_ENABLE_FAIL2BAN", "true")
+	marker := fakeFail2BanClient(t)
+	j := &CheckClientIpJob{}
+
+	if !j.cachedFail2BanInstalled() || !j.cachedFail2BanInstalled() {
+		t.Fatal("cached fail2ban probe should preserve the successful result")
+	}
+	probes, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("read probe marker: %v", err)
+	}
+	if got := len(probes); got != 1 {
+		t.Fatalf("fail2ban-client ran %d times within cache TTL, want 1", got)
+	}
+
+	j.fail2BanCheckedAt = time.Now().Add(-fail2BanProbeCacheTTL)
+	if !j.cachedFail2BanInstalled() {
+		t.Fatal("expired cache should re-probe and preserve success")
+	}
+	probes, err = os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("read probe marker after expiration: %v", err)
+	}
+	if got := len(probes); got != 2 {
+		t.Fatalf("fail2ban-client ran %d times after cache expiration, want 2", got)
+	}
+}
+
 func fakeFail2BanClient(t *testing.T) string {
 	t.Helper()
 
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "probe-called")
 	fakeClient := filepath.Join(dir, "fail2ban-client")
-	script := "#!/bin/sh\n: > \"$FAIL2BAN_PROBE_MARKER\"\nexit 0\n"
+	script := "#!/bin/sh\nprintf x >> \"$FAIL2BAN_PROBE_MARKER\"\nexit 0\n"
 	if runtime.GOOS == "windows" {
 		fakeClient += ".bat"
-		script = "@echo off\ntype nul > \"%FAIL2BAN_PROBE_MARKER%\"\nexit /b 0\n"
+		script = "@echo off\n<nul set /p =x >> \"%FAIL2BAN_PROBE_MARKER%\"\nexit /b 0\n"
 	}
 	if err := os.WriteFile(fakeClient, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake fail2ban-client: %v", err)
