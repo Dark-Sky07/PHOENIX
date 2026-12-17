@@ -890,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Копировать ссылку оплаты",
@@ -969,7 +969,7 @@
       "inboundTagsHint": "Выбор сопоставляется по тегу инбаунда. Пустой список не импортирует ничего.",
       "inboundTagsPlaceholder": "Загрузите и выберите инбаунды",
       "loadInbounds": "Загрузить инбаунды с ноды",
-      "inboundsLoaded": "Загружено инбаундов: {{count}}",
+      "inboundsLoaded": "Загружено инбаундов: {count}",
       "inboundsLoadFailed": "Не удалось загрузить инбаунды",
       "enable": "Включён",
       "status": "Статус",
@@ -2043,22 +2043,22 @@
         "expiry": "Срок"
       },
       "quota80": {
-        "title": "Выделено {{pct}}% трафик-квоты"
+        "title": "Выделено {pct}% трафик-квоты"
       },
       "quota95": {
-        "title": "Выделено {{pct}}% трафик-квоты — критично"
+        "title": "Выделено {pct}% трафик-квоты — критично"
       },
       "quota_out": {
         "title": "Трафик-квота исчерпана"
       },
       "climit80": {
-        "title": "Использовано {{pct}}% лимита клиентов"
+        "title": "Использовано {pct}% лимита клиентов"
       },
       "climit_max": {
-        "title": "Достигнут лимит клиентов ({{count}}/{{limit}})"
+        "title": "Достигнут лимит клиентов ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "Аккаунт дилера истекает через {{days}} дн."
+        "title": "Аккаунт дилера истекает через {days} дн."
       },
       "expired": {
         "title": "Аккаунт дилера истёк"

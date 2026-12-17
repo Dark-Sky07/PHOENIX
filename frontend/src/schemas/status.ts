@@ -53,7 +53,11 @@ export const NativeSidecarInfoSchema = z.object({
 export const CounterIncidentStatusSchema = z.object({
   available: z.boolean(),
   databaseCount: z.number().int().nonnegative(),
+  // Optional for a rolling upgrade: an older panel's status response has no
+  // transient-poll classification and must remain conservatively reviewable.
+  activePollCount: z.number().int().nonnegative().optional(),
   fallbackPresent: z.boolean(),
+  maintenanceActive: z.boolean().optional(),
   pendingInProcess: z.boolean(),
   daemonIdentityCount: z.number().int().nonnegative().optional(),
 });

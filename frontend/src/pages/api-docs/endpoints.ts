@@ -1680,7 +1680,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/resellers/reconciliation/repair',
         summary:
-          'Interactive-superadmin-only, backup-first repair. Bearer tokens are refused. Dry-run by default; body { "confirm": "RECONCILE_COUNTER_INCIDENTS", "dryRun": false } archives dangling mappings and marker files before deleting them. Traffic journals are never cleared and no service is stopped or restarted.',
+          'Interactive-superadmin-only, backup-first repair. Bearer tokens are refused. Dry-run by default; body { "confirm": "RECONCILE_COUNTER_INCIDENTS", "dryRun": false } archives dangling mappings, evidence and a stale update-maintenance marker before clearing eligible barriers. A marker with an Xray journal is retained for replay; traffic journals are never cleared and no service is stopped or restarted.',
         response:
           '{\n  "success": true,\n  "obj": { "dryRun": false, "backupDir": "/etc/x-ui/reconciliation-backups/20261126-220000.000", "archivedMappings": 1, "clearedIncidents": 1, "clearedPolls": 0, "movedFallbackFiles": 1 }\n}',
       },

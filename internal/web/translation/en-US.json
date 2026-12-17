@@ -145,6 +145,8 @@
       "accountingSafetyTitle": "Accounting safety",
       "accountingSafetyHealthy": "Accounting protection active",
       "accountingSafetyHealthyDescription": "No database barriers, local evidence, pending traffic captures, or remote nodes are blocking protected operations.",
+      "accountingSafetyPolling": "Accounting poll in progress",
+      "accountingSafetyPollingDescription": "A recent Xray poll is being captured and persisted. It remains protected by its durable marker and needs no reconciliation unless it persists beyond the collection window.",
       "accountingSafetyReview": "Accounting review required",
       "accountingSafetyReviewDescription": "Traffic totals may be incomplete. Protected changes stay fail-closed until captured evidence and remote-node usage have been reviewed.",
       "accountingSafetyUnavailable": "Accounting status unavailable",
@@ -158,15 +160,17 @@
       "accountingSafetyPending": "Pending",
       "accountingSafetyOpen": "Open reconciliation",
       "nodeSnapshotSafetyTitle": "Remote node traffic requires review",
-      "nodeSnapshotSafetyDescription": "All {{count}} registered nodes, including disabled nodes, require accounting review. Experimental verified snapshots do not prove historical or unpolled traffic is complete. Reconcile reseller usage before relying on totals.",
+      "nodeSnapshotSafetyDescription": "All {count} registered nodes, including disabled nodes, require accounting review. Experimental verified snapshots do not prove historical or unpolled traffic is complete. Reconcile reseller usage before relying on totals.",
       "nodeSnapshotSafetyUnavailable": "Node traffic safety status is unavailable. Do not assume remote accounting is complete; investigate the database and node status.",
       "openvpnCredentialWarningTitle": "OpenVPN revocation and final usage still need verification",
       "openvpnCredentialWarningDescription": "OpenVPN admission now checks a durable certificate allowlist, and revocation terminates sessions whose management client ID is known. A profile issued before allowlist migration or a session that is never re-authenticated may still forward traffic; a client-kill SUCCESS reply is not proof of final bytes. Closed sessions are billed from fsynced disconnect evidence with per-session checkpoints. A session ending without that evidence leaves a durable incident and its usage is never invented. Restrict affected listener access and review dashboard incidents before relying on quota or removal. Stopped status does not rule out an unmanaged daemon.",
       "daemonIdentityTitle": "Daemon client accounting identities need review",
-      "daemonIdentityDescription": "{{count}} enabled local daemon credential(s) have missing, ambiguous, or database-unresolvable traffic identities and are omitted from filtered configuration. Review the records before restoring access. This check does not prove that existing sessions have stopped or that historical usage is complete.",
+      "daemonIdentityDescription": "{count} enabled local daemon credential(s) have missing, ambiguous, or database-unresolvable traffic identities and are omitted from filtered configuration. Review the records before restoring access. This check does not prove that existing sessions have stopped or that historical usage is complete.",
       "daemonIdentityUnavailable": "This panel version cannot report daemon accounting identity issues. Upgrade and review its records before assuming they are safe.",
       "counterIncidentTitle": "Traffic accounting needs administrator review",
-      "counterIncidentDescription": "Detected {{count}} database incident or in-flight Xray poll marker(s), a local fallback or journal, or a pending observation. Active polls may clear shortly. Investigate persistent markers before clearing them; saved totals may be incomplete.",
+      "counterIncidentDescription": "Detected {count} database incident or in-flight Xray poll marker(s), a local fallback or journal, or a pending observation. Active polls may clear shortly. Investigate persistent markers before clearing them; saved totals may be incomplete.",
+      "counterPollInProgressTitle": "Traffic accounting poll in progress",
+      "counterPollInProgressDescription": "{count} recent Xray poll marker(s) are being captured and persisted. The panel will keep their durable protection while this collection finishes.",
       "counterIncidentUnavailable": "Incident status is unavailable. Do not assume traffic accounting is complete; investigate the database, journal and fallback storage.",
       "resellerTrafficWarningTitle": "Reseller traffic requires verification before removal",
       "resellerTrafficWarningDescription": "Reseller client deletion, detachment and quota reduction are blocked. Administrators must verify final usage across runtimes and nodes before making these changes; unpolled traffic can be missing from stored totals.",
@@ -329,7 +333,7 @@
       "nativeStatusUnsupportedDescription": "Managed native protocols run only on a Linux host. No sidecar is started on this platform.",
       "nativeStatusErrorDescription": "The latest managed runtime verification did not complete. Review the managed inbound and panel logs before changing access or assuming its listener is available.",
       "nativeEmptyDescription": "No enabled managed native inbounds are currently eligible to run.",
-      "nativeStatusRunningDescription": "The bundled runtime has verified {{count}} active managed native inbound(s).",
+      "nativeStatusRunningDescription": "The bundled runtime has verified {count} active managed native inbound(s).",
       "nativeStatusStoppedDescription": "Managed native inbounds are configured, but the runtime is not currently reported as running.",
       "nativeManagedNote": "Lifecycle and configuration are reconciled from managed inbounds.",
       "nativeProtocolListLabel": "Supported managed protocols",
@@ -351,12 +355,12 @@
       "dashboardWidgetNetwork": "Network activity",
       "dashboardWidgetInfo": "Panel information cards",
       "dashboardWidgetOrder": "Widget order",
-      "dashboardMoveUp": "Move {{label}} up",
-      "dashboardMoveDown": "Move {{label}} down",
+      "dashboardMoveUp": "Move {label} up",
+      "dashboardMoveDown": "Move {label} down",
       "dashboardOrderHint": "Service controls and network activity remain together in the responsive main row.",
       "dashboardRefreshPrefix": "Refresh live status every ",
       "dashboardRefreshSuffix": " seconds",
-      "nativeLastReconciled": "Last reconciliation attempt: {{time}}",
+      "nativeLastReconciled": "Last reconciliation attempt: {time}",
       "nativeNeverReconciled": "Not yet reconciled",
       "nativeStatusUnknown": "Awaiting verification",
       "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes."
@@ -1033,7 +1037,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Copy checkout link",
@@ -1112,7 +1116,7 @@
         "senderSaved": "Sender registered; configure the receiver separately",
         "transferTitle": "Transfer these values securely to the receiver panel",
         "transferHint": "Register the receiver there using its own API token ID. Do not reset sequence state.",
-        "sequence": "Last reserved sequence: {{count}}",
+        "sequence": "Last reserved sequence: {count}",
         "tokenId": "Receiver panel API token ID",
         "senderIdentity": "Sender panel GUID",
         "generation": "Sender generation",
@@ -1150,7 +1154,7 @@
       "inboundTagsHint": "Selection is matched by the inbound tag. An empty selection imports none.",
       "inboundTagsPlaceholder": "Load and select inbounds",
       "loadInbounds": "Load inbounds from node",
-      "inboundsLoaded": "Loaded {{count}} inbounds",
+      "inboundsLoaded": "Loaded {count} inbounds",
       "inboundsLoadFailed": "Failed to load inbounds",
       "enable": "Enabled",
       "status": "Status",
@@ -2609,22 +2613,22 @@
         "expiry": "Expiry"
       },
       "quota80": {
-        "title": "Traffic quota {{pct}}% allocated"
+        "title": "Traffic quota {pct}% allocated"
       },
       "quota95": {
-        "title": "Traffic quota {{pct}}% allocated — critical"
+        "title": "Traffic quota {pct}% allocated — critical"
       },
       "quota_out": {
         "title": "Traffic quota exhausted"
       },
       "climit80": {
-        "title": "Client limit {{pct}}% used"
+        "title": "Client limit {pct}% used"
       },
       "climit_max": {
-        "title": "Client limit reached ({{count}}/{{limit}})"
+        "title": "Client limit reached ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "Reseller account expires in {{days}} days"
+        "title": "Reseller account expires in {days} days"
       },
       "expired": {
         "title": "Reseller account expired"
@@ -2698,6 +2702,7 @@
     "reconciliationStatus": "Status",
     "reconciliationXrayApi": "Xray API",
     "reconciliationDbIncidents": "Counter incidents",
+    "reconciliationActivePolls": "Recent active Xray polls",
     "reconciliationPending": "Pending in process",
     "reconciliationWarnings": "Operator review required",
     "reconciliationDangling": "Dangling reseller mappings",
@@ -2708,9 +2713,11 @@
     "reconciliationDirection": "Direction",
     "reconciliationFiles": "Evidence files",
     "reconciliationFallback": "Fallback files",
+    "reconciliationUpdateMaintenance": "Update maintenance marker",
+    "reconciliationL2tp": "L2TP accounting evidence",
     "reconciliationInFlight": "In-flight poll markers",
     "reconciliationJournals": "Traffic journals (never cleared here)",
-    "reconciliationRepairWarning": "This archives dangling mappings, counter incidents, poll markers and fallback files. Traffic journals are never cleared. No service is stopped or restarted.",
+    "reconciliationRepairWarning": "This archives dangling mappings, counter incidents, poll markers, fallback files, and a stale update-maintenance marker only after the replacement Xray API is reachable. Traffic journals are never cleared. No service is stopped or restarted.",
     "reconciliationTypeToken": "Type the confirmation token to continue:"
   },
   "commandPalette": {

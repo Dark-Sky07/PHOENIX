@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,6 +98,63 @@ func TestReadReconciliationReportSerializesEmptyCollectionsAsArrays(t *testing.T
 		if got := string(wire[field]); got != "[]" {
 			t.Errorf("%s serialized as %s; empty reconciliation collections must be []", field, got)
 		}
+	}
+}
+
+func TestReconcileCounterIncidentsArchivesStaleUpdateMaintenanceMarkerAfterHealthyRuntime(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	if err := os.WriteFile(updateMaintenanceMarkerPath(), []byte("pid=123\nstarted=old\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	originalHealth := reconciliationXrayAPIHealth
+	reconciliationXrayAPIHealth = func() XrayAPIHealth { return XrayAPIHealth{Port: 62789, Reachable: true} }
+	t.Cleanup(func() { reconciliationXrayAPIHealth = originalHealth })
+
+	report := ReadReconciliationReport(db)
+	if !report.UpdateMaintenanceMarkerPresent || !report.CounterIncident.MaintenanceActive {
+		t.Fatalf("stale update marker was not exposed for review: %+v", report)
+	}
+	result, err := ReconcileCounterIncidents(db, ReconcileOptions{Confirm: ReconcileConfirmToken, DryRun: false})
+	if err != nil {
+		t.Fatalf("archive stale maintenance marker: %v", err)
+	}
+	if !result.MovedUpdateMaintenanceMarker || result.BackupDir == "" {
+		t.Fatalf("maintenance marker was not archived: %+v", result)
+	}
+	if _, err := os.Stat(updateMaintenanceMarkerPath()); !os.IsNotExist(err) {
+		t.Fatalf("live maintenance marker remained after archive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(result.BackupDir, updateMaintenanceMarker)); err != nil {
+		t.Fatalf("archived maintenance marker missing: %v", err)
+	}
+}
+
+func TestReconcileCounterIncidentsRetainsPollMarkerWhileXrayJournalExists(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	if err := BeginXrayPoll("journal-backed-poll"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(XrayTrafficJournalDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(XrayTrafficJournalDir(), "journal-backed-poll.json"), []byte("unapplied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := ReconcileCounterIncidents(db, ReconcileOptions{Confirm: ReconcileConfirmToken, DryRun: false})
+	if err != nil {
+		t.Fatalf("reconcile journal-backed marker: %v", err)
+	}
+	if result.ClearedPolls != 0 {
+		t.Fatalf("journal-backed poll marker was cleared: %+v", result)
+	}
+	if !slices.Contains(result.Warnings, "In-flight Xray poll markers were retained because an Xray traffic journal still needs replay or review.") {
+		t.Fatalf("missing retained-marker warning: %+v", result.Warnings)
+	}
+	if err := VerifyXrayPollMarker("journal-backed-poll"); err != nil {
+		t.Fatalf("journal-backed poll marker disappeared: %v", err)
 	}
 }
 

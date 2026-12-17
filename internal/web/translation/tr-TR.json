@@ -891,7 +891,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Ödeme bağlantısını kopyala",
@@ -970,7 +970,7 @@
       "inboundTagsHint": "Seçim inbound etiketiyle eşleştirilir. Boş seçim hiçbir şeyi içe aktarmaz.",
       "inboundTagsPlaceholder": "Inbound'ları yükleyip seçin",
       "loadInbounds": "Inbound'ları düğümden yükle",
-      "inboundsLoaded": "{{count}} inbound yüklendi",
+      "inboundsLoaded": "{count} inbound yüklendi",
       "inboundsLoadFailed": "Inbound'lar yüklenemedi",
       "enable": "Etkin",
       "status": "Durum",
@@ -2042,22 +2042,22 @@
         "expiry": "Süre"
       },
       "quota80": {
-        "title": "Trafik kotasının {{pct}}%'i tahsis edildi"
+        "title": "Trafik kotasının {pct}%'i tahsis edildi"
       },
       "quota95": {
-        "title": "Trafik kotasının {{pct}}%'i tahsis edildi — kritik"
+        "title": "Trafik kotasının {pct}%'i tahsis edildi — kritik"
       },
       "quota_out": {
         "title": "Trafik kotası tükendi"
       },
       "climit80": {
-        "title": "İstemci sınırının {{pct}}%'i kullanıldı"
+        "title": "İstemci sınırının {pct}%'i kullanıldı"
       },
       "climit_max": {
-        "title": "İstemci sınırına ulaşıldı ({{count}}/{{limit}})"
+        "title": "İstemci sınırına ulaşıldı ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "Bayi hesabı {{days}} gün içinde sona eriyor"
+        "title": "Bayi hesabı {days} gün içinde sona eriyor"
       },
       "expired": {
         "title": "Bayi hesabının süresi doldu"

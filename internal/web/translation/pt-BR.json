@@ -890,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Copiar link de pagamento",
@@ -969,7 +969,7 @@
       "inboundTagsHint": "A seleção é comparada pela tag do inbound. Uma seleção vazia não importa nenhum.",
       "inboundTagsPlaceholder": "Carregue e selecione inbounds",
       "loadInbounds": "Carregar inbounds do nó",
-      "inboundsLoaded": "{{count}} inbounds carregados",
+      "inboundsLoaded": "{count} inbounds carregados",
       "inboundsLoadFailed": "Falha ao carregar inbounds",
       "enable": "Ativado",
       "status": "Status",
@@ -2043,22 +2043,22 @@
         "expiry": "Validade"
       },
       "quota80": {
-        "title": "{{pct}}% da cota de tráfego alocada"
+        "title": "{pct}% da cota de tráfego alocada"
       },
       "quota95": {
-        "title": "{{pct}}% da cota de tráfego alocada — crítico"
+        "title": "{pct}% da cota de tráfego alocada — crítico"
       },
       "quota_out": {
         "title": "Cota de tráfego esgotada"
       },
       "climit80": {
-        "title": "{{pct}}% do limite de clientes em uso"
+        "title": "{pct}% do limite de clientes em uso"
       },
       "climit_max": {
-        "title": "Limite de clientes atingido ({{count}}/{{limit}})"
+        "title": "Limite de clientes atingido ({count}/{limit})"
       },
       "expiry_soon": {
-        "title": "A conta de revendedor expira em {{days}} dias"
+        "title": "A conta de revendedor expira em {days} dias"
       },
       "expired": {
         "title": "A conta de revendedor expirou"

@@ -80,7 +80,11 @@ export interface NativeSidecarInfo {
 export interface CounterIncidentStatus {
   available: boolean;
   databaseCount: number;
+  /** Recent in-flight polls; these are transient collection work, not cleared evidence. */
+  activePollCount?: number;
   fallbackPresent: boolean;
+  /** The updater's fail-closed replacement barrier is still present. */
+  maintenanceActive?: boolean;
   pendingInProcess: boolean;
   daemonIdentityCount?: number;
 }

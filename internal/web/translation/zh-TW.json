@@ -890,7 +890,7 @@
       "templateNameRequired": "Template name is required",
       "applyTemplate": "Apply Plan Template",
       "selectTemplatePlaceholder": "Select a preset template...",
-      "templateApplied": "Template '{{name}}' applied",
+      "templateApplied": "Template '{name}' applied",
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "複製付款連結",
@@ -969,7 +969,7 @@
       "inboundTagsHint": "依入站標籤比對。空白選取不會匯入任何入站。",
       "inboundTagsPlaceholder": "載入並選取入站",
       "loadInbounds": "從節點載入入站",
-      "inboundsLoaded": "已載入 {{count}} 個入站",
+      "inboundsLoaded": "已載入 {count} 個入站",
       "inboundsLoadFailed": "載入入站失敗",
       "enable": "已啟用",
       "status": "狀態",
@@ -2043,22 +2043,22 @@
         "expiry": "到期"
       },
       "quota80": {
-        "title": "流量配額已配置 {{pct}}%"
+        "title": "流量配額已配置 {pct}%"
       },
       "quota95": {
-        "title": "流量配額已配置 {{pct}}% — 嚴重"
+        "title": "流量配額已配置 {pct}% — 嚴重"
       },
       "quota_out": {
         "title": "流量配額已用盡"
       },
       "climit80": {
-        "title": "客戶上限已使用 {{pct}}%"
+        "title": "客戶上限已使用 {pct}%"
       },
       "climit_max": {
-        "title": "已達客戶上限（{{count}}/{{limit}}）"
+        "title": "已達客戶上限（{count}/{limit}）"
       },
       "expiry_soon": {
-        "title": "經銷商帳戶將於 {{days}} 天後到期"
+        "title": "經銷商帳戶將於 {days} 天後到期"
       },
       "expired": {
         "title": "經銷商帳戶已到期"

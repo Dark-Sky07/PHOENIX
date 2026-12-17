@@ -353,10 +353,18 @@ export default function IndexPage() {
   }), [startPPPVPN, stopPPPVPN, restartPPPVPN, updatePPPVPN]);
 
   const xrayVersionLabel = status.xray.version && status.xray.version !== 'Unknown' ? `v${status.xray.version}` : '';
+  // A normal traffic poll creates a short-lived durable marker before it
+  // advances Xray's baseline. Do not label that bounded collection window as
+  // an administrator incident. Older panel responses omit activePollCount, so
+  // they remain conservatively reviewable until the backend is upgraded too.
+  const activePollCount = status.counterIncidents?.activePollCount ?? 0;
   const accountingNeedsReview = !status.counterIncidents?.available
-    || status.counterIncidents.databaseCount > 0
+    || status.counterIncidents.databaseCount > activePollCount
     || status.counterIncidents.fallbackPresent
     || status.counterIncidents.pendingInProcess;
+  const accountingPollInProgress = status.counterIncidents?.available
+    && activePollCount > 0
+    && !accountingNeedsReview;
   const services: { key: string; name: string; state: string }[] = [
     { key: 'xray', name: 'Xray', state: status.xray.state },
     { key: 'openvpn', name: 'OpenVPN', state: status.openvpn.state },
@@ -456,6 +464,15 @@ export default function IndexPage() {
                       description={status.counterIncidents?.available
                         ? t('pages.index.counterIncidentDescription', { count: status.counterIncidents.databaseCount })
                         : t('pages.index.counterIncidentUnavailable')}
+                    />
+                  )}
+                  {accountingPollInProgress && (
+                    <Alert
+                      className="reseller-traffic-polling"
+                      type="info"
+                      showIcon
+                      title={t('pages.index.counterPollInProgressTitle')}
+                      description={t('pages.index.counterPollInProgressDescription', { count: activePollCount })}
                     />
                   )}
 
