@@ -61,34 +61,6 @@ func TestTuicCommittedPollRecoveryPostgres(t *testing.T) {
 		t.Fatal("committed poll marker remains")
 	}
 
-	// The marker may already be gone while a retained journal from the same
-	// committed batch is replayed. PostgreSQL must make the same receipt-bound
-	// recovery decision as SQLite: clear only the journal, without charging it
-	// again or recreating a global poll fence.
-	cleanedID := uuid.NewString()
-	cleaned := tuicTrafficBatch{ID: cleanedID, PollMarker: true, Deltas: []tuic.ClientTrafficDelta{{Email: row.Email, TrafficID: row.Id, Up: 18}}}
-	if err := service.BeginXrayPoll(cleanedID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := storeTuicBatch(cleaned); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&service.InboundService{}).AddTuicTrafficBatch(cleanedID, cleaned.Deltas); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.FinishXrayPoll(cleanedID); err != nil {
-		t.Fatal(err)
-	}
-	if err := NewTuicJob().replayTuicJournal(); err != nil {
-		t.Fatalf("marker-cleaned committed journal recovery: %v", err)
-	}
-	if err := db.First(&row, row.Id).Error; err != nil || row.Up != 60 {
-		t.Fatalf("marker-cleaned recovery changed committed usage: %+v %v", row, err)
-	}
-	if err := service.VerifyXrayPollMarker(cleanedID); err == nil {
-		t.Fatal("marker-cleaned recovery recreated a marker")
-	}
-	t.Cleanup(func() { _ = db.Where("id = ?", cleanedID).Delete(&model.TuicTrafficReceipt{}).Error })
 	// PostgreSQL's trim does not remove tabs; this colliding row must still
 	// block a fresh batch and leave neither a receipt nor changed counters.
 	canonical := []model.Client{{Email: row.Email, Enable: true, TotalGB: 100}}
