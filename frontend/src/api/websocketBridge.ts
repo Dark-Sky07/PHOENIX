@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import { WebSocketClient } from '@/api/websocket';
+import { getSharedWebSocketClient } from '@/api/websocket';
 import { keys } from '@/api/queryKeys';
 import { isRecentLocalInvalidate } from '@/api/invalidationTracker';
 import { noteStatusPush } from '@/api/statusTransport';
@@ -10,21 +10,6 @@ import { Status } from '@/models/status';
 import { StatusSchema } from '@/schemas/status';
 
 type Handler = (payload: unknown) => void;
-
-interface SharedClient {
-  connect(): void;
-  on(event: string, fn: Handler): void;
-  off(event: string, fn: Handler): void;
-}
-
-let sharedClient: SharedClient | null = null;
-
-function getSharedClient(): SharedClient {
-  if (sharedClient) return sharedClient;
-  const basePath = (typeof window !== 'undefined' && window.X_UI_BASE_PATH) || '';
-  sharedClient = new WebSocketClient(basePath) as SharedClient;
-  return sharedClient;
-}
 
 let invalidateTimer: number | null = null;
 
@@ -44,12 +29,13 @@ export function applyStatusPush(queryClient: QueryClient, payload: unknown): boo
 
 export function useWebSocketBridge() {
   const queryClient = useQueryClient();
-  const { isReseller } = useSession();
+  const { isAdmin } = useSession();
 
   useEffect(() => {
-    // The panel-wide websocket hub is admin-only; reseller sessions get 403.
-    if (isReseller) return;
-    const client = getSharedClient();
+    // The panel-wide websocket hub is admin-only. Wait for the session lookup
+    // before connecting so reseller tabs never make a rejected socket request.
+    if (!isAdmin) return;
+    const client = getSharedWebSocketClient();
 
     const onInvalidate: Handler = (payload) => {
       const p = payload as { type?: string } | undefined;
@@ -105,5 +91,5 @@ export function useWebSocketBridge() {
         invalidateTimer = null;
       }
     };
-  }, [queryClient, isReseller]);
+  }, [queryClient, isAdmin]);
 }
