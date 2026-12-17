@@ -53,6 +53,20 @@ var distFS embed.FS
 
 var startTime = time.Now()
 
+const immutableAssetCacheControl = "public, max-age=31536000, immutable"
+
+// staticAssetCacheControl keeps content-addressed Vite output in the browser
+// cache across visits. Each production build gives JS, CSS, fonts, and images a
+// new name, while HTML remains no-cache, so upgrades cannot serve stale code.
+// Debug assets are intentionally not long-lived: Vite/disk changes must remain
+// visible without asking a developer to clear their browser cache.
+func staticAssetCacheControl(requestPath, assetsBasePath string, debug bool) string {
+	if debug || !strings.HasPrefix(requestPath, assetsBasePath) {
+		return ""
+	}
+	return immutableAssetCacheControl
+}
+
 // cronLogger adapts the project logger to the robfig/cron v3 Logger interface
 // (structured Info/Error form) so cron.Recover can report recovered job
 // panics through the normal panel logs.
@@ -210,9 +224,8 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		c.Set("base_path", basePath)
 	})
 	engine.Use(func(c *gin.Context) {
-		uri := c.Request.RequestURI
-		if strings.HasPrefix(uri, assetsBasePath) {
-			c.Header("Cache-Control", "max-age=31536000")
+		if cacheControl := staticAssetCacheControl(c.Request.URL.Path, assetsBasePath, config.IsDebug()); cacheControl != "" {
+			c.Header("Cache-Control", cacheControl)
 		}
 	})
 
