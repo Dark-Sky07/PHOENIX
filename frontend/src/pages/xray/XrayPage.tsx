@@ -18,6 +18,7 @@ import {
   DatabaseOutlined,
   InfoCircleOutlined,
   SaveOutlined,
+  SafetyCertificateOutlined,
   SendOutlined,
   SettingOutlined,
   SwapOutlined,
@@ -38,10 +39,11 @@ import { RoutingTab } from './routing';
 import { OutboundsTab } from './outbounds';
 import { BalancersTab } from './balancers';
 import { DnsTab } from './dns';
+import { DirectAccessTab } from './direct-access';
 import { WarpModal, NordModal, WindscribeModal } from './overrides';
 import './XrayPage.css';
 
-const SECTION_SLUGS = ['basic', 'routing', 'outbound', 'balancer', 'dns', 'advanced'];
+const SECTION_SLUGS = ['basic', 'routing', 'outbound', 'balancer', 'direct', 'dns', 'advanced'];
 
 type AdvKey = 'xraySetting' | 'inboundSettings' | 'outboundSettings' | 'routingRuleSettings';
 
@@ -94,6 +96,7 @@ export default function XrayPage() {
     { slug: 'routing', icon: <SwapOutlined />, label: t('pages.xray.Routings') },
     { slug: 'outbound', icon: <SendOutlined />, label: t('pages.xray.Outbounds') },
     { slug: 'balancer', icon: <ClusterOutlined />, label: t('pages.xray.Balancers') },
+    { slug: 'direct', icon: <SafetyCertificateOutlined />, label: t('pages.xray.directAccess.nav', 'Smart Direct') },
     { slug: 'dns', icon: <DatabaseOutlined />, label: 'DNS' },
     { slug: 'advanced', icon: <CodeOutlined />, label: t('pages.xray.advancedTemplate') },
   ], [t]);
@@ -259,6 +262,8 @@ export default function XrayPage() {
             isMobile={isMobile}
           />
         );
+      case 'direct':
+        return <DirectAccessTab />;
       case 'dns':
         return (
           <DnsTab
