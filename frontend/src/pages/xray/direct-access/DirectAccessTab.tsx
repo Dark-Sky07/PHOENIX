@@ -156,7 +156,7 @@ export function DirectAccessTab() {
           icon={<SafetyCertificateOutlined />}
           message={t('pages.xray.directAccess.title', 'Smart Direct — safe automatic checks')}
           description={t(
-            'pages.xray.directAccess.description',
+            'pages.xray.directAccess.info',
             'PHOENIX detects existing local inbound → WireGuard mappings and checks their egress health. This phase never changes routes, WireGuard settings, the firewall, Xray, or protected tunnels.',
           )}
         />

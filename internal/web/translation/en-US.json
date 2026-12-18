@@ -1802,7 +1802,7 @@
       "directAccess": {
         "nav": "Smart Direct",
         "title": "Smart Direct — safe automatic checks",
-        "description": "PHOENIX detects existing local inbound to WireGuard mappings and checks their egress health. This phase never changes routes, WireGuard settings, the firewall, Xray, or protected tunnels.",
+        "info": "PHOENIX detects existing local inbound to WireGuard mappings and checks their egress health. This phase never changes routes, WireGuard settings, the firewall, Xray, or protected tunnels.",
         "location": "Location",
         "egress": "Protected egress",
         "health": "Health",
