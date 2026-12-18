@@ -12811,6 +12811,200 @@
         }
       }
     },
+    "/panel/api/xray/edge-access/status": {
+      "get": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "List local inbounds and classify their Cloudflare Edge Access compatibility without probing Cloudflare, changing DNS, exposing credentials, or changing Xray. Only enabled local VLESS, VMess, and Trojan WS/gRPC TLS inbounds on port 443 with an origin certificate can be staged. Reality, raw TCP, UDP, remote-node, disabled, and certificate-less inbounds remain direct-only.",
+        "operationId": "get_panel_api_xray_edge_access_status",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/edge-access/profiles": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Stage a Cloudflare-proxied hostname as an additional subscription endpoint for one compatible inbound. Requires an interactive recently reauthenticated superadmin session. It neither accepts Cloudflare credentials nor edits DNS, firewall, running Xray listeners, or a Cloudflare Tunnel. Subscription emitters retain an explicitly labelled direct fallback.",
+        "operationId": "post_panel_api_xray_edge_access_profiles",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "inboundId": {
+                    "type": "integer",
+                    "description": "Compatible local inbound ID (required)."
+                  },
+                  "hostname": {
+                    "type": "string",
+                    "description": "Public proxied hostname under a controlled Cloudflare zone (required; hostname only, not URL or IP)."
+                  },
+                  "remark": {
+                    "type": "string",
+                    "description": "Optional client-visible subscription label, up to 96 characters. Defaults to “Cloudflare edge”."
+                  }
+                },
+                "required": [
+                  "inboundId",
+                  "hostname",
+                  "remark"
+                ]
+              },
+              "example": {
+                "inboundId": 1,
+                "hostname": "edge.example.com",
+                "remark": "Cloudflare edge"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/edge-access/inbounds/{inboundId}/profiles/{profileId}": {
+      "delete": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Remove one PHOENIX-managed Cloudflare Edge subscription alternative. Manual externalProxy entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "delete_panel_api_xray_edge_access_inbounds_inboundId_profiles_profileId",
+        "parameters": [
+          {
+            "name": "inboundId",
+            "in": "path",
+            "required": true,
+            "description": "Inbound ID.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "profileId",
+            "in": "path",
+            "required": true,
+            "description": "Managed edge profile UUID.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/edge-access/inbounds/{inboundId}/profiles/{profileId}/del": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Axios-compatible alias for deleting one PHOENIX-managed Cloudflare Edge subscription alternative. Manual entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "post_panel_api_xray_edge_access_inbounds_inboundId_profiles_profileId_del",
+        "parameters": [
+          {
+            "name": "inboundId",
+            "in": "path",
+            "required": true,
+            "description": "Inbound ID.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "profileId",
+            "in": "path",
+            "required": true,
+            "description": "Managed edge profile UUID.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/xray/balancerStatus": {
       "post": {
         "tags": [
