@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/config"
+	"github.com/Dark-Sky07/phoenix/internal/database"
 )
 
 const (
@@ -40,6 +42,32 @@ type VPSOptimizerActionRequest struct {
 type VPSOptimizerCapacity struct {
 	Current uint64 `json:"current"`
 	Total   uint64 `json:"total"`
+}
+
+// VPSOptimizerMemoryPressure exposes MemAvailable and Linux PSI separately
+// from the familiar used/total meter. Page cache can make a generic "used"
+// metric look alarming even when the kernel can reclaim it, so an optimizer
+// must use MemAvailable to describe whether allocation headroom is actually
+// tight. The level is advisory; it never triggers an automatic process action.
+type VPSOptimizerMemoryPressure struct {
+	Available        uint64  `json:"available"`
+	AvailablePercent float64 `json:"availablePercent"`
+	Level            string  `json:"level"`
+	PSIAvailable     bool    `json:"psiAvailable"`
+	SomeAvg10        float64 `json:"someAvg10"`
+	FullAvg10        float64 `json:"fullAvg10"`
+}
+
+// VPSOptimizerDatabasePool is a read-only view of the panel's own SQL pool.
+// It deliberately exposes no controls: explicit XUI_DB_MAX_* environment
+// values remain the operator-owned way to tune a deployment.
+type VPSOptimizerDatabasePool struct {
+	Available          bool   `json:"available"`
+	Backend            string `json:"backend"`
+	OpenConnections    int    `json:"openConnections"`
+	InUseConnections   int    `json:"inUseConnections"`
+	IdleConnections    int    `json:"idleConnections"`
+	MaxOpenConnections int    `json:"maxOpenConnections"`
 }
 
 type VPSOptimizerSwappiness struct {
@@ -71,6 +99,7 @@ type VPSOptimizerCapabilities struct {
 	FilesystemTrim      bool `json:"filesystemTrim"`
 	ManagedSwap         bool `json:"managedSwap"`
 	Swappiness          bool `json:"swappiness"`
+	PanelMemoryRelease  bool `json:"panelMemoryRelease"`
 }
 
 // VPSOptimizerStatus is a Linux-only, read-only health snapshot. It describes
@@ -87,6 +116,8 @@ type VPSOptimizerStatus struct {
 	Swap           VPSOptimizerCapacity       `json:"swap"`
 	Swappiness     VPSOptimizerSwappiness     `json:"swappiness"`
 	ManagedSwap    VPSOptimizerManagedSwap    `json:"managedSwap"`
+	MemoryPressure VPSOptimizerMemoryPressure `json:"memoryPressure"`
+	DatabasePool   VPSOptimizerDatabasePool   `json:"databasePool"`
 	Recovery       VPSOptimizerRecoveryStatus `json:"recovery"`
 	Capabilities   VPSOptimizerCapabilities   `json:"capabilities"`
 	Warnings       []string                   `json:"warnings,omitempty"`
@@ -169,18 +200,19 @@ var vpsPackageManagers = []vpsPackageManagerDefinition{
 type VPSOptimizerService struct {
 	actionMu sync.Mutex
 
-	runCommand vpsCommandRunner
-	lookupPath func(string) (string, error)
-	readFile   func(string) ([]byte, error)
-	lstat      func(string) (fs.FileInfo, error)
-	mkdirAll   func(string, fs.FileMode) error
-	chmod      func(string, fs.FileMode) error
-	remove     func(string) error
-	removeAll  func(string) error
-	rename     func(string, string) error
-	goos       func() string
-	euid       func() int
-	dataDir    func() string
+	runCommand      vpsCommandRunner
+	lookupPath      func(string) (string, error)
+	readFile        func(string) ([]byte, error)
+	lstat           func(string) (fs.FileInfo, error)
+	mkdirAll        func(string, fs.FileMode) error
+	chmod           func(string, fs.FileMode) error
+	remove          func(string) error
+	removeAll       func(string) error
+	rename          func(string, string) error
+	goos            func() string
+	euid            func() int
+	dataDir         func() string
+	releaseGoMemory func() (before, after uint64)
 
 	fstabPath        string
 	sysctlConfigPath string
@@ -202,6 +234,7 @@ func NewVPSOptimizerService() *VPSOptimizerService {
 		goos:             func() string { return runtime.GOOS },
 		euid:             os.Geteuid,
 		dataDir:          config.GetDBFolderPath,
+		releaseGoMemory:  releaseUnusedGoMemory,
 		fstabPath:        "/etc/fstab",
 		sysctlConfigPath: "/etc/sysctl.d/99-phoenix-vps-optimizer.conf",
 	}
@@ -278,6 +311,11 @@ func (s *VPSOptimizerService) detectPackageManager() (detectedVPSPackageManager,
 	return detectedVPSPackageManager{}, false
 }
 
+const (
+	vpsOptimizerCriticalMemoryAvailable = 64 << 20
+	vpsOptimizerElevatedMemoryAvailable = 256 << 20
+)
+
 func parseProcMeminfo(data []byte) (memory, swap VPSOptimizerCapacity, err error) {
 	fields := make(map[string]uint64)
 	for _, line := range strings.Split(string(data), "\n") {
@@ -309,6 +347,72 @@ func parseProcMeminfo(data []byte) (memory, swap VPSOptimizerCapacity, err error
 		swap.Current = swap.Total - free
 	}
 	return memory, swap, nil
+}
+
+// parseMemoryPSI reads Linux pressure stall information. Unlike a sampled RSS
+// total, PSI reports time in which runnable work was delayed for memory. It is
+// optional because older kernels and some containers do not expose it.
+func parseMemoryPSI(data []byte) (someAvg10, fullAvg10 float64, err error) {
+	found := false
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || (fields[0] != "some" && fields[0] != "full") {
+			continue
+		}
+		for _, field := range fields[1:] {
+			key, value, ok := strings.Cut(field, "=")
+			if !ok || key != "avg10" {
+				continue
+			}
+			parsed, parseErr := strconv.ParseFloat(value, 64)
+			if parseErr != nil || parsed < 0 {
+				return 0, 0, errors.New("memory PSI has an invalid avg10 value")
+			}
+			if fields[0] == "some" {
+				someAvg10 = parsed
+			} else {
+				fullAvg10 = parsed
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return 0, 0, errors.New("memory PSI does not contain an avg10 value")
+	}
+	return someAvg10, fullAvg10, nil
+}
+
+func assessMemoryPressure(memory VPSOptimizerCapacity, psiAvailable bool, someAvg10, fullAvg10 float64) VPSOptimizerMemoryPressure {
+	pressure := VPSOptimizerMemoryPressure{Level: "unknown", PSIAvailable: psiAvailable, SomeAvg10: someAvg10, FullAvg10: fullAvg10}
+	if memory.Total == 0 || memory.Current > memory.Total {
+		return pressure
+	}
+	pressure.Available = memory.Total - memory.Current
+	pressure.AvailablePercent = float64(pressure.Available) * 100 / float64(memory.Total)
+	pressure.Level = "normal"
+	// Keep the absolute floor as well as the percentage: 10% of a large host
+	// is ample while 10% of a 1 GiB VPS is still only about 100 MiB. A sustained
+	// PSI full stall means all non-idle work was delayed, so it is critical even
+	// if a momentary MemAvailable sample looks acceptable.
+	if pressure.Available <= vpsOptimizerCriticalMemoryAvailable || pressure.AvailablePercent <= 5 || (psiAvailable && fullAvg10 >= 1) {
+		pressure.Level = "critical"
+	} else if pressure.Available <= vpsOptimizerElevatedMemoryAvailable || pressure.AvailablePercent <= 15 || (psiAvailable && someAvg10 >= 5) {
+		pressure.Level = "elevated"
+	}
+	return pressure
+}
+
+func releaseUnusedGoMemory() (before, after uint64) {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	before = stats.HeapReleased
+	// FreeOSMemory first completes a GC cycle and then asks the scavenger to
+	// return only currently unused Go heap pages. It cannot reclaim live heap,
+	// child-process memory, kernel cache, or memory belonging to another app.
+	debug.FreeOSMemory()
+	runtime.ReadMemStats(&stats)
+	return before, stats.HeapReleased
 }
 
 func (s *VPSOptimizerService) readSwappiness() (int, error) {
@@ -419,15 +523,17 @@ func (s *VPSOptimizerService) managedSwapIsActive(path string) bool {
 // represented as warnings so an unsupported environment remains understandable.
 func (s *VPSOptimizerService) Status() VPSOptimizerStatus {
 	status := VPSOptimizerStatus{
-		Platform:   s.goos(),
-		Privileged: s.euid() == 0,
-		Swappiness: VPSOptimizerSwappiness{MinAllowed: 1, MaxAllowed: 100},
+		Platform:       s.goos(),
+		Privileged:     s.euid() == 0,
+		Swappiness:     VPSOptimizerSwappiness{MinAllowed: 1, MaxAllowed: 100},
+		MemoryPressure: VPSOptimizerMemoryPressure{Level: "unknown"},
 	}
 	if status.Platform != "linux" {
 		status.Warnings = append(status.Warnings, "VPS Optimizer supports Linux hosts only.")
 		return status
 	}
 	status.Supported = true
+	status.Capabilities.PanelMemoryRelease = true
 	status.Distribution, status.Version = s.readOSRelease()
 
 	if manager, ok := s.detectPackageManager(); ok {
@@ -450,6 +556,16 @@ func (s *VPSOptimizerService) Status() VPSOptimizerStatus {
 			status.Warnings = append(status.Warnings, "Memory statistics could not be read from procfs.")
 		} else {
 			status.Memory, status.Swap = memory, swap
+			if psiData, psiErr := s.readFile("/proc/pressure/memory"); psiErr == nil {
+				someAvg10, fullAvg10, parsePSIErr := parseMemoryPSI(psiData)
+				if parsePSIErr == nil {
+					status.MemoryPressure = assessMemoryPressure(memory, true, someAvg10, fullAvg10)
+				} else {
+					status.MemoryPressure = assessMemoryPressure(memory, false, 0, 0)
+				}
+			} else {
+				status.MemoryPressure = assessMemoryPressure(memory, false, 0, 0)
+			}
 		}
 	} else {
 		status.Warnings = append(status.Warnings, "Memory statistics are unavailable on this host.")
@@ -469,6 +585,20 @@ func (s *VPSOptimizerService) Status() VPSOptimizerStatus {
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		status.Warnings = append(status.Warnings, "PHOENIX's vm.swappiness persistence file could not be verified.")
+	}
+
+	if gormDB := database.GetDB(); gormDB != nil {
+		if sqlDB, dbErr := gormDB.DB(); dbErr == nil {
+			pool := sqlDB.Stats()
+			status.DatabasePool = VPSOptimizerDatabasePool{
+				Available:          true,
+				Backend:            database.Dialect(),
+				OpenConnections:    pool.OpenConnections,
+				InUseConnections:   pool.InUse,
+				IdleConnections:    pool.Idle,
+				MaxOpenConnections: pool.MaxOpenConnections,
+			}
+		}
 	}
 
 	path := s.managedSwapPath()
@@ -878,7 +1008,7 @@ func (s *VPSOptimizerService) removeManagedSwap(recoveryDir string, removedLegac
 
 func validateVPSOptimizerAction(request VPSOptimizerActionRequest) error {
 	switch request.Action {
-	case "update_system", "install_operational_tools", "clean_package_cache", "trim_filesystems", "create_managed_swap", "remove_managed_swap", "rollback_latest":
+	case "update_system", "install_operational_tools", "clean_package_cache", "trim_filesystems", "create_managed_swap", "remove_managed_swap", "release_panel_memory", "rollback_latest":
 	case "set_swappiness":
 		if request.Swappiness == nil {
 			return errors.New("swappiness is required for this action")
@@ -907,10 +1037,21 @@ func validateVPSOptimizerAction(request VPSOptimizerActionRequest) error {
 func (s *VPSOptimizerService) Run(request VPSOptimizerActionRequest) (*VPSOptimizerActionResult, error) {
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
-	if err := s.requireMutableLinux(); err != nil {
+	if err := validateVPSOptimizerAction(request); err != nil {
 		return nil, err
 	}
-	if err := validateVPSOptimizerAction(request); err != nil {
+	if request.Action == "release_panel_memory" {
+		if s.goos() != "linux" {
+			return nil, errors.New("VPS Optimizer is supported on Linux hosts only")
+		}
+		before, after := s.releaseGoMemory()
+		return &VPSOptimizerActionResult{
+			Action:  request.Action,
+			Message: "The panel asked Go to return unused heap pages to the OS. It did not restart or directly manage Xray or any other process.",
+			Output:  fmt.Sprintf("Go runtime HeapReleased: %d bytes -> %d bytes.", before, after),
+		}, nil
+	}
+	if err := s.requireMutableLinux(); err != nil {
 		return nil, err
 	}
 	if request.Action == "rollback_latest" {

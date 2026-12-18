@@ -369,3 +369,80 @@ func TestVPSOptimizerRejectsNonRootMutations(t *testing.T) {
 		t.Fatalf("non-root mutation error = %v", err)
 	}
 }
+
+func TestParseMemoryPSIAndAssessMemoryPressure(t *testing.T) {
+	some, full, err := parseMemoryPSI([]byte("some avg10=2.50 avg60=1.20 avg300=0.40 total=123\nfull avg10=0.25 avg60=0.10 avg300=0.01 total=24\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if some != 2.5 || full != 0.25 {
+		t.Fatalf("PSI = (%v, %v), want (2.5, 0.25)", some, full)
+	}
+
+	const mib = 1024 * 1024
+	pressure := assessMemoryPressure(VPSOptimizerCapacity{Total: 928 * mib, Current: 777 * mib}, true, some, full)
+	if pressure.Level != "elevated" || pressure.Available != 151*mib {
+		t.Fatalf("pressure = %#v, want elevated with 151 MiB available", pressure)
+	}
+
+	critical := assessMemoryPressure(VPSOptimizerCapacity{Total: 4 * 1024 * mib, Current: 3 * 1024 * mib}, true, 0, 1)
+	if critical.Level != "critical" {
+		t.Fatalf("full PSI stall pressure = %#v, want critical", critical)
+	}
+}
+
+func TestVPSOptimizerReleasesOnlyUnusedPanelMemoryWithoutRootOrRecovery(t *testing.T) {
+	svc, commands := newTestVPSOptimizer(t)
+	svc.euid = func() int { return 1000 }
+	svc.releaseGoMemory = func() (uint64, uint64) { return 1024, 4096 }
+
+	result, err := svc.Run(VPSOptimizerActionRequest{Action: "release_panel_memory"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Action != "release_panel_memory" || !strings.Contains(result.Message, "did not restart or directly manage Xray") {
+		t.Fatalf("release result = %#v", result)
+	}
+	if !strings.Contains(result.Output, "1024 bytes -> 4096 bytes") {
+		t.Fatalf("release output = %q", result.Output)
+	}
+	if len(*commands) != 0 {
+		t.Fatalf("panel memory release executed a host command: %#v", *commands)
+	}
+	if recovery := svc.recoveryStatus(); recovery.Available {
+		t.Fatalf("ephemeral memory release unexpectedly created recovery state: %#v", recovery)
+	}
+}
+
+func TestVPSOptimizerRejectsPanelMemoryReleaseOnUnsupportedHost(t *testing.T) {
+	svc, _ := newTestVPSOptimizer(t)
+	svc.goos = func() string { return "windows" }
+	if _, err := svc.Run(VPSOptimizerActionRequest{Action: "release_panel_memory"}); err == nil || !strings.Contains(err.Error(), "Linux") {
+		t.Fatalf("unsupported release error = %v", err)
+	}
+}
+
+func TestVPSOptimizerStatusUsesMemAvailableAndPSIForPressure(t *testing.T) {
+	svc, _ := newTestVPSOptimizer(t)
+	originalReadFile := svc.readFile
+	svc.readFile = func(path string) ([]byte, error) {
+		switch path {
+		case "/proc/meminfo":
+			return []byte("MemTotal:        950272 kB\nMemAvailable:     154624 kB\nSwapTotal:       4194304 kB\nSwapFree:        4081664 kB\n"), nil
+		case "/proc/pressure/memory":
+			return []byte("some avg10=2.00 avg60=1.00 avg300=0.50 total=123\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"), nil
+		}
+		return originalReadFile(path)
+	}
+
+	status := svc.Status()
+	if status.MemoryPressure.Level != "elevated" || status.MemoryPressure.Available != 151*1024*1024 {
+		t.Fatalf("memory pressure = %#v, want elevated with 151 MiB available", status.MemoryPressure)
+	}
+	if !status.MemoryPressure.PSIAvailable || status.MemoryPressure.SomeAvg10 != 2 || status.MemoryPressure.FullAvg10 != 0 {
+		t.Fatalf("PSI status = %#v", status.MemoryPressure)
+	}
+	if !status.Capabilities.PanelMemoryRelease {
+		t.Fatal("panel memory release capability was not exposed on Linux")
+	}
+}
