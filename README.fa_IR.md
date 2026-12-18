@@ -328,8 +328,8 @@ systemctl restart x-ui
 | `XUI_DB_TYPE` | بک‌اند دیتابیس: `sqlite` یا `postgres` | `sqlite` |
 | `XUI_DB_DSN` | رشته‌ی اتصال PostgreSQL (وقتی `XUI_DB_TYPE=postgres`) | — |
 | `XUI_DB_FOLDER` | مسیر فایل SQLite | `/etc/x-ui` |
-| `XUI_DB_MAX_OPEN_CONNS` | حداکثر اتصال باز (استخر PostgreSQL) | — |
-| `XUI_DB_MAX_IDLE_CONNS` | حداکثر اتصال بی‌کار (استخر PostgreSQL) | — |
+| `XUI_DB_MAX_OPEN_CONNS` | حداکثر اتصال باز دیتابیس | PostgreSQL: `25`؛ SQLite: `8` |
+| `XUI_DB_MAX_IDLE_CONNS` | حداکثر اتصال بی‌کار دیتابیس | PostgreSQL: `8`؛ SQLite: `4` |
 | `XUI_INIT_WEB_BASE_PATH` | مسیر اولیه‌ی ورود به پنل | `/` |
 | `XUI_ENABLE_FAIL2BAN` | فعال‌سازی اعمال محدودیت IP با Fail2ban | `true` |
 | `XUI_LOG_LEVEL` | سطح لاگ (`debug`، `info`، `warning`، `error`) | `info` |
