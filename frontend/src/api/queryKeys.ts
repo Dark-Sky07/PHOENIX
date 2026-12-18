@@ -50,6 +50,7 @@ export const keys = {
     config: () => ['xray', 'config'] as const,
     outboundsTraffic: () => ['xray', 'outboundsTraffic'] as const,
     directAccess: () => ['xray', 'directAccess'] as const,
+    directAccessSuggestions: () => ['xray', 'directAccess', 'suggestions'] as const,
     directAccessEvents: (id: number) => ['xray', 'directAccess', 'events', id] as const,
   },
 } as const;

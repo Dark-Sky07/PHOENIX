@@ -62,6 +62,7 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	// settings or external tunnels.
 	g.GET("/direct-access/status", a.getDirectAccessStatus)
 	g.POST("/direct-access/check", a.checkDirectAccess)
+	g.GET("/direct-access/failover-suggestions", a.listDirectAccessFailoverSuggestions)
 	g.GET("/direct-access/failover-groups", a.listDirectAccessFailoverGroups)
 	g.POST("/direct-access/failover-groups", a.createDirectAccessFailoverGroup)
 	g.POST("/direct-access/failover-groups/:id/activate", a.activateDirectAccessFailoverGroup)
@@ -368,6 +369,14 @@ func (a *XraySettingController) getDirectAccessStatus(c *gin.Context) {
 func (a *XraySettingController) checkDirectAccess(c *gin.Context) {
 	status, err := a.DirectAccessService.CheckNow()
 	jsonObj(c, status, err)
+}
+
+// listDirectAccessFailoverSuggestions returns a read-only guided-setup view.
+// It is based only on fresh cached probe evidence and existing operator labels;
+// it neither creates groups nor changes routes or tunnel state.
+func (a *XraySettingController) listDirectAccessFailoverSuggestions(c *gin.Context) {
+	suggestions, err := a.DirectAccessService.ListFailoverSuggestions()
+	jsonObj(c, suggestions, err)
 }
 
 // listDirectAccessFailoverGroups returns explicit backup groups without

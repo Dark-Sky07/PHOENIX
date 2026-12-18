@@ -90,6 +90,23 @@ interface DirectAccessFailoverDryRun {
   candidates: DirectAccessFailoverDryRunCandidate[];
 }
 
+interface DirectAccessFailoverSuggestionCandidate {
+  outboundTag: string;
+  health: DirectAccessHealth;
+}
+
+interface DirectAccessFailoverSuggestion {
+  inboundTag: string;
+  location: string;
+  primaryOutboundTag: string;
+  countryCode?: string;
+  primaryHealth?: DirectAccessHealth;
+  candidates: DirectAccessFailoverSuggestionCandidate[];
+  eligibleBackupCount: number;
+  state: 'ready' | 'needs-primary-evidence' | 'no-same-country-backup' | string;
+  reason: string;
+}
+
 interface DirectAccessStatus {
   summary: {
     localInbounds: number;
@@ -160,6 +177,28 @@ async function getFailoverEvents(id: number): Promise<DirectAccessFailoverEvent[
   return msg.obj;
 }
 
+async function getFailoverSuggestions(): Promise<DirectAccessFailoverSuggestion[]> {
+  const msg = await HttpUtil.get<DirectAccessFailoverSuggestion[]>('/panel/api/xray/direct-access/failover-suggestions', undefined, { silent: true });
+  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to load guided same-location backup suggestions');
+  return msg.obj;
+}
+
+async function stageGuidedFailoverSuggestion(input: { inboundTag: string; notifyOnFailover: boolean }): Promise<DirectAccessFailoverGroup> {
+  // Re-read the server's evidence immediately before staging. A modal can stay
+  // open past the evidence window, so do not persist an old client-side hint.
+  const suggestions = await getFailoverSuggestions();
+  const suggestion = suggestions.find((item) => item.inboundTag === input.inboundTag);
+  if (!suggestion || suggestion.state !== 'ready' || suggestion.candidates.length === 0) {
+    throw new Error('Fresh same-country health evidence is no longer available. Refresh the guided setup before staging.');
+  }
+  return createFailoverGroup({
+    location: suggestion.location,
+    inboundTag: suggestion.inboundTag,
+    backupOutboundTags: suggestion.candidates.map((candidate) => candidate.outboundTag),
+    notifyOnFailover: input.notifyOnFailover,
+  });
+}
+
 function formatTime(value?: number): string {
   if (!value) return '—';
   return new Date(value).toLocaleString();
@@ -182,15 +221,22 @@ export function DirectAccessTab() {
   });
   const checkMutation = useMutation({
     mutationFn: checkDirectAccess,
-    onSuccess: (status) => queryClient.setQueryData(keys.xray.directAccess(), status),
+    onSuccess: (status) => {
+      queryClient.setQueryData(keys.xray.directAccess(), status);
+      void queryClient.invalidateQueries({ queryKey: keys.xray.directAccessSuggestions() });
+    },
   });
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [guidedSetupOpen, setGuidedSetupOpen] = useState(false);
   const [draftInboundTag, setDraftInboundTag] = useState<string>();
   const [draftLocation, setDraftLocation] = useState('');
   const [draftBackups, setDraftBackups] = useState<string[]>([]);
   const [draftNotifyOnFailover, setDraftNotifyOnFailover] = useState(false);
+  const [guidedNotifyOnFailover, setGuidedNotifyOnFailover] = useState(false);
+  const [guidedEvidenceReady, setGuidedEvidenceReady] = useState(false);
   const [timelineGroupId, setTimelineGroupId] = useState<number>();
   const refreshStatus = () => queryClient.invalidateQueries({ queryKey: keys.xray.directAccess() });
+  const refreshSuggestions = () => queryClient.invalidateQueries({ queryKey: keys.xray.directAccessSuggestions() });
   const createGroupMutation = useMutation({
     mutationFn: createFailoverGroup,
     onSuccess: async () => {
@@ -199,9 +245,21 @@ export function DirectAccessTab() {
       setDraftLocation('');
       setDraftBackups([]);
       setDraftNotifyOnFailover(false);
-      await refreshStatus();
+      await Promise.all([refreshStatus(), refreshSuggestions()]);
     },
   });
+  const stageGuidedSuggestionMutation = useMutation({
+    mutationFn: stageGuidedFailoverSuggestion,
+    onSuccess: async () => {
+      await Promise.all([refreshStatus(), refreshSuggestions()]);
+    },
+  });
+  const refreshGuidedEvidence = () => {
+    setGuidedEvidenceReady(false);
+    checkMutation.mutate(undefined, {
+      onSuccess: () => setGuidedEvidenceReady(true),
+    });
+  };
   const activateGroupMutation = useMutation({
     mutationFn: (id: number) => setFailoverGroupActive(id, true),
     onSuccess: refreshStatus,
@@ -230,6 +288,12 @@ export function DirectAccessTab() {
     queryKey: keys.xray.directAccessEvents(timelineGroupId ?? 0),
     queryFn: () => getFailoverEvents(timelineGroupId as number),
     enabled: timelineGroupId !== undefined,
+    staleTime: 0,
+  });
+  const guidedSuggestionsQuery = useQuery({
+    queryKey: keys.xray.directAccessSuggestions(),
+    queryFn: getFailoverSuggestions,
+    enabled: guidedSetupOpen,
     staleTime: 0,
   });
 
@@ -425,6 +489,107 @@ export function DirectAccessTab() {
     },
   ], [activateGroupMutation, deactivateGroupMutation, deleteGroupMutation, dryRunMutation, notificationMutation, returnPrimaryMutation, t]);
 
+  const guidedSuggestionColumns = useMemo(() => [
+    {
+      title: t('pages.xray.directAccess.location', 'Location'),
+      key: 'location',
+      render: (_: unknown, suggestion: DirectAccessFailoverSuggestion) => (
+        <Space direction="vertical" size={0}>
+          <Typography.Text strong>{suggestion.location}</Typography.Text>
+          <Typography.Text type="secondary" code>{suggestion.inboundTag}</Typography.Text>
+        </Space>
+      ),
+    },
+    {
+      title: t('pages.xray.directAccess.primaryEvidence', 'Primary evidence'),
+      key: 'primary',
+      render: (_: unknown, suggestion: DirectAccessFailoverSuggestion) => (
+        <Space direction="vertical" size={2}>
+          <Typography.Text code>{suggestion.primaryOutboundTag}</Typography.Text>
+          {suggestion.countryCode && <Tag color="geekblue">{suggestion.countryCode}</Tag>}
+          {suggestion.primaryHealth && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {suggestion.primaryHealth.egressIp && <><Typography.Text code>{suggestion.primaryHealth.egressIp}</Typography.Text> · </>}
+              {suggestion.primaryHealth.delay ? `${suggestion.primaryHealth.delay} ms` : '—'} · {formatTime(suggestion.primaryHealth.checkedAt)}
+            </Typography.Text>
+          )}
+        </Space>
+      ),
+    },
+    {
+      title: t('pages.xray.directAccess.suggestedBackups', 'Suggested same-country backups'),
+      key: 'backups',
+      render: (_: unknown, suggestion: DirectAccessFailoverSuggestion) => (
+        <Space direction="vertical" size={2}>
+          {suggestion.candidates.length > 0 ? suggestion.candidates.map((candidate) => (
+            <Space key={candidate.outboundTag} size={4} wrap>
+              <Typography.Text code>{candidate.outboundTag}</Typography.Text>
+              <Tag color="success">{candidate.health.countryCode}</Tag>
+              {candidate.health.egressIp && <Typography.Text code>{candidate.health.egressIp}</Typography.Text>}
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {candidate.health.delay ? `${candidate.health.delay} ms` : '—'} · {formatTime(candidate.health.checkedAt)}
+              </Typography.Text>
+            </Space>
+          )) : <Typography.Text type="secondary">—</Typography.Text>}
+          {suggestion.eligibleBackupCount > suggestion.candidates.length && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t('pages.xray.directAccess.backupsCapped', 'Showing the fastest {{shown}} of {{total}} proven backups.', { shown: suggestion.candidates.length, total: suggestion.eligibleBackupCount })}
+            </Typography.Text>
+          )}
+        </Space>
+      ),
+    },
+    {
+      title: t('pages.xray.directAccess.guidedStatus', 'Setup status'),
+      key: 'status',
+      render: (_: unknown, suggestion: DirectAccessFailoverSuggestion) => {
+        const evidenceReady = guidedEvidenceReady && !checkMutation.isPending && !guidedSuggestionsQuery.isFetching;
+        const ready = suggestion.state === 'ready' && evidenceReady;
+        const reason = !evidenceReady
+          ? t('pages.xray.directAccess.guidedRefreshBeforeStage', 'Finish a successful health-evidence refresh before staging.')
+          : suggestion.state === 'needs-primary-evidence'
+            ? t('pages.xray.directAccess.guidedPrimaryEvidenceNeeded', 'Refresh a successful primary egress IP and country result before staging a backup group.')
+            : suggestion.state === 'no-same-country-backup'
+              ? t('pages.xray.directAccess.guidedNoSameCountryBackup', 'No other WireGuard egress currently has fresh proof for the same observed country.')
+              : t('pages.xray.directAccess.guidedReady', 'Every listed backup has fresh egress-IP evidence for the same observed country. Staging remains non-mutating.')
+        return (
+          <Space direction="vertical" size={2}>
+            <Tag color={ready ? 'success' : 'warning'}>
+              {ready
+                ? t('pages.xray.directAccess.readyToStage', 'Ready to stage')
+                : t('pages.xray.directAccess.evidenceNeeded', 'Evidence needed')}
+            </Tag>
+            <Typography.Text type={ready ? 'secondary' : 'warning'} style={{ fontSize: 12 }}>
+              {reason}
+            </Typography.Text>
+          </Space>
+        );
+      },
+    },
+    {
+      title: t('actions', 'Actions'),
+      key: 'actions',
+      render: (_: unknown, suggestion: DirectAccessFailoverSuggestion) => {
+        const evidenceReady = guidedEvidenceReady && !checkMutation.isPending && !guidedSuggestionsQuery.isFetching;
+        const ready = suggestion.state === 'ready' && suggestion.candidates.length > 0 && evidenceReady;
+        return (
+          <Popconfirm
+            disabled={!ready}
+            title={t('pages.xray.directAccess.guidedStageConfirm', 'Stage this evidence-based backup group? This stores an inactive group only. It does not change routes or traffic; activation remains a separate superadmin action.')}
+            onConfirm={() => stageGuidedSuggestionMutation.mutate({
+              inboundTag: suggestion.inboundTag,
+              notifyOnFailover: guidedNotifyOnFailover,
+            })}
+          >
+            <Button size="small" type="primary" disabled={!ready} loading={stageGuidedSuggestionMutation.isPending}>
+              {t('pages.xray.directAccess.stageSuggestion', 'Stage suggestion')}
+            </Button>
+          </Popconfirm>
+        );
+      },
+    },
+  ], [checkMutation.isPending, guidedEvidenceReady, guidedNotifyOnFailover, guidedSuggestionsQuery.isFetching, stageGuidedSuggestionMutation, t]);
+
   const status = statusQuery.data;
   const automaticMinutes = status ? Math.max(1, Math.round(status.summary.automaticIntervalSec / 60)) : 15;
 
@@ -470,6 +635,16 @@ export function DirectAccessTab() {
             {t('pages.xray.directAccess.refresh', 'Refresh status')}
           </Button>
           <Button
+            icon={<SafetyCertificateOutlined />}
+            disabled={locations.length === 0 || checkMutation.isPending}
+            onClick={() => {
+              setGuidedSetupOpen(true);
+              refreshGuidedEvidence();
+            }}
+          >
+            {t('pages.xray.directAccess.guidedSetup', 'Guided safe setup')}
+          </Button>
+          <Button
             icon={<PlusOutlined />}
             disabled={stagedLocationOptions.length === 0 || egresses.length < 2}
             onClick={() => setCreateModalOpen(true)}
@@ -484,11 +659,11 @@ export function DirectAccessTab() {
         {checkMutation.isError && (
           <Alert type="error" showIcon message={(checkMutation.error as Error).message} />
         )}
-        {(createGroupMutation.isError || activateGroupMutation.isError || deactivateGroupMutation.isError || deleteGroupMutation.isError || dryRunMutation.isError || notificationMutation.isError || returnPrimaryMutation.isError) && (
+        {(createGroupMutation.isError || stageGuidedSuggestionMutation.isError || activateGroupMutation.isError || deactivateGroupMutation.isError || deleteGroupMutation.isError || dryRunMutation.isError || notificationMutation.isError || returnPrimaryMutation.isError) && (
           <Alert
             type="error"
             showIcon
-            message={((createGroupMutation.error || activateGroupMutation.error || deactivateGroupMutation.error || deleteGroupMutation.error || dryRunMutation.error || notificationMutation.error || returnPrimaryMutation.error) as Error | null)?.message || 'Same-location failover action failed'}
+            message={((createGroupMutation.error || stageGuidedSuggestionMutation.error || activateGroupMutation.error || deactivateGroupMutation.error || deleteGroupMutation.error || dryRunMutation.error || notificationMutation.error || returnPrimaryMutation.error) as Error | null)?.message || 'Same-location failover action failed'}
           />
         )}
         {dryRunMutation.data && (
@@ -604,6 +779,47 @@ export function DirectAccessTab() {
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {t('pages.xray.directAccess.notifyOnFailoverHint', 'Optional. When enabled, configured Telegram and Discord admin channels receive only the location, route tags, and verified country; no credentials are sent.')}
             </Typography.Text>
+          </Space>
+        </Modal>
+
+        <Modal
+          open={guidedSetupOpen}
+          width={1120}
+          title={t('pages.xray.directAccess.guidedSetupTitle', 'Guided safe backup setup')}
+          footer={<Button onClick={() => setGuidedSetupOpen(false)}>{t('close', 'Close')}</Button>}
+          onCancel={() => setGuidedSetupOpen(false)}
+        >
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Alert
+              showIcon
+              type="info"
+              message={t('pages.xray.directAccess.guidedSetupTitle', 'Guided safe backup setup')}
+              description={t('pages.xray.directAccess.guidedSetupHint', 'PHOENIX refreshes non-invasive health evidence, then suggests only other WireGuard egresses with a fresh egress IP and the same observed country. It uses your existing inbound label, never guesses from a tag name, and staging changes no route or traffic. Activation remains a separate superadmin action.')}
+            />
+            <Space wrap>
+              <Button icon={<ReloadOutlined />} loading={checkMutation.isPending} onClick={refreshGuidedEvidence}>
+                {t('pages.xray.directAccess.refreshEvidence', 'Refresh health evidence')}
+              </Button>
+              <Switch checked={guidedNotifyOnFailover} onChange={setGuidedNotifyOnFailover} />
+              <Typography.Text>{t('pages.xray.directAccess.notifyOnFailover', 'Notify configured admin channels when this group switches')}</Typography.Text>
+            </Space>
+            {guidedSuggestionsQuery.isError && <Alert type="error" showIcon message={(guidedSuggestionsQuery.error as Error).message} />}
+            {(guidedSuggestionsQuery.isLoading || checkMutation.isPending) && (
+              <Typography.Text type="secondary">{t('pages.xray.directAccess.preparingGuidance', 'Checking current health evidence and preparing safe suggestions…')}</Typography.Text>
+            )}
+            {!guidedSuggestionsQuery.isLoading && !guidedSuggestionsQuery.isError && !checkMutation.isPending && (guidedSuggestionsQuery.data?.length ?? 0) === 0 && (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('pages.xray.directAccess.noGuidedSuggestions', 'No enabled fixed WireGuard routes are available for guided setup.')} />
+            )}
+            {(guidedSuggestionsQuery.data?.length ?? 0) > 0 && (
+              <Table
+                rowKey="inboundTag"
+                size="small"
+                pagination={false}
+                scroll={{ x: 1020 }}
+                columns={guidedSuggestionColumns}
+                dataSource={guidedSuggestionsQuery.data}
+              />
+            )}
           </Space>
         </Modal>
 

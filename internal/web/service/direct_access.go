@@ -160,10 +160,10 @@ func (s *DirectAccessService) Status() (*DirectAccessStatus, error) {
 	return buildDirectAccessStatusWithGroups(template, inbounds, directAccessHealthSnapshot(), directAccessLastScheduledCheck(), groups)
 }
 
-// CheckNow validates every unique WireGuard egress currently selected as the
-// default route of a local inbound. Tests use a temporary Xray process and
-// noKernelTun=true, so an existing production WireGuard outbound is neither
-// rewritten nor attached to a kernel interface. No user connection is touched.
+// CheckNow validates every configured WireGuard egress for a manual health
+// refresh. Tests use a temporary Xray process and noKernelTun=true, so an
+// existing production WireGuard outbound is neither rewritten nor attached to
+// a kernel interface. No user connection is touched.
 func (s *DirectAccessService) CheckNow() (*DirectAccessStatus, error) {
 	directAccessProbeMu.Lock()
 	defer directAccessProbeMu.Unlock()
@@ -180,7 +180,12 @@ func (s *DirectAccessService) CheckNow() (*DirectAccessStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.probeWireGuardTags(template, directAccessProbeTags(status.Locations, groups, true)); err != nil {
+	// A manual check is also the evidence refresh behind guided setup. Include
+	// every configured WireGuard egress (not only currently routed ones) so an
+	// unused but healthy same-country route can be suggested as a backup. This
+	// remains a bounded-batch temporary Xray probe and changes no configuration.
+	manualTags := append(directAccessProbeTags(status.Locations, groups, true), directAccessConfiguredWireGuardTags(template)...)
+	if err := s.probeWireGuardTags(template, manualTags); err != nil {
 		return nil, err
 	}
 	return s.Status()
@@ -539,6 +544,29 @@ func directAccessProbeTags(locations []DirectAccessLocation, groups []model.Dire
 		for _, tag := range candidates {
 			add(tag)
 		}
+	}
+	return tags
+}
+
+// directAccessConfiguredWireGuardTags returns every configured WireGuard tag
+// for an explicit manual evidence refresh. Unlike scheduled checks it may
+// include an unused outbound, because guided setup needs to evaluate whether
+// that outbound is a proven same-country backup before an operator stages it.
+func directAccessConfiguredWireGuardTags(template directAccessTemplate) []string {
+	seen := make(map[string]struct{})
+	tags := make([]string, 0, len(template.Outbounds))
+	for _, outboundConfig := range template.Outbounds {
+		tag, _ := outboundConfig["tag"].(string)
+		protocol, _ := outboundConfig["protocol"].(string)
+		tag = strings.TrimSpace(tag)
+		if tag == "" || protocol != "wireguard" {
+			continue
+		}
+		if _, exists := seen[tag]; exists {
+			continue
+		}
+		seen[tag] = struct{}{}
+		tags = append(tags, tag)
 	}
 	return tags
 }
