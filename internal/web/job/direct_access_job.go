@@ -2,9 +2,11 @@ package job
 
 import "github.com/Dark-Sky07/phoenix/internal/web/service"
 
-// DirectAccessJob refreshes read-only health evidence for inbound routes that
-// already use WireGuard egress. It never changes a route, an outbound, or any
-// process; DirectAccessService owns its internal cadence and concurrency cap.
+// DirectAccessJob refreshes health evidence for inbound routes that already
+// use WireGuard egress. It is read-only unless an administrator explicitly
+// activated a proven same-location group; only then may it move that group's
+// running balancer to a country-verified backup, without touching WireGuard,
+// kariz, firewall settings, or a persisted route template.
 type DirectAccessJob struct {
 	directAccessService service.DirectAccessService
 }

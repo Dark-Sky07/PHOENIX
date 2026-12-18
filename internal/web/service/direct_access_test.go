@@ -149,3 +149,134 @@ func containsJSON(raw []byte, value string) bool {
 	}
 	return false
 }
+
+func TestBuildDirectAccessStatusKeepsActivatedSameLocationVisible(t *testing.T) {
+	template := directAccessTemplate{Outbounds: []map[string]any{
+		{"tag": "windscribe-de-primary", "protocol": "wireguard"},
+		{"tag": "windscribe-de-backup", "protocol": "wireguard"},
+	}}
+	template.Routing.Rules = []map[string]any{{
+		"type": "field", "inboundTag": []any{"in-de"}, "balancerTag": "phoenix-direct-test-de",
+	}}
+	groups := []model.DirectAccessFailoverGroup{{
+		ID: 1, Location: "Germany", InboundTag: "in-de", PrimaryOutboundTag: "windscribe-de-primary",
+		BackupOutboundTags: `["windscribe-de-backup"]`, BalancerTag: "phoenix-direct-test-de", Enabled: true,
+		ActiveOutboundTag: "windscribe-de-backup", VerifiedCountryCode: "DE",
+	}}
+	status, err := buildDirectAccessStatusWithGroups(template, []directAccessInbound{{Id: 7, Remark: "Germany", Enable: true, Protocol: model.VLESS, Tag: "in-de"}}, map[string]DirectAccessHealth{
+		"windscribe-de-backup": {Success: true, CountryCode: "DE", EgressIP: "198.51.100.11"},
+	}, time.Time{}, groups)
+	if err != nil {
+		t.Fatalf("buildDirectAccessStatusWithGroups: %v", err)
+	}
+	if status.Summary.ActiveFailoverGroups != 1 || len(status.Locations) != 1 || len(status.FailoverGroups) != 1 {
+		t.Fatalf("unexpected active group status: %+v", status)
+	}
+	location := status.Locations[0]
+	if location.Route.Kind != "managed-failover" || !location.Route.HasSameLocationFailover || location.Route.OutboundTag != "windscribe-de-backup" {
+		t.Fatalf("managed location = %+v", location)
+	}
+	if len(status.WireGuardEgresses) != 2 {
+		t.Fatalf("safe egress list = %+v", status.WireGuardEgresses)
+	}
+}
+
+func TestDirectAccessFailoverTemplateIsScopedAndReversible(t *testing.T) {
+	group := model.DirectAccessFailoverGroup{
+		InboundTag:         "in-de",
+		PrimaryOutboundTag: "windscribe-de-primary",
+		BackupOutboundTags: `["windscribe-de-backup"]`,
+		BalancerTag:        "phoenix-direct-test-de",
+	}
+	raw := `{
+		"outbounds": [
+			{"tag":"windscribe-de-primary","protocol":"wireguard"},
+			{"tag":"windscribe-de-backup","protocol":"wireguard"},
+			{"tag":"windscribe-us","protocol":"wireguard"}
+		],
+		"routing": {
+			"balancers":[{"tag":"operator-balancer","selector":["windscribe-us"]}],
+			"rules":[
+				{"type":"field","inboundTag":["in-de"],"domain":["geosite:private"],"outboundTag":"direct"},
+				{"type":"field","inboundTag":["in-de"],"outboundTag":"windscribe-de-primary"},
+				{"type":"field","inboundTag":["in-us"],"outboundTag":"windscribe-us"}
+			]
+		}
+	}`
+
+	enabled, err := enableDirectAccessFailoverInTemplate(raw, group)
+	if err != nil {
+		t.Fatalf("enableDirectAccessFailoverInTemplate: %v", err)
+	}
+	var enabledConfig map[string]any
+	if err := json.Unmarshal([]byte(enabled), &enabledConfig); err != nil {
+		t.Fatal(err)
+	}
+	routing := enabledConfig["routing"].(map[string]any)
+	rules := routing["rules"].([]any)
+	conditional := rules[0].(map[string]any)
+	if conditional["outboundTag"] != "direct" || conditional["balancerTag"] != nil {
+		t.Fatalf("conditional route was changed: %+v", conditional)
+	}
+	managed := rules[1].(map[string]any)
+	if managed["outboundTag"] != nil || managed["balancerTag"] != group.BalancerTag {
+		t.Fatalf("primary route was not converted exactly once: %+v", managed)
+	}
+	other := rules[2].(map[string]any)
+	if other["outboundTag"] != "windscribe-us" || other["balancerTag"] != nil {
+		t.Fatalf("unrelated route was changed: %+v", other)
+	}
+	balancers := routing["balancers"].([]any)
+	if len(balancers) != 2 {
+		t.Fatalf("balancers = %+v, want existing plus managed", balancers)
+	}
+
+	disabled, err := disableDirectAccessFailoverInTemplate(enabled, group)
+	if err != nil {
+		t.Fatalf("disableDirectAccessFailoverInTemplate: %v", err)
+	}
+	var restored map[string]any
+	if err := json.Unmarshal([]byte(disabled), &restored); err != nil {
+		t.Fatal(err)
+	}
+	restoredRouting := restored["routing"].(map[string]any)
+	restoredRules := restoredRouting["rules"].([]any)
+	primary := restoredRules[1].(map[string]any)
+	if primary["outboundTag"] != group.PrimaryOutboundTag || primary["balancerTag"] != nil {
+		t.Fatalf("primary route did not restore: %+v", primary)
+	}
+	restoredBalancers := restoredRouting["balancers"].([]any)
+	if len(restoredBalancers) != 1 || restoredBalancers[0].(map[string]any)["tag"] != "operator-balancer" {
+		t.Fatalf("operator balancer was not preserved: %+v", restoredBalancers)
+	}
+}
+
+func TestDirectAccessFailoverRequiresCurrentSameCountryHealthEvidence(t *testing.T) {
+	candidates := []string{"de-primary", "de-backup"}
+	health := map[string]DirectAccessHealth{
+		"de-primary": {Success: true, EgressIP: "198.51.100.10", CountryCode: "DE"},
+		"de-backup":  {Success: true, EgressIP: "198.51.100.11", CountryCode: "DE"},
+	}
+	country, err := provenDirectAccessGroupCountry(candidates, health, "")
+	if err != nil || country != "DE" {
+		t.Fatalf("country proof = %q, %v", country, err)
+	}
+	health["de-backup"] = DirectAccessHealth{Success: true, EgressIP: "198.51.100.11", CountryCode: "US"}
+	if _, err := provenDirectAccessGroupCountry(candidates, health, ""); err == nil {
+		t.Fatal("a different-country backup must not be accepted")
+	}
+}
+
+func TestSelectHealthySameLocationBackupNeverCrossesCountry(t *testing.T) {
+	candidates := []string{"de-primary", "de-slow", "us-fast"}
+	health := map[string]DirectAccessHealth{
+		"de-slow": {Success: true, Delay: 90, CountryCode: "DE", EgressIP: "198.51.100.20"},
+		"us-fast": {Success: true, Delay: 5, CountryCode: "US", EgressIP: "198.51.100.21"},
+	}
+	if got := selectHealthySameLocationBackup(candidates, "de-primary", health, "DE"); got != "de-slow" {
+		t.Fatalf("backup = %q, want only same-country candidate", got)
+	}
+	if got := selectHealthySameLocationBackup(candidates, "de-primary", health, "FR"); got != "" {
+		t.Fatalf("backup = %q, want no unproven cross-location choice", got)
+	}
+}

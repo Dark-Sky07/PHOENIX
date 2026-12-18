@@ -1512,6 +1512,46 @@ export const sections: readonly Section[] = [
         summary: 'Run a bounded health probe through each currently selected WireGuard egress and return the Smart Direct status. Uses temporary Xray probes only; it does not rewrite routes, restart Xray, change WireGuard settings, or move users between locations.',
       },
       {
+        method: 'GET',
+        path: '/panel/api/xray/direct-access/failover-groups',
+        summary: 'List staged and active explicit same-location WireGuard failover groups. The response contains route tags and health-operational state only; no WireGuard secrets are returned.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/direct-access/failover-groups',
+        summary: 'Stage a same-location backup group without changing Xray. Requires an interactive recently reauthenticated superadmin session. The primary is derived from the selected inbound fixed WireGuard route; backups must be existing WireGuard tags.',
+        params: [
+          { name: 'location', in: 'body (json)', type: 'string', desc: 'Operator-confirmed logical location label (required, max 96 characters).' },
+          { name: 'inboundTag', in: 'body (json)', type: 'string', desc: 'Local enabled inbound with exactly one fixed WireGuard route (required).' },
+          { name: 'backupOutboundTags', in: 'body (json)', type: 'array', desc: 'One to eight distinct existing WireGuard outbound tags (required).' },
+        ],
+        body: '{"location":"Germany","inboundTag":"in-de","backupOutboundTags":["windscribe-de-backup"]}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/direct-access/failover-groups/:id/activate',
+        summary: 'Explicitly activate a staged group after probing every candidate. Requires successful egress IP evidence and the same observed country for every selected tag. Replaces only the selected fixed route with a reversible managed balancer; Xray hot-applies it when supported and otherwise performs a controlled restart. Later automatic switches use the balancer API only and do not restart Xray or touch WireGuard/firewall/kariz.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/direct-access/failover-groups/:id/deactivate',
+        summary: 'Explicitly restore the original fixed primary route and remove the managed balancer. Refuses to overwrite a route that was edited outside Smart Direct. Requires an interactive recently reauthenticated superadmin session.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+        ],
+      },
+      {
+        method: 'DELETE',
+        path: '/panel/api/xray/direct-access/failover-groups/:id',
+        summary: 'Delete an inactive staged group. Active groups must be explicitly deactivated first.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+        ],
+      },
+      {
         method: 'POST',
         path: '/panel/api/xray/balancerStatus',
         summary: 'Live state of routing balancers in the running core (RoutingService.GetBalancerInfo): current override and the targets the strategy prefers. Returns a map keyed by balancer tag.',
