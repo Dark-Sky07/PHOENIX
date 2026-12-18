@@ -67,6 +67,22 @@ interface OptimizerStatus {
   packageManager: string;
   memory: OptimizerCapacity;
   swap: OptimizerCapacity;
+  memoryPressure?: {
+    available: number;
+    availablePercent: number;
+    level: 'normal' | 'elevated' | 'critical' | 'unknown' | string;
+    psiAvailable: boolean;
+    someAvg10: number;
+    fullAvg10: number;
+  };
+  databasePool?: {
+    available: boolean;
+    backend: string;
+    openConnections: number;
+    inUseConnections: number;
+    idleConnections: number;
+    maxOpenConnections: number;
+  };
   swappiness: {
     available: boolean;
     current: number;
@@ -100,6 +116,7 @@ interface OptimizerStatus {
     filesystemTrim: boolean;
     managedSwap: boolean;
     swappiness: boolean;
+    panelMemoryRelease?: boolean;
   };
   warnings?: string[];
 }
@@ -255,6 +272,15 @@ function healthTone(snapshot?: HostMetricSnapshot): { label: string; color: stri
   if (pressure >= 90) return { label: 'Critical pressure', color: 'error', pressure };
   if (pressure >= 80) return { label: 'Elevated pressure', color: 'warning', pressure };
   return { label: 'Healthy capacity', color: 'success', pressure };
+}
+
+function memoryPressurePresentation(level?: string): { label: string; color: string } {
+  switch (level) {
+    case 'critical': return { label: 'Critical RAM pressure', color: 'error' };
+    case 'elevated': return { label: 'Elevated RAM pressure', color: 'warning' };
+    case 'normal': return { label: 'RAM headroom available', color: 'success' };
+    default: return { label: 'RAM pressure unavailable', color: 'default' };
+  }
 }
 
 function serviceTagColor(state?: string): string {
@@ -484,7 +510,7 @@ export default function VPSOptimizerPage() {
     setPendingReauthAction(null);
   }, []);
 
-  const confirmAction = useCallback((request: OptimizerActionRequest, title: string, content: React.ReactNode, danger = false, destructive = false) => {
+  const confirmAction = useCallback((request: OptimizerActionRequest, title: string, content: React.ReactNode, danger = false, destructive = false, recordsRecovery = true) => {
     modal.confirm({
       title,
       content: (
@@ -494,7 +520,9 @@ export default function VPSOptimizerPage() {
             showIcon
             message={destructive
               ? 'Swap removal is destructive. PHOENIX records the pre-change configuration, but does not retain the multi-GiB swap file and cannot restore it automatically.'
-              : 'PHOENIX captures a local pre-change recovery point before this action starts.'}
+              : recordsRecovery
+                ? 'PHOENIX captures a local pre-change recovery point before this action starts.'
+                : 'This action changes no host configuration and does not create a recovery point.'}
           />
           <div>{content}</div>
         </Space>
@@ -508,9 +536,11 @@ export default function VPSOptimizerPage() {
 
   const stats = useMemo<StatItem[]>(() => {
     if (!status) return [];
-    const memory = host?.mem ?? status.memory;
     const swap = host?.swap ?? status.swap;
-    const memoryPercent = host ? Math.round(capacityPercent(memory)) : ratioPercent(memory);
+    const memoryPressure = status.memoryPressure;
+    const memoryAvailable = memoryPressure?.available ?? Math.max(0, safeNumber(status.memory.total) - safeNumber(status.memory.current));
+    const memoryAvailablePercent = memoryPressure?.availablePercent ?? Math.max(0, 100 - ratioPercent(status.memory));
+    const memoryPressureView = memoryPressurePresentation(memoryPressure?.level);
     const diskPercent = host ? Math.round(capacityPercent(host.disk)) : 0;
     const cpuPercent = Math.round(safeNumber(host?.cpu));
     const swapPercent = host ? Math.round(capacityPercent(swap)) : ratioPercent(swap);
@@ -520,8 +550,8 @@ export default function VPSOptimizerPage() {
         label: 'CPU now', value: host ? `${cpuPercent}%` : 'Waiting', hint: host ? `${host.logicalPro || host.cpuCores || '?'} logical processors` : 'Live host telemetry loading',
       },
       {
-        key: 'memory', icon: <CloudServerOutlined />, tone: memoryPercent >= 90 ? 'danger' : memoryPercent >= 80 ? 'warning' : 'primary',
-        label: 'Memory in use', value: `${memoryPercent}%`, hint: formatCapacity(memory),
+        key: 'memory', icon: <CloudServerOutlined />, tone: memoryPressure?.level === 'critical' ? 'danger' : memoryPressure?.level === 'elevated' ? 'warning' : 'primary',
+        label: 'RAM available', value: SizeFormatter.sizeFormat(memoryAvailable), hint: `${memoryAvailablePercent.toFixed(1)}% headroom · ${memoryPressureView.label}`,
       },
       {
         key: 'disk', icon: <HddOutlined />, tone: diskPercent >= 90 ? 'danger' : diskPercent >= 80 ? 'warning' : host ? 'accent' : 'muted',
@@ -551,7 +581,9 @@ export default function VPSOptimizerPage() {
   }, [isDark, isUltra]);
 
   const actionDisabled = actionMutation.isPending || !status?.privileged;
+  const panelMemoryReleaseDisabled = actionMutation.isPending || !status?.capabilities.panelMemoryRelease;
   const activeAction = actionMutation.isPending ? actionMutation.variables?.action : undefined;
+  const memoryPressureView = memoryPressurePresentation(status?.memoryPressure?.level);
 
   return (
     <ConfigProvider theme={antdThemeConfig}>
@@ -615,6 +647,7 @@ export default function VPSOptimizerPage() {
                     badge={(
                       <Space size={6} wrap>
                         <Tag color={status.privileged ? 'green' : 'warning'}>{status.privileged ? 'Linux host ready' : 'Root access unavailable'}</Tag>
+                        <Tag color={memoryPressureView.color} icon={<DatabaseOutlined />}>{memoryPressureView.label}</Tag>
                         <Tag color={host ? currentHealth.color : 'default'} icon={<AreaChartOutlined />}>{host ? 'Live telemetry' : 'Telemetry loading'}</Tag>
                       </Space>
                     )}
@@ -643,7 +676,7 @@ export default function VPSOptimizerPage() {
                       showIcon
                       icon={<WarningOutlined />}
                       title="Host mutations are unavailable"
-                      description="Run the PHOENIX service as root on this Linux host to use swap, sysctl, package maintenance, or discard trim actions."
+                      description="Run the PHOENIX service as root on this Linux host to use swap, sysctl, package maintenance, or discard trim actions. Releasing unused panel memory remains available because it affects only the current Go runtime."
                     />
                   )}
                   {status.warnings?.map((warning) => (
@@ -784,6 +817,58 @@ export default function VPSOptimizerPage() {
                   </section>
 
                   <section className="optimizer-grid phoenix-rise phoenix-rise-4" aria-label="VPS Optimizer controls">
+                    <Card
+                      className="optimizer-card"
+                      title={<Space><DatabaseOutlined />Memory pressure and panel reclaim</Space>}
+                      extra={<Tag color={memoryPressureView.color}>{memoryPressureView.label}</Tag>}
+                    >
+                      <Typography.Paragraph className="optimizer-card-intro">
+                        Linux reports <strong>MemAvailable</strong> as the memory it can supply to new work without swapping. This is more useful than a generic used-RAM meter because reclaimable filesystem cache is not treated as an outage. The level is advisory and never stops, restarts, or limits another process.
+                      </Typography.Paragraph>
+                      <div className="optimizer-meter">
+                        <div className="optimizer-meter-copy">
+                          <Typography.Text strong>Memory available to new work</Typography.Text>
+                          <Typography.Text type="secondary">{status.memory.total ? `${SizeFormatter.sizeFormat(status.memoryPressure?.available ?? Math.max(0, status.memory.total - status.memory.current))} of ${SizeFormatter.sizeFormat(status.memory.total)}` : 'Unavailable'}</Typography.Text>
+                        </div>
+                        <Progress
+                          percent={Math.round(Math.max(0, Math.min(100, 100 - (status.memoryPressure?.availablePercent ?? Math.max(0, 100 - ratioPercent(status.memory))))))}
+                          showInfo
+                          format={(percent) => `${percent ?? 0}% pressure`}
+                          strokeColor={status.memoryPressure?.level === 'critical' ? '#f5222d' : status.memoryPressure?.level === 'elevated' ? '#faad14' : undefined}
+                        />
+                      </div>
+                      <Descriptions size="small" column={1} className="optimizer-descriptions">
+                        <Descriptions.Item label="Kernel memory PSI">{status.memoryPressure?.psiAvailable ? `some ${safeNumber(status.memoryPressure.someAvg10).toFixed(2)}% · full ${safeNumber(status.memoryPressure.fullAvg10).toFixed(2)}% over 10s` : 'Unavailable on this kernel or container'}</Descriptions.Item>
+                        <Descriptions.Item label="Panel database pool">{status.databasePool?.available ? `${status.databasePool.backend || 'database'} · ${status.databasePool.inUseConnections} in use · ${status.databasePool.idleConnections} idle · ${status.databasePool.openConnections}/${status.databasePool.maxOpenConnections} open` : 'Unavailable'}</Descriptions.Item>
+                        <Descriptions.Item label="Protected scope">The reclaim button affects unused memory held by this panel’s Go runtime only. It does not restart, stop, reconfigure, or target Xray, kariz, or any other process.</Descriptions.Item>
+                      </Descriptions>
+                      {status.memoryPressure?.level === 'critical' || status.memoryPressure?.level === 'elevated' ? (
+                        <Alert
+                          className="optimizer-warning"
+                          type={status.memoryPressure.level === 'critical' ? 'error' : 'warning'}
+                          showIcon
+                          message={status.memoryPressure.level === 'critical' ? 'Memory headroom is critically low' : 'Memory headroom is elevated'}
+                          description="Releasing unused panel heap may help only if the panel has retained reclaimable Go pages. It cannot reclaim live Xray, database, tunnel, or kernel memory. Keep swap available and plan additional RAM if pressure persists."
+                        />
+                      ) : null}
+                      <div className="optimizer-action-row">
+                        <Button
+                          type="primary"
+                          icon={<ClearOutlined />}
+                          disabled={panelMemoryReleaseDisabled}
+                          loading={actionMutation.isPending && activeAction === 'release_panel_memory'}
+                          onClick={() => confirmAction(
+                            { action: 'release_panel_memory' },
+                            'Release unused panel memory?',
+                            'PHOENIX will run Go garbage collection and ask the Go runtime to return only unused pages from the panel process to the operating system. It does not restart the panel and does not directly manage Xray, kariz, or any other process.',
+                            false,
+                            false,
+                            false,
+                          )}
+                        >Release unused panel memory</Button>
+                      </div>
+                    </Card>
+
                     <Card
                       className="optimizer-card"
                       title={<Space><SwapOutlined />Swap visibility and managed capacity</Space>}

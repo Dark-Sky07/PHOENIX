@@ -993,19 +993,13 @@ func InitDB(dbPath string) error {
 	if err != nil {
 		return err
 	}
-	var maxOpen, maxIdle int
-	switch config.GetDBKind() {
-	case "postgres":
-		maxOpen = envInt("XUI_DB_MAX_OPEN_CONNS", 25)
-		maxIdle = envInt("XUI_DB_MAX_IDLE_CONNS", 25)
-	default:
-		maxOpen = envInt("XUI_DB_MAX_OPEN_CONNS", 8)
-		maxIdle = envInt("XUI_DB_MAX_IDLE_CONNS", 4)
-	}
+	maxOpen, maxIdle, maxIdleTime := defaultDBPoolSettings(config.GetDBKind())
+	maxOpen = envInt("XUI_DB_MAX_OPEN_CONNS", maxOpen)
+	maxIdle = envInt("XUI_DB_MAX_IDLE_CONNS", maxIdle)
 	sqlDB.SetMaxOpenConns(maxOpen)
 	sqlDB.SetMaxIdleConns(maxIdle)
 	sqlDB.SetConnMaxLifetime(time.Hour)
-	sqlDB.SetConnMaxIdleTime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(maxIdleTime)
 
 	bootstrap := func() error {
 		if err := initModels(); err != nil {
@@ -1024,6 +1018,20 @@ func InitDB(dbPath string) error {
 		return withPostgresSchemaMigrationLock(sqlDB, bootstrap)
 	}
 	return bootstrap()
+}
+
+// defaultDBPoolSettings keeps PostgreSQL's idle backend footprint bounded on
+// small VPS instances without lowering the established concurrent-transaction
+// ceiling. Panel jobs batch their work, so retaining 25 PostgreSQL backends
+// after a burst is wasteful on sub-2 GiB hosts. Operators retain full control
+// through XUI_DB_MAX_OPEN_CONNS and XUI_DB_MAX_IDLE_CONNS.
+func defaultDBPoolSettings(kind string) (maxOpen, maxIdle int, maxIdleTime time.Duration) {
+	switch kind {
+	case "postgres":
+		return 25, 8, 5 * time.Minute
+	default:
+		return 8, 4, 30 * time.Minute
+	}
 }
 
 func envInt(key string, def int) int {
