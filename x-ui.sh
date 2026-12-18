@@ -1447,8 +1447,8 @@ update_all_geofiles() {
     # "All" update therefore preserves a consistent previous rule-data set.
     download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geoip.dat" "${staging_dir}/geoip.dat" "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0" && \
     download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat" "${staging_dir}/geosite.dat" "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784" && \
-    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geoip.dat" "${staging_dir}/geoip_IR.dat" "3576c9fcc8a87648db3a5696a720eb2ac0bb1ed7dd30d21f1b9e0859d29505eb" && \
-    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geosite.dat" "${staging_dir}/geosite_IR.dat" "f0d739d7c4f533aadb1348696523ab3ad04de802654a59ac4839bcf145db5b00" && \
+    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612181046/geoip.dat" "${staging_dir}/geoip_IR.dat" "d955b8ecd3461ad904938b11b4e80b66e88a28ad9469845555cecb105536637d" && \
+    download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612181046/geosite.dat" "${staging_dir}/geosite_IR.dat" "9376772f0ddc4cbbc9dc389d1c651702ce196aba7b4c3078f45d140511f267b5" && \
     download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat" "${staging_dir}/geoip_RU.dat" "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e" && \
     download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geosite.dat" "${staging_dir}/geosite_RU.dat" "f3990c612876f94f79b58a0d08d73643a150909950f923046285fc68429f9ffc" || result=1
 
@@ -1471,8 +1471,8 @@ update_geofiles() {
             download_verified_geofile "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat" "${xui_folder}/bin/geosite.dat" "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784"
             ;;
         "IR")
-            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geoip.dat" "${xui_folder}/bin/geoip_IR.dat" "3576c9fcc8a87648db3a5696a720eb2ac0bb1ed7dd30d21f1b9e0859d29505eb" && \
-            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612081552/geosite.dat" "${xui_folder}/bin/geosite_IR.dat" "f0d739d7c4f533aadb1348696523ab3ad04de802654a59ac4839bcf145db5b00"
+            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612181046/geoip.dat" "${xui_folder}/bin/geoip_IR.dat" "d955b8ecd3461ad904938b11b4e80b66e88a28ad9469845555cecb105536637d" && \
+            download_verified_geofile "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612181046/geosite.dat" "${xui_folder}/bin/geosite_IR.dat" "9376772f0ddc4cbbc9dc389d1c651702ce196aba7b4c3078f45d140511f267b5"
             ;;
         "RU")
             download_verified_geofile "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat" "${xui_folder}/bin/geoip_RU.dat" "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e" && \
