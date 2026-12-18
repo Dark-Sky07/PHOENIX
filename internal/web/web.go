@@ -399,9 +399,10 @@ func (s *Server) startTask(restartXray bool) {
 		}
 	})
 	s.cron.AddJob("@every 30s", job.NewOutboundWatchdogJob())
-	// Smart Direct only records health for existing WireGuard-routed inbounds.
-	// Its service-level cadence is 15 minutes and it never changes routes,
-	// outbounds, WireGuard interfaces or user tunnels.
+	// Smart Direct checks existing WireGuard-routed inbounds every 15 minutes.
+	// It is read-only by default; only an explicit same-location group may move
+	// its running balancer to a country-verified backup. It never changes
+	// WireGuard interfaces or user tunnels.
 	s.cron.AddJob("@every 5m", job.NewDirectAccessJob())
 
 	// check client ips from log file every day

@@ -144,6 +144,9 @@ func persistentModels() []any {
 		&model.PPPClientTrafficCounter{},
 		&model.OpenVPNSessionCounter{},
 		&model.OutboundSubscription{},
+		// Smart Direct fallback groups are opt-in and have no effect until an
+		// operator explicitly activates one for a proven same-location route.
+		&model.DirectAccessFailoverGroup{},
 		&model.Reseller{},
 		&model.ResellerInbound{},
 		&model.ResellerClient{},
