@@ -106,21 +106,19 @@ func (s *SubSingboxService) getOutbounds(inbound *model.Inbound, client model.Cl
 			},
 		}
 	}
+	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, defaultDest, inbound.Port)
 	delete(stream, "externalProxy")
+	delete(stream, edgeAccessSubscriptionFallbackKey)
 
 	result := make([]map[string]any, 0, len(externalProxies))
 	for _, ep := range externalProxies {
-		extPrxy, ok := ep.(map[string]any)
-		if !ok {
+		extPrxy, dest, port, forceTLS, remark, valid := externalProxyEndpoint(ep)
+		if !valid {
 			continue
 		}
-		dest, _ := extPrxy["dest"].(string)
-		port := toInt(extPrxy["port"])
-		remark, _ := extPrxy["remark"].(string)
 
 		newStream := cloneStreamForExternalProxy(stream)
-		forceTls, _ := extPrxy["forceTls"].(string)
-		switch forceTls {
+		switch forceTLS {
 		case "tls":
 			if newStream["security"] != "tls" {
 				newStream["security"] = "tls"
