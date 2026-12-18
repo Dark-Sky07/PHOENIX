@@ -1553,6 +1553,14 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/xray/direct-access/failover-groups/:id/del',
+        summary: 'Compatibility alias for deleting an inactive staged same-location failover group. Active groups must be explicitly deactivated first.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+        ],
+      },
+      {
+        method: 'POST',
         path: '/panel/api/xray/balancerStatus',
         summary: 'Live state of routing balancers in the running core (RoutingService.GetBalancerInfo): current override and the targets the strategy prefers. Returns a map keyed by balancer tag.',
         params: [
