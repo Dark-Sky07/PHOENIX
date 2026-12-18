@@ -14,12 +14,12 @@ import (
 )
 
 const (
-	edgeAccessManagedBy             = "phoenix-edge-access"
-	edgeAccessSubscriptionFallback  = "subscriptionFallback"
-	edgeAccessProfileID             = "edgeAccessId"
-	edgeAccessDefaultClientPort     = 443
-	edgeAccessDefaultProfileRemark  = "Cloudflare edge"
-	edgeAccessDirectFallbackRemark  = "Direct fallback"
+	edgeAccessManagedBy            = "phoenix-edge-access"
+	edgeAccessSubscriptionFallback = "subscriptionFallback"
+	edgeAccessProfileID            = "edgeAccessId"
+	edgeAccessDefaultClientPort    = 443
+	edgeAccessDefaultProfileRemark = "Cloudflare edge"
+	edgeAccessDirectFallbackRemark = "Direct fallback"
 )
 
 // EdgeAccessProfileView is a panel-managed public Edge endpoint. It contains
@@ -234,14 +234,14 @@ func edgeAccessInboundView(inbound model.Inbound) (EdgeAccessInboundView, error)
 		return EdgeAccessInboundView{}, fmt.Errorf("inbound %d stream settings: %w", inbound.Id, err)
 	}
 	view := EdgeAccessInboundView{
-		InboundID: inbound.Id,
+		InboundID:  inbound.Id,
 		InboundTag: inbound.Tag,
-		Remark:    inbound.Remark,
-		Protocol:  string(inbound.Protocol),
-		Port:      inbound.Port,
-		Enabled:   inbound.Enable,
-		Local:     inbound.NodeID == nil,
-		Profiles:  []EdgeAccessProfileView{},
+		Remark:     inbound.Remark,
+		Protocol:   string(inbound.Protocol),
+		Port:       inbound.Port,
+		Enabled:    inbound.Enable,
+		Local:      inbound.NodeID == nil,
+		Profiles:   []EdgeAccessProfileView{},
 	}
 	view.Network, _ = stream["network"].(string)
 	view.Security, _ = stream["security"].(string)
@@ -362,12 +362,12 @@ func normalizeEdgeAccessRemark(raw string) (string, error) {
 
 func newEdgeAccessEntry(profileID, hostname, remark string) map[string]any {
 	return map[string]any{
-		"forceTls":        "tls",
-		"dest":            hostname,
-		"port":            edgeAccessDefaultClientPort,
-		"sni":             hostname,
-		"remark":          remark,
-		"managedBy":       edgeAccessManagedBy,
+		"forceTls":          "tls",
+		"dest":              hostname,
+		"port":              edgeAccessDefaultClientPort,
+		"sni":               hostname,
+		"remark":            remark,
+		"managedBy":         edgeAccessManagedBy,
 		edgeAccessProfileID: profileID,
 	}
 }
