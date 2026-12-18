@@ -332,7 +332,11 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 				}
 			}
 
+			// Subscription-only endpoint alternatives are never handed to the
+			// running Xray inbound. This includes PHOENIX Edge Access's
+			// fallback marker as well as externalProxy itself.
 			delete(stream, "externalProxy")
+			delete(stream, "subscriptionFallback")
 
 			newStream, err := json.MarshalIndent(stream, "", "  ")
 			if err != nil {
