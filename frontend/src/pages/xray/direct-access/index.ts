@@ -1,0 +1,1 @@
+export { DirectAccessTab } from './DirectAccessTab';

@@ -49,5 +49,6 @@ export const keys = {
     root: () => ['xray'] as const,
     config: () => ['xray', 'config'] as const,
     outboundsTraffic: () => ['xray', 'outboundsTraffic'] as const,
+    directAccess: () => ['xray', 'directAccess'] as const,
   },
 } as const;

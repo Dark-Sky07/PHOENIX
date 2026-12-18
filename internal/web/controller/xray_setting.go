@@ -27,6 +27,7 @@ type XraySettingController struct {
 	NordService                 integration.NordService
 	OutboundSubscriptionService service.OutboundSubscriptionService
 	OutboundWatchdogService     service.OutboundWatchdogService
+	DirectAccessService         service.DirectAccessService
 	RuleSetCatalogService       service.RuleSetCatalogService
 }
 
@@ -54,6 +55,12 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/balancerStatus", a.balancerStatus)
 	g.POST("/balancerOverride", a.balancerOverride)
 	g.POST("/routeTest", a.routeTest)
+
+	// Smart Direct automatically discovers existing inbound -> WireGuard
+	// mappings and records bounded, read-only health evidence. It never edits
+	// routes or WireGuard settings.
+	g.GET("/direct-access/status", a.getDirectAccessStatus)
+	g.POST("/direct-access/check", a.checkDirectAccess)
 
 	// Managed remote routing lists. The cache is data-only and can be reviewed
 	// before an administrator adds its entries to an Xray routing rule.
@@ -334,6 +341,22 @@ func (a *XraySettingController) testOutbounds(c *gin.Context) {
 	}
 
 	jsonObj(c, results, nil)
+}
+
+// getDirectAccessStatus returns the non-sensitive, read-only map of local
+// inbounds whose default route uses WireGuard. It deliberately leaves routing,
+// outbounds and all external processes untouched.
+func (a *XraySettingController) getDirectAccessStatus(c *gin.Context) {
+	status, err := a.DirectAccessService.Status()
+	jsonObj(c, status, err)
+}
+
+// checkDirectAccess immediately refreshes the bounded health cache for the
+// already-configured WireGuard egresses. The service uses temporary probe
+// processes only; it never restarts or rewrites the running configuration.
+func (a *XraySettingController) checkDirectAccess(c *gin.Context) {
+	status, err := a.DirectAccessService.CheckNow()
+	jsonObj(c, status, err)
 }
 
 // balancerStatus reports the live state (override + strategy picks) of the
