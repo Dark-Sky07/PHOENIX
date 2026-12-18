@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -325,5 +326,98 @@ func TestDirectAccessAutomaticCandidatesNeverReturnBackupToPrimary(t *testing.T)
 	whenBackupActive := directAccessAutomaticFailoverCandidates(candidates, "primary", "backup-a")
 	if len(whenBackupActive) != 2 || whenBackupActive[0] != "backup-a" || whenBackupActive[1] != "backup-b" {
 		t.Fatalf("backup-active candidates = %#v, want primary excluded", whenBackupActive)
+	}
+}
+
+func TestDirectAccessSuggestionsUseFreshCountryEvidenceWithoutTagInference(t *testing.T) {
+	now := time.Now().UnixMilli()
+	status := &DirectAccessStatus{
+		Locations: []DirectAccessLocation{
+			{
+				InboundTag: "in-operator-label",
+				Label:      "Operator's Germany label",
+				Enabled:    true,
+				Route:      DirectAccessRoute{Kind: "fixed", OutboundTag: "primary-not-a-country-name", UsesWireGuard: true},
+				Health:     &DirectAccessHealth{CheckedAt: now, Success: true, Delay: 30, EgressIP: "198.51.100.1", CountryCode: "DE"},
+			},
+			{
+				InboundTag: "in-existing-group",
+				Label:      "Already staged",
+				Enabled:    true,
+				Route:      DirectAccessRoute{Kind: "fixed", OutboundTag: "primary-not-a-country-name", UsesWireGuard: true},
+				Health:     &DirectAccessHealth{CheckedAt: now, Success: true, EgressIP: "198.51.100.1", CountryCode: "DE"},
+			},
+		},
+		WireGuardEgresses: []DirectAccessEgress{
+			{Tag: "primary-not-a-country-name", Health: &DirectAccessHealth{CheckedAt: now, Success: true, Delay: 30, EgressIP: "198.51.100.1", CountryCode: "DE"}},
+			{Tag: "another-tag", Health: &DirectAccessHealth{CheckedAt: now, Success: true, Delay: 80, EgressIP: "198.51.100.2", CountryCode: "DE"}},
+			{Tag: "fast-but-name-means-nothing", Health: &DirectAccessHealth{CheckedAt: now, Success: true, Delay: 10, EgressIP: "198.51.100.3", CountryCode: "DE"}},
+			{Tag: "wrong-country", Health: &DirectAccessHealth{CheckedAt: now, Success: true, Delay: 1, EgressIP: "198.51.100.4", CountryCode: "US"}},
+		},
+		FailoverGroups: []DirectAccessFailoverGroupView{{InboundTag: "in-existing-group"}},
+	}
+
+	suggestions := buildDirectAccessFailoverSuggestions(status, now)
+	if len(suggestions) != 1 {
+		t.Fatalf("suggestions = %#v, want only the ungrouped fixed route", suggestions)
+	}
+	suggestion := suggestions[0]
+	if suggestion.Location != "Operator's Germany label" || suggestion.CountryCode != "DE" || suggestion.State != "ready" {
+		t.Fatalf("suggestion = %#v", suggestion)
+	}
+	if suggestion.EligibleBackupCount != 2 || len(suggestion.Candidates) != 2 || suggestion.Candidates[0].OutboundTag != "fast-but-name-means-nothing" || suggestion.Candidates[1].OutboundTag != "another-tag" {
+		t.Fatalf("candidates = %#v, want same-country candidates ordered by delay", suggestion.Candidates)
+	}
+}
+
+func TestDirectAccessSuggestionsCapOnlyTheStagedBackupList(t *testing.T) {
+	now := time.Now().UnixMilli()
+	egresses := []DirectAccessEgress{{Tag: "primary", Health: &DirectAccessHealth{CheckedAt: now, Success: true, EgressIP: "198.51.100.1", CountryCode: "DE"}}}
+	for i := 0; i < directAccessFailoverMaxBackups+1; i++ {
+		egresses = append(egresses, DirectAccessEgress{Tag: fmt.Sprintf("backup-%d", i), Health: &DirectAccessHealth{CheckedAt: now, Success: true, Delay: int64(i + 1), EgressIP: fmt.Sprintf("198.51.100.%d", i+2), CountryCode: "DE"}})
+	}
+	suggestions := buildDirectAccessFailoverSuggestions(&DirectAccessStatus{
+		Locations: []DirectAccessLocation{{
+			InboundTag: "in-de",
+			Label:      "Operator location",
+			Enabled:    true,
+			Route:      DirectAccessRoute{Kind: "fixed", OutboundTag: "primary", UsesWireGuard: true},
+			Health:     egresses[0].Health,
+		}},
+		WireGuardEgresses: egresses,
+	}, now)
+	if len(suggestions) != 1 || suggestions[0].EligibleBackupCount != directAccessFailoverMaxBackups+1 || len(suggestions[0].Candidates) != directAccessFailoverMaxBackups {
+		t.Fatalf("capped suggestions = %#v", suggestions)
+	}
+}
+
+func TestDirectAccessManualEvidenceRefreshIncludesUnusedWireGuardEgresses(t *testing.T) {
+	template := directAccessTemplate{Outbounds: []map[string]any{
+		{"tag": "mapped", "protocol": "wireguard"},
+		{"tag": "unused-backup", "protocol": "wireguard"},
+		{"tag": "direct", "protocol": "freedom"},
+		{"tag": "mapped", "protocol": "wireguard"},
+	}}
+	tags := directAccessConfiguredWireGuardTags(template)
+	if len(tags) != 2 || tags[0] != "mapped" || tags[1] != "unused-backup" {
+		t.Fatalf("manual tags = %#v", tags)
+	}
+}
+
+func TestDirectAccessSuggestionsRequireFreshPrimaryEvidence(t *testing.T) {
+	now := time.Now().UnixMilli()
+	status := &DirectAccessStatus{
+		Locations: []DirectAccessLocation{{
+			InboundTag: "in-de",
+			Label:      "Operator location",
+			Enabled:    true,
+			Route:      DirectAccessRoute{Kind: "fixed", OutboundTag: "primary", UsesWireGuard: true},
+			Health:     &DirectAccessHealth{CheckedAt: now - int64(directAccessSuggestionEvidenceMaxAge/time.Millisecond) - 1, Success: true, EgressIP: "198.51.100.1", CountryCode: "DE"},
+		}},
+		WireGuardEgresses: []DirectAccessEgress{{Tag: "backup", Health: &DirectAccessHealth{CheckedAt: now, Success: true, EgressIP: "198.51.100.2", CountryCode: "DE"}}},
+	}
+	suggestions := buildDirectAccessFailoverSuggestions(status, now)
+	if len(suggestions) != 1 || suggestions[0].State != "needs-primary-evidence" || len(suggestions[0].Candidates) != 0 {
+		t.Fatalf("stale suggestion = %#v", suggestions)
 	}
 }

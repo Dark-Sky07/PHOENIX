@@ -1509,7 +1509,12 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/xray/direct-access/check',
-        summary: 'Run a bounded health probe through each currently selected WireGuard egress and return the Smart Direct status. Uses temporary Xray probes only; it does not rewrite routes, restart Xray, change WireGuard settings, or move users between locations.',
+        summary: 'Run a bounded health probe through every configured WireGuard egress and return the Smart Direct status. Guided setup uses this fresh evidence to find same-country backups. Uses temporary Xray probes only; it does not rewrite routes, restart Xray, change WireGuard settings, or move users between locations.',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/xray/direct-access/failover-suggestions',
+        summary: 'Read-only guided setup suggestions for enabled local inbounds with a fixed WireGuard route and no existing failover group. Uses only the inbound’s existing operator-owned label plus fresh cached health evidence: successful egress IP and matching observed country. Never infers a country from a tag, creates a group, changes traffic, routes, Xray, WireGuard, firewall, or kariz. A separate recent-auth POST is still required to stage any suggestion, and activation remains a separate proof-gated operation.',
       },
       {
         method: 'GET',
