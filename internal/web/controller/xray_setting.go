@@ -28,6 +28,7 @@ type XraySettingController struct {
 	OutboundSubscriptionService service.OutboundSubscriptionService
 	OutboundWatchdogService     service.OutboundWatchdogService
 	DirectAccessService         service.DirectAccessService
+	EdgeAccessService           service.EdgeAccessService
 	RuleSetCatalogService       service.RuleSetCatalogService
 }
 
@@ -73,6 +74,14 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.GET("/direct-access/failover-groups/:id/events", a.listDirectAccessFailoverEvents)
 	g.DELETE("/direct-access/failover-groups/:id", a.deleteDirectAccessFailoverGroup)
 	g.POST("/direct-access/failover-groups/:id/del", a.deleteDirectAccessFailoverGroup)
+
+	// Edge Access stages Cloudflare-fronted subscription alternatives for
+	// compatible TLS WebSocket/gRPC inbounds. It never accepts or stores a
+	// Cloudflare credential and does not change running Xray listeners.
+	g.GET("/edge-access/status", a.getEdgeAccessStatus)
+	g.POST("/edge-access/profiles", a.stageEdgeAccessProfile)
+	g.DELETE("/edge-access/inbounds/:inboundId/profiles/:profileId", a.deleteEdgeAccessProfile)
+	g.POST("/edge-access/inbounds/:inboundId/profiles/:profileId/del", a.deleteEdgeAccessProfile)
 
 	// Managed remote routing lists. The cache is data-only and can be reviewed
 	// before an administrator adds its entries to an Xray routing rule.
@@ -361,6 +370,44 @@ func (a *XraySettingController) testOutbounds(c *gin.Context) {
 func (a *XraySettingController) getDirectAccessStatus(c *gin.Context) {
 	status, err := a.DirectAccessService.Status()
 	jsonObj(c, status, err)
+}
+
+// getEdgeAccessStatus provides a transparent compatibility report. It does
+// not probe Cloudflare, mutate DNS, or expose any credential.
+func (a *XraySettingController) getEdgeAccessStatus(c *gin.Context) {
+	status, err := a.EdgeAccessService.Status()
+	jsonObj(c, status, err)
+}
+
+// stageEdgeAccessProfile adds a Cloudflare hostname as an alternate
+// subscription endpoint. Recent interactive superadmin authentication is
+// required because it changes client-visible connection metadata.
+func (a *XraySettingController) stageEdgeAccessProfile(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	var input service.EdgeAccessStageInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		jsonMsg(c, "invalid Cloudflare edge profile", err)
+		return
+	}
+	view, err := a.EdgeAccessService.Stage(input)
+	jsonObj(c, view, err)
+}
+
+// deleteEdgeAccessProfile removes only the selected PHOENIX-managed
+// subscription alternative; it cannot delete a manually-created proxy entry.
+func (a *XraySettingController) deleteEdgeAccessProfile(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	inboundID, err := strconv.Atoi(c.Param("inboundId"))
+	if err != nil {
+		jsonMsg(c, "invalid inbound id", err)
+		return
+	}
+	view, err := a.EdgeAccessService.Delete(inboundID, c.Param("profileId"))
+	jsonObj(c, view, err)
 }
 
 // checkDirectAccess immediately refreshes the bounded health cache for the

@@ -618,6 +618,9 @@ func mergeStreamFromMaster(childStream, masterStream string) string {
 	if v, ok := mst["externalProxy"]; ok {
 		stream["externalProxy"] = v
 	}
+	if v, ok := mst[edgeAccessSubscriptionFallbackKey]; ok {
+		stream[edgeAccessSubscriptionFallbackKey] = v
+	}
 	out, err := json.MarshalIndent(stream, "", "  ")
 	if err != nil {
 		return childStream
@@ -856,6 +859,7 @@ func (s *SubService) genVmessLink(inbound *model.Inbound, email string) string {
 	obj["scy"] = clients[clientIndex].Security
 
 	externalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
 
 	if len(externalProxies) > 0 {
 		return s.buildVmessExternalProxyLinks(externalProxies, obj, inbound, email)
@@ -926,6 +930,7 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 	}
 
 	externalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
 
 	if len(externalProxies) > 0 {
 		return s.buildExternalProxyURLLinks(
@@ -936,7 +941,8 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 				return fmt.Sprintf("vless://%s@%s:%d", uuid, dest, port)
 			},
 			func(ep map[string]any) string {
-				return s.genRemark(inbound, email, ep["remark"].(string))
+				remark, _ := ep["remark"].(string)
+				return s.genRemark(inbound, email, remark)
 			},
 		)
 	}
@@ -977,6 +983,7 @@ func (s *SubService) genTrojanLink(inbound *model.Inbound, email string) string 
 	}
 
 	externalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
 
 	if len(externalProxies) > 0 {
 		return s.buildExternalProxyURLLinks(
@@ -987,7 +994,8 @@ func (s *SubService) genTrojanLink(inbound *model.Inbound, email string) string 
 				return fmt.Sprintf("trojan://%s@%s:%d", password, dest, port)
 			},
 			func(ep map[string]any) string {
-				return s.genRemark(inbound, email, ep["remark"].(string))
+				remark, _ := ep["remark"].(string)
+				return s.genRemark(inbound, email, remark)
 			},
 		)
 	}
@@ -1052,7 +1060,8 @@ func (s *SubService) genShadowsocksLink(inbound *model.Inbound, email string) st
 				return fmt.Sprintf("ss://%s@%s:%d", base64.RawURLEncoding.EncodeToString([]byte(encPart)), dest, port)
 			},
 			func(ep map[string]any) string {
-				return s.genRemark(inbound, email, ep["remark"].(string))
+				remark, _ := ep["remark"].(string)
+				return s.genRemark(inbound, email, remark)
 			},
 		)
 	}
@@ -1549,9 +1558,22 @@ func cloneVmessShareObj(baseObj map[string]any, newSecurity string) map[string]a
 	return newObj
 }
 
+func externalProxyClearsTLSHints(ep map[string]any) bool {
+	managedBy, _ := ep[edgeAccessManagedByKey].(string)
+	return managedBy == edgeAccessManagedByValue
+}
+
 func applyExternalProxyTLSObj(ep map[string]any, obj map[string]any, security string) {
 	if security != "tls" {
 		return
+	}
+	// An Edge endpoint presents Cloudflare's certificate, not the origin's.
+	// Do not carry certificate pins or origin-specific client hints onto that
+	// profile; the direct fallback keeps the original metadata intact.
+	if externalProxyClearsTLSHints(ep) {
+		for _, key := range []string{"sni", "fp", "alpn", "pcs", "ech"} {
+			delete(obj, key)
+		}
 	}
 	if sni, ok := externalProxySNI(ep); ok {
 		obj["sni"] = sni
@@ -1573,6 +1595,11 @@ func applyExternalProxyTLSObj(ep map[string]any, obj map[string]any, security st
 func applyExternalProxyTLSParams(ep map[string]any, params map[string]string, security string) {
 	if security != "tls" {
 		return
+	}
+	if externalProxyClearsTLSHints(ep) {
+		for _, key := range []string{"sni", "fp", "alpn", "pcs", "ech"} {
+			delete(params, key)
+		}
 	}
 	if sni, ok := externalProxySNI(ep); ok {
 		params["sni"] = sni
@@ -1637,6 +1664,16 @@ func applyExternalProxyTLSToStream(ep map[string]any, stream map[string]any, sec
 	if tlsSettings == nil {
 		tlsSettings = map[string]any{}
 		stream["tlsSettings"] = tlsSettings
+	}
+	if externalProxyClearsTLSHints(ep) {
+		delete(tlsSettings, "serverName")
+		delete(tlsSettings, "alpn")
+		settings, _ := tlsSettings["settings"].(map[string]any)
+		if settings != nil {
+			delete(settings, "fingerprint")
+			delete(settings, "pinnedPeerCertSha256")
+			delete(settings, "echConfigList")
+		}
 	}
 	if sni, ok := externalProxySNI(ep); ok {
 		tlsSettings["serverName"] = sni
@@ -1776,29 +1813,52 @@ func joinAnyStrings(items []any) string {
 }
 
 func (s *SubService) buildVmessExternalProxyLinks(externalProxies []any, baseObj map[string]any, inbound *model.Inbound, email string) string {
-	var links strings.Builder
-	for index, externalProxy := range externalProxies {
-		ep, _ := externalProxy.(map[string]any)
-		newSecurity, _ := ep["forceTls"].(string)
-		securityToApply := baseObj["tls"].(string)
+	links := make([]string, 0, len(externalProxies))
+	baseSecurity, _ := baseObj["tls"].(string)
+	for _, externalProxy := range externalProxies {
+		ep, dest, port, newSecurity, remark, ok := externalProxyEndpoint(externalProxy)
+		if !ok {
+			continue
+		}
+		securityToApply := baseSecurity
 		if newSecurity != "same" {
 			securityToApply = newSecurity
 		}
 		newObj := cloneVmessShareObj(baseObj, newSecurity)
-		newObj["ps"] = s.genRemark(inbound, email, ep["remark"].(string))
-		newObj["add"] = ep["dest"].(string)
-		newObj["port"] = int(ep["port"].(float64))
+		newObj["ps"] = s.genRemark(inbound, email, remark)
+		newObj["add"] = dest
+		newObj["port"] = port
 
 		if newSecurity != "same" {
 			newObj["tls"] = newSecurity
 		}
 		applyExternalProxyTLSObj(ep, newObj, securityToApply)
-		if index > 0 {
-			links.WriteString("\n")
-		}
-		links.WriteString(buildVmessLink(newObj))
+		links = append(links, buildVmessLink(newObj))
 	}
-	return links.String()
+	return strings.Join(links, "\n")
+}
+
+// externalProxyEndpoint validates the small shape shared by all subscription
+// emitters. Stream settings are mutable panel data and may predate the form
+// schema, so malformed entries must be skipped instead of panicking while a
+// subscriber refreshes their profile.
+func externalProxyEndpoint(raw any) (map[string]any, string, int, string, string, bool) {
+	ep, ok := raw.(map[string]any)
+	if !ok || ep == nil {
+		return nil, "", 0, "", "", false
+	}
+	dest, _ := ep["dest"].(string)
+	dest = strings.TrimSpace(dest)
+	port := toInt(ep["port"])
+	forceTLS, _ := ep["forceTls"].(string)
+	if forceTLS == "" {
+		forceTLS = "same"
+	}
+	if dest == "" || port < 1 || port > 65535 || (forceTLS != "same" && forceTLS != "tls" && forceTLS != "none") {
+		return nil, "", 0, "", "", false
+	}
+	remark, _ := ep["remark"].(string)
+	return ep, dest, port, forceTLS, remark, true
 }
 
 // buildLinkWithParams appends ?query and #fragment to a pre-built
@@ -1864,10 +1924,10 @@ func (s *SubService) buildExternalProxyURLLinks(
 ) string {
 	links := make([]string, 0, len(externalProxies))
 	for _, externalProxy := range externalProxies {
-		ep, _ := externalProxy.(map[string]any)
-		newSecurity, _ := ep["forceTls"].(string)
-		dest, _ := ep["dest"].(string)
-		port := int(ep["port"].(float64))
+		ep, dest, port, newSecurity, _, ok := externalProxyEndpoint(externalProxy)
+		if !ok {
+			continue
+		}
 
 		securityToApply := baseSecurity
 		if newSecurity != "same" {

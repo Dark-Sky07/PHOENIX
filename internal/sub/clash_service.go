@@ -150,17 +150,22 @@ func (s *SubClashService) getProxies(inbound *model.Inbound, client model.Client
 			"remark":   "",
 		}}
 	}
+	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, defaultDest, inbound.Port)
 	delete(stream, "externalProxy")
+	delete(stream, edgeAccessSubscriptionFallbackKey)
 
 	proxies := make([]map[string]any, 0, len(externalProxies))
 	for _, ep := range externalProxies {
-		extPrxy := ep.(map[string]any)
+		extPrxy, dest, port, forceTLS, remark, valid := externalProxyEndpoint(ep)
+		if !valid {
+			continue
+		}
 		workingInbound := *inbound
-		workingInbound.Listen = extPrxy["dest"].(string)
-		workingInbound.Port = int(extPrxy["port"].(float64))
+		workingInbound.Listen = dest
+		workingInbound.Port = port
 		workingStream := cloneStreamForExternalProxy(stream)
 
-		switch extPrxy["forceTls"].(string) {
+		switch forceTLS {
 		case "tls":
 			if workingStream["security"] != "tls" {
 				workingStream["security"] = "tls"
@@ -186,7 +191,7 @@ func (s *SubClashService) getProxies(inbound *model.Inbound, client model.Client
 			}
 			proxy = s.buildTuicProxy(s.SubService, &workingInbound, client, epOverride)
 		} else {
-			proxy = s.buildProxy(&workingInbound, client, workingStream, extPrxy["remark"].(string))
+			proxy = s.buildProxy(&workingInbound, client, workingStream, remark)
 		}
 		if len(proxy) > 0 {
 			proxies = append(proxies, proxy)
