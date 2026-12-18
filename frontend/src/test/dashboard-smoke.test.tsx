@@ -451,7 +451,7 @@ describe('smoke: redesigned pages', () => {
     const { default: XrayPage } = await import('@/pages/xray/XrayPage');
     const { container } = wrap(<XrayPage />);
     await waitFor(() => expect(container.querySelector('.xray-card')).toBeTruthy());
-    expect(container.querySelectorAll('.phoenix-subnav-item').length).toBe(6);
+    expect(container.querySelectorAll('.phoenix-subnav-item').length).toBe(7);
     const realErrors = errors.filter(isRealError);
     expect(realErrors, JSON.stringify(realErrors.map((a) => String(a[0]).slice(0, 300)))).toEqual([]);
   });

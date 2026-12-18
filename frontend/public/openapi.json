@@ -12262,6 +12262,66 @@
         }
       }
     },
+    "/panel/api/xray/direct-access/status": {
+      "get": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Read-only Smart Direct status for local inbounds with a default WireGuard egress route. Returns location labels, inbound/outbound tags and cached health only; it never returns WireGuard keys or raw outbound settings and never changes routing.",
+        "operationId": "get_panel_api_xray_direct_access_status",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/direct-access/check": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Run a bounded health probe through each currently selected WireGuard egress and return the Smart Direct status. Uses temporary Xray probes only; it does not rewrite routes, restart Xray, change WireGuard settings, or move users between locations.",
+        "operationId": "post_panel_api_xray_direct_access_check",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/xray/balancerStatus": {
       "post": {
         "tags": [
