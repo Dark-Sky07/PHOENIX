@@ -141,14 +141,20 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 		}
 	}
 
+	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, defaultDest, inbound.Port)
 	delete(stream, "externalProxy")
+	delete(stream, edgeAccessSubscriptionFallbackKey)
 
 	for _, ep := range externalProxies {
-		extPrxy := ep.(map[string]any)
-		inbound.Listen = extPrxy["dest"].(string)
-		inbound.Port = int(extPrxy["port"].(float64))
+		extPrxy, dest, port, forceTLS, remark, valid := externalProxyEndpoint(ep)
+		if !valid {
+			continue
+		}
+		workingInbound := *inbound
+		workingInbound.Listen = dest
+		workingInbound.Port = port
 		newStream := cloneStreamForExternalProxy(stream)
-		switch extPrxy["forceTls"].(string) {
+		switch forceTLS {
 		case "tls":
 			if newStream["security"] != "tls" {
 				newStream["security"] = "tls"
@@ -170,15 +176,15 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 
 		switch inbound.Protocol {
 		case "vmess":
-			newOutbounds = append(newOutbounds, s.genVnext(inbound, streamSettings, client))
+			newOutbounds = append(newOutbounds, s.genVnext(&workingInbound, streamSettings, client))
 		case "vless":
-			newOutbounds = append(newOutbounds, s.genVless(inbound, streamSettings, client))
+			newOutbounds = append(newOutbounds, s.genVless(&workingInbound, streamSettings, client))
 		case "trojan", "shadowsocks":
-			newOutbounds = append(newOutbounds, s.genServer(inbound, streamSettings, client))
+			newOutbounds = append(newOutbounds, s.genServer(&workingInbound, streamSettings, client))
 		case "hysteria":
-			newOutbounds = append(newOutbounds, s.genHy(inbound, newStream, client))
+			newOutbounds = append(newOutbounds, s.genHy(&workingInbound, newStream, client))
 		case "masque":
-			newOutbounds = append(newOutbounds, s.genMasque(inbound, newStream, client))
+			newOutbounds = append(newOutbounds, s.genMasque(&workingInbound, newStream, client))
 		case "amneziawg", "tuic":
 			continue
 		}
@@ -188,7 +194,7 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 		maps.Copy(newConfigJson, s.configJson)
 
 		newConfigJson["outbounds"] = newOutbounds
-		newConfigJson["remarks"] = s.SubService.genRemark(inbound, client.Email, extPrxy["remark"].(string))
+		newConfigJson["remarks"] = s.SubService.genRemark(&workingInbound, client.Email, remark)
 
 		newConfig, _ := json.MarshalIndent(newConfigJson, "", "  ")
 		newJsonArray = append(newJsonArray, newConfig)

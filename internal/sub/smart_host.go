@@ -73,6 +73,54 @@ func applySmartHostTemplates(val string, inbound *model.Inbound, email string, s
 	return replacer.Replace(val)
 }
 
+const (
+	edgeAccessManagedByKey            = "managedBy"
+	edgeAccessManagedByValue          = "phoenix-edge-access"
+	edgeAccessSubscriptionFallbackKey = "subscriptionFallback"
+	edgeAccessDirectFallbackRemark    = "Direct fallback"
+)
+
+// withSubscriptionDirectFallback preserves the normal direct profile when a
+// PHOENIX-managed Cloudflare Edge Access entry is present. externalProxy has
+// historically meant "replace the advertised endpoint"; Edge Access is
+// deliberately different because a filtered edge hostname must never remove a
+// working direct path. Manual externalProxy entries keep their existing
+// replace-only behavior.
+func withSubscriptionDirectFallback(stream map[string]any, rawList []any, dest string, port int) []any {
+	enabled, _ := stream[edgeAccessSubscriptionFallbackKey].(bool)
+	if !enabled || dest == "" || port < 1 || port > 65535 {
+		return rawList
+	}
+	hasManagedEdge := false
+	for _, item := range rawList {
+		ep, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		managedBy, _ := ep[edgeAccessManagedByKey].(string)
+		if managedBy == edgeAccessManagedByValue {
+			hasManagedEdge = true
+			break
+		}
+	}
+	if !hasManagedEdge {
+		return rawList
+	}
+	fallback := map[string]any{
+		"forceTls": "same",
+		"dest":     dest,
+		"port":     float64(port),
+		"remark":   edgeAccessDirectFallbackRemark,
+	}
+	// Keep the Cloudflare route first: most clients select the first profile
+	// after a subscription refresh. The direct entry remains adjacent as a
+	// labelled fallback rather than displacing the Edge option.
+	out := make([]any, 0, len(rawList)+1)
+	out = append(out, rawList...)
+	out = append(out, fallback)
+	return out
+}
+
 func resolveSmartExternalProxyList(rawList []any, inbound *model.Inbound, email string) []any {
 	if len(rawList) == 0 {
 		return rawList

@@ -1,0 +1,1 @@
+export { EdgeAccessTab } from './EdgeAccessTab';
