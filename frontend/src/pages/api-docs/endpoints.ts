@@ -1601,6 +1601,40 @@ export const sections: readonly Section[] = [
         ],
       },
       {
+        method: 'GET',
+        path: '/panel/api/xray/edge-access/status',
+        summary: 'List local inbounds and classify their Cloudflare Edge Access compatibility without probing Cloudflare, changing DNS, exposing credentials, or changing Xray. Only enabled local VLESS, VMess, and Trojan WS/gRPC TLS inbounds on port 443 with an origin certificate can be staged. Reality, raw TCP, UDP, remote-node, disabled, and certificate-less inbounds remain direct-only.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/edge-access/profiles',
+        summary: 'Stage a Cloudflare-proxied hostname as an additional subscription endpoint for one compatible inbound. Requires an interactive recently reauthenticated superadmin session. It neither accepts Cloudflare credentials nor edits DNS, firewall, running Xray listeners, or a Cloudflare Tunnel. Subscription emitters retain an explicitly labelled direct fallback.',
+        params: [
+          { name: 'inboundId', in: 'body (json)', type: 'integer', desc: 'Compatible local inbound ID (required).' },
+          { name: 'hostname', in: 'body (json)', type: 'string', desc: 'Public proxied hostname under a controlled Cloudflare zone (required; hostname only, not URL or IP).' },
+          { name: 'remark', in: 'body (json)', type: 'string', desc: 'Optional client-visible subscription label, up to 96 characters. Defaults to “Cloudflare edge”.' },
+        ],
+        body: '{"inboundId":1,"hostname":"edge.example.com","remark":"Cloudflare edge"}',
+      },
+      {
+        method: 'DELETE',
+        path: '/panel/api/xray/edge-access/inbounds/:inboundId/profiles/:profileId',
+        summary: 'Remove one PHOENIX-managed Cloudflare Edge subscription alternative. Manual externalProxy entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.',
+        params: [
+          { name: 'inboundId', in: 'path', type: 'integer', desc: 'Inbound ID.' },
+          { name: 'profileId', in: 'path', type: 'string', desc: 'Managed edge profile UUID.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/edge-access/inbounds/:inboundId/profiles/:profileId/del',
+        summary: 'Axios-compatible alias for deleting one PHOENIX-managed Cloudflare Edge subscription alternative. Manual entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.',
+        params: [
+          { name: 'inboundId', in: 'path', type: 'integer', desc: 'Inbound ID.' },
+          { name: 'profileId', in: 'path', type: 'string', desc: 'Managed edge profile UUID.' },
+        ],
+      },
+      {
         method: 'POST',
         path: '/panel/api/xray/balancerStatus',
         summary: 'Live state of routing balancers in the running core (RoutingService.GetBalancerInfo): current override and the targets the strategy prefers. Returns a map keyed by balancer tag.',
