@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Alert, Button, Descriptions, Empty, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
-import { DeleteOutlined, PlusOutlined, PoweroffOutlined, ReloadOutlined, SafetyCertificateOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { Alert, Button, Descriptions, Empty, Input, List, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { ClockCircleOutlined, DeleteOutlined, ExperimentOutlined, HistoryOutlined, PlusOutlined, PoweroffOutlined, ReloadOutlined, RollbackOutlined, SafetyCertificateOutlined, ThunderboltOutlined } from '@ant-design/icons';
 
 import { keys } from '@/api/queryKeys';
 import { HttpUtil } from '@/utils';
@@ -52,9 +52,42 @@ interface DirectAccessFailoverGroup {
   enabled: boolean;
   activeOutboundTag?: string;
   consecutiveFailures: number;
+  cooldownUntil?: number;
+  notifyOnFailover: boolean;
   lastHealthCheckAt?: number;
   lastFailoverAt?: number;
   lastError?: string;
+}
+
+interface DirectAccessFailoverEvent {
+  id: number;
+  failoverGroupId: number;
+  type: string;
+  fromOutboundTag?: string;
+  toOutboundTag?: string;
+  countryCode?: string;
+  reason?: string;
+  createdAt: number;
+}
+
+interface DirectAccessFailoverDryRunCandidate {
+  outboundTag: string;
+  eligible: boolean;
+  reason?: string;
+  health?: DirectAccessHealth;
+}
+
+interface DirectAccessFailoverDryRun {
+  failoverGroupId: number;
+  location: string;
+  activeOutboundTag: string;
+  simulatedFailedOutbound: string;
+  verifiedCountryCode: string;
+  wouldFailOver: boolean;
+  eligibleBackupOutbound?: string;
+  reason: string;
+  checkedAt: number;
+  candidates: DirectAccessFailoverDryRunCandidate[];
 }
 
 interface DirectAccessStatus {
@@ -85,7 +118,7 @@ async function checkDirectAccess(): Promise<DirectAccessStatus> {
   return msg.obj;
 }
 
-async function createFailoverGroup(input: { location: string; inboundTag: string; backupOutboundTags: string[] }): Promise<DirectAccessFailoverGroup> {
+async function createFailoverGroup(input: { location: string; inboundTag: string; backupOutboundTags: string[]; notifyOnFailover: boolean }): Promise<DirectAccessFailoverGroup> {
   const msg = await HttpUtil.post<DirectAccessFailoverGroup>('/panel/api/xray/direct-access/failover-groups', input, { silent: true });
   if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to stage a same-location backup group');
   return msg.obj;
@@ -101,6 +134,30 @@ async function setFailoverGroupActive(id: number, active: boolean): Promise<Dire
 async function deleteFailoverGroup(id: number): Promise<void> {
   const msg = await HttpUtil.post(`/panel/api/xray/direct-access/failover-groups/${id}/del`, undefined, { silent: true });
   if (!msg.success) throw new Error(msg.msg || 'Unable to delete same-location backup group');
+}
+
+async function dryRunFailoverGroup(id: number): Promise<DirectAccessFailoverDryRun> {
+  const msg = await HttpUtil.post<DirectAccessFailoverDryRun>(`/panel/api/xray/direct-access/failover-groups/${id}/dry-run`, undefined, { silent: true });
+  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to run same-location failover dry-run');
+  return msg.obj;
+}
+
+async function returnFailoverGroupToPrimary(id: number): Promise<DirectAccessFailoverGroup> {
+  const msg = await HttpUtil.post<DirectAccessFailoverGroup>(`/panel/api/xray/direct-access/failover-groups/${id}/return-primary`, undefined, { silent: true });
+  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to return the same-location group to its primary');
+  return msg.obj;
+}
+
+async function setFailoverGroupNotifications(input: { id: number; enabled: boolean }): Promise<DirectAccessFailoverGroup> {
+  const msg = await HttpUtil.post<DirectAccessFailoverGroup>(`/panel/api/xray/direct-access/failover-groups/${input.id}/notifications`, { enabled: input.enabled }, { silent: true });
+  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to update same-location failover notifications');
+  return msg.obj;
+}
+
+async function getFailoverEvents(id: number): Promise<DirectAccessFailoverEvent[]> {
+  const msg = await HttpUtil.get<DirectAccessFailoverEvent[]>(`/panel/api/xray/direct-access/failover-groups/${id}/events`, { limit: 50 }, { silent: true });
+  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to load same-location failover timeline');
+  return msg.obj;
 }
 
 function formatTime(value?: number): string {
@@ -131,6 +188,8 @@ export function DirectAccessTab() {
   const [draftInboundTag, setDraftInboundTag] = useState<string>();
   const [draftLocation, setDraftLocation] = useState('');
   const [draftBackups, setDraftBackups] = useState<string[]>([]);
+  const [draftNotifyOnFailover, setDraftNotifyOnFailover] = useState(false);
+  const [timelineGroupId, setTimelineGroupId] = useState<number>();
   const refreshStatus = () => queryClient.invalidateQueries({ queryKey: keys.xray.directAccess() });
   const createGroupMutation = useMutation({
     mutationFn: createFailoverGroup,
@@ -139,6 +198,7 @@ export function DirectAccessTab() {
       setDraftInboundTag(undefined);
       setDraftLocation('');
       setDraftBackups([]);
+      setDraftNotifyOnFailover(false);
       await refreshStatus();
     },
   });
@@ -154,10 +214,29 @@ export function DirectAccessTab() {
     mutationFn: deleteFailoverGroup,
     onSuccess: refreshStatus,
   });
+  const dryRunMutation = useMutation({
+    mutationFn: dryRunFailoverGroup,
+    onSuccess: refreshStatus,
+  });
+  const returnPrimaryMutation = useMutation({
+    mutationFn: returnFailoverGroupToPrimary,
+    onSuccess: refreshStatus,
+  });
+  const notificationMutation = useMutation({
+    mutationFn: setFailoverGroupNotifications,
+    onSuccess: refreshStatus,
+  });
+  const timelineQuery = useQuery({
+    queryKey: keys.xray.directAccessEvents(timelineGroupId ?? 0),
+    queryFn: () => getFailoverEvents(timelineGroupId as number),
+    enabled: timelineGroupId !== undefined,
+    staleTime: 0,
+  });
 
   const locations = statusQuery.data?.locations ?? [];
   const egresses = statusQuery.data?.wireGuardEgresses ?? [];
   const failoverGroups = statusQuery.data?.failoverGroups ?? [];
+  const timelineGroup = failoverGroups.find((group) => group.id === timelineGroupId);
   const stagedLocationOptions = locations.filter((location) => (
     location.enabled
     && location.route.kind === 'fixed'
@@ -252,16 +331,25 @@ export function DirectAccessTab() {
     {
       title: t('pages.xray.directAccess.failoverStatus', 'Failover status'),
       key: 'status',
-      render: (_: unknown, group: DirectAccessFailoverGroup) => (
-        <Space direction="vertical" size={2}>
-          <Tag color={group.enabled ? 'success' : 'default'}>
-            {group.enabled ? t('pages.xray.directAccess.active', 'Active') : t('pages.xray.directAccess.staged', 'Staged')}
-          </Tag>
-          {group.enabled && <Typography.Text code>{group.activeOutboundTag || '—'}</Typography.Text>}
-          {group.verifiedCountryCode && <Typography.Text type="secondary">{group.verifiedCountryCode}</Typography.Text>}
-          {group.lastError && <Typography.Text type="danger" style={{ fontSize: 12 }}>{group.lastError}</Typography.Text>}
-        </Space>
-      ),
+      render: (_: unknown, group: DirectAccessFailoverGroup) => {
+        const coolingDown = Boolean(group.cooldownUntil && group.cooldownUntil > Date.now());
+        return (
+          <Space direction="vertical" size={2}>
+            <Tag color={group.enabled ? 'success' : 'default'}>
+              {group.enabled ? t('pages.xray.directAccess.active', 'Active') : t('pages.xray.directAccess.staged', 'Staged')}
+            </Tag>
+            {group.enabled && <Typography.Text code>{group.activeOutboundTag || '—'}</Typography.Text>}
+            {group.verifiedCountryCode && <Typography.Text type="secondary">{group.verifiedCountryCode}</Typography.Text>}
+            {coolingDown && (
+              <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                <ClockCircleOutlined /> {t('pages.xray.directAccess.cooldownUntil', 'Cooldown until {{time}}', { time: formatTime(group.cooldownUntil) })}
+              </Typography.Text>
+            )}
+            {group.notifyOnFailover && <Tag color="blue">{t('pages.xray.directAccess.notificationsOn', 'Admin alerts enabled')}</Tag>}
+            {group.lastError && <Typography.Text type="danger" style={{ fontSize: 12 }}>{group.lastError}</Typography.Text>}
+          </Space>
+        );
+      },
     },
     {
       title: t('actions', 'Actions'),
@@ -269,14 +357,34 @@ export function DirectAccessTab() {
       render: (_: unknown, group: DirectAccessFailoverGroup) => (
         <Space wrap>
           {group.enabled ? (
-            <Popconfirm
-              title={t('pages.xray.directAccess.deactivateConfirm', 'Restore the original fixed route for this location?')}
-              onConfirm={() => deactivateGroupMutation.mutate(group.id)}
-            >
-              <Button size="small" icon={<PoweroffOutlined />} loading={deactivateGroupMutation.isPending}>
-                {t('pages.xray.directAccess.deactivate', 'Deactivate')}
+            <>
+              <Button
+                size="small"
+                icon={<ExperimentOutlined />}
+                loading={dryRunMutation.isPending}
+                onClick={() => dryRunMutation.mutate(group.id)}
+              >
+                {t('pages.xray.directAccess.dryRun', 'Test failover')}
               </Button>
-            </Popconfirm>
+              {group.activeOutboundTag && group.activeOutboundTag !== group.primaryOutboundTag && (
+                <Popconfirm
+                  title={t('pages.xray.directAccess.returnPrimaryConfirm', 'Verify the primary again and return this running group to it? This changes only the live balancer and never restarts Xray or kariz.')}
+                  onConfirm={() => returnPrimaryMutation.mutate(group.id)}
+                >
+                  <Button size="small" icon={<RollbackOutlined />} loading={returnPrimaryMutation.isPending}>
+                    {t('pages.xray.directAccess.returnPrimary', 'Return to primary')}
+                  </Button>
+                </Popconfirm>
+              )}
+              <Popconfirm
+                title={t('pages.xray.directAccess.deactivateConfirm', 'Restore the original fixed route for this location?')}
+                onConfirm={() => deactivateGroupMutation.mutate(group.id)}
+              >
+                <Button size="small" icon={<PoweroffOutlined />} loading={deactivateGroupMutation.isPending}>
+                  {t('pages.xray.directAccess.deactivate', 'Deactivate')}
+                </Button>
+              </Popconfirm>
+            </>
           ) : (
             <Popconfirm
               title={t('pages.xray.directAccess.activateConfirm', 'Activate automatic same-location failover? PHOENIX will verify every candidate, then explicitly replace only this fixed route with a reversible managed balancer. Xray hot-applies the change when possible and may require a controlled restart; kariz is never touched.')}
@@ -287,6 +395,21 @@ export function DirectAccessTab() {
               </Button>
             </Popconfirm>
           )}
+          <Space size={4}>
+            <Switch
+              size="small"
+              checked={group.notifyOnFailover}
+              loading={notificationMutation.isPending}
+              aria-label={t('pages.xray.directAccess.notifyOnFailover', 'Notify configured admin channels when this group switches')}
+              onChange={(enabled) => notificationMutation.mutate({ id: group.id, enabled })}
+            />
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t('pages.xray.directAccess.alerts', 'Alerts')}
+            </Typography.Text>
+          </Space>
+          <Button size="small" icon={<HistoryOutlined />} onClick={() => setTimelineGroupId(group.id)}>
+            {t('pages.xray.directAccess.timeline', 'Timeline')}
+          </Button>
           {!group.enabled && (
             <Popconfirm
               title={t('pages.xray.directAccess.deleteConfirm', 'Delete this staged backup group?')}
@@ -300,7 +423,7 @@ export function DirectAccessTab() {
         </Space>
       ),
     },
-  ], [activateGroupMutation, deactivateGroupMutation, deleteGroupMutation, t]);
+  ], [activateGroupMutation, deactivateGroupMutation, deleteGroupMutation, dryRunMutation, notificationMutation, returnPrimaryMutation, t]);
 
   const status = statusQuery.data;
   const automaticMinutes = status ? Math.max(1, Math.round(status.summary.automaticIntervalSec / 60)) : 15;
@@ -361,11 +484,21 @@ export function DirectAccessTab() {
         {checkMutation.isError && (
           <Alert type="error" showIcon message={(checkMutation.error as Error).message} />
         )}
-        {(createGroupMutation.isError || activateGroupMutation.isError || deactivateGroupMutation.isError || deleteGroupMutation.isError) && (
+        {(createGroupMutation.isError || activateGroupMutation.isError || deactivateGroupMutation.isError || deleteGroupMutation.isError || dryRunMutation.isError || notificationMutation.isError || returnPrimaryMutation.isError) && (
           <Alert
             type="error"
             showIcon
-            message={((createGroupMutation.error || activateGroupMutation.error || deactivateGroupMutation.error || deleteGroupMutation.error) as Error | null)?.message || 'Same-location failover action failed'}
+            message={((createGroupMutation.error || activateGroupMutation.error || deactivateGroupMutation.error || deleteGroupMutation.error || dryRunMutation.error || notificationMutation.error || returnPrimaryMutation.error) as Error | null)?.message || 'Same-location failover action failed'}
+          />
+        )}
+        {dryRunMutation.data && (
+          <Alert
+            showIcon
+            type={dryRunMutation.data.wouldFailOver ? 'success' : 'warning'}
+            message={dryRunMutation.data.wouldFailOver
+              ? t('pages.xray.directAccess.dryRunReady', 'Dry-run: {{backup}} is currently eligible', { backup: dryRunMutation.data.eligibleBackupOutbound })
+              : t('pages.xray.directAccess.dryRunBlocked', 'Dry-run: no same-location backup is currently eligible')}
+            description={dryRunMutation.data.reason}
           />
         )}
 
@@ -419,7 +552,12 @@ export function DirectAccessTab() {
           onCancel={() => setCreateModalOpen(false)}
           onOk={() => {
             if (!draftInboundTag) return;
-            createGroupMutation.mutate({ location: draftLocation.trim(), inboundTag: draftInboundTag, backupOutboundTags: draftBackups });
+            createGroupMutation.mutate({
+              location: draftLocation.trim(),
+              inboundTag: draftInboundTag,
+              backupOutboundTags: draftBackups,
+              notifyOnFailover: draftNotifyOnFailover,
+            });
           }}
         >
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
@@ -459,7 +597,50 @@ export function DirectAccessTab() {
               onChange={setDraftBackups}
               options={backupOptions}
             />
+            <Space>
+              <Switch checked={draftNotifyOnFailover} onChange={setDraftNotifyOnFailover} />
+              <Typography.Text>{t('pages.xray.directAccess.notifyOnFailover', 'Notify configured admin channels when this group switches')}</Typography.Text>
+            </Space>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t('pages.xray.directAccess.notifyOnFailoverHint', 'Optional. When enabled, configured Telegram and Discord admin channels receive only the location, route tags, and verified country; no credentials are sent.')}
+            </Typography.Text>
           </Space>
+        </Modal>
+
+        <Modal
+          open={timelineGroupId !== undefined}
+          title={t('pages.xray.directAccess.timelineTitle', 'Failover timeline — {{location}}', { location: timelineGroup?.location || '—' })}
+          footer={<Button onClick={() => setTimelineGroupId(undefined)}>{t('close', 'Close')}</Button>}
+          onCancel={() => setTimelineGroupId(undefined)}
+        >
+          {timelineQuery.isError && <Alert type="error" showIcon message={(timelineQuery.error as Error).message} />}
+          {timelineQuery.isLoading && <Typography.Text type="secondary">{t('pages.xray.directAccess.loadingTimeline', 'Loading timeline…')}</Typography.Text>}
+          {!timelineQuery.isLoading && !timelineQuery.isError && (timelineQuery.data?.length ?? 0) === 0 && (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('pages.xray.directAccess.emptyTimeline', 'No operational events have been recorded yet.')} />
+          )}
+          {!timelineQuery.isLoading && !timelineQuery.isError && (timelineQuery.data?.length ?? 0) > 0 && (
+            <List
+              size="small"
+              dataSource={timelineQuery.data}
+              renderItem={(event) => (
+                <List.Item>
+                  <List.Item.Meta
+                    title={(
+                      <Space wrap size={4}>
+                        <Typography.Text strong>{event.type.replaceAll('-', ' ')}</Typography.Text>
+                        {event.countryCode && <Tag>{event.countryCode}</Tag>}
+                        {event.fromOutboundTag && <Typography.Text code>{event.fromOutboundTag}</Typography.Text>}
+                        {event.toOutboundTag && <Typography.Text type="secondary">→</Typography.Text>}
+                        {event.toOutboundTag && <Typography.Text code>{event.toOutboundTag}</Typography.Text>}
+                      </Space>
+                    )}
+                    description={event.reason || '—'}
+                  />
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>{formatTime(event.createdAt)}</Typography.Text>
+                </List.Item>
+              )}
+            />
+          )}
         </Modal>
 
         <Alert

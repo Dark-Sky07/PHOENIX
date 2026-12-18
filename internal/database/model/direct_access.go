@@ -20,6 +20,8 @@ type DirectAccessFailoverGroup struct {
 	Enabled             bool   `json:"enabled" gorm:"not null;default:false;index"`
 	ActiveOutboundTag   string `json:"activeOutboundTag" gorm:"size:128"`
 	ConsecutiveFailures int    `json:"consecutiveFailures" gorm:"not null;default:0"`
+	CooldownUntil       int64  `json:"cooldownUntil"`
+	NotifyOnFailover    bool   `json:"notifyOnFailover" gorm:"not null;default:false"`
 	LastHealthCheckAt   int64  `json:"lastHealthCheckAt"`
 	LastFailoverAt      int64  `json:"lastFailoverAt"`
 	LastError           string `json:"lastError" gorm:"size:512"`
@@ -28,3 +30,19 @@ type DirectAccessFailoverGroup struct {
 }
 
 func (DirectAccessFailoverGroup) TableName() string { return "direct_access_failover_groups" }
+
+// DirectAccessFailoverEvent is a compact operator timeline for an explicit
+// group. It contains evidence and decisions only; it deliberately omits raw
+// WireGuard configuration, credentials and user traffic.
+type DirectAccessFailoverEvent struct {
+	ID              int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	FailoverGroupID int    `json:"failoverGroupId" gorm:"not null;index"`
+	Type            string `json:"type" gorm:"size:64;not null;index"`
+	FromOutboundTag string `json:"fromOutboundTag" gorm:"size:128"`
+	ToOutboundTag   string `json:"toOutboundTag" gorm:"size:128"`
+	CountryCode     string `json:"countryCode" gorm:"size:8"`
+	Reason          string `json:"reason" gorm:"size:512"`
+	CreatedAt       int64  `json:"createdAt" gorm:"index;autoCreateTime:milli"`
+}
+
+func (DirectAccessFailoverEvent) TableName() string { return "direct_access_failover_events" }

@@ -1524,8 +1524,9 @@ export const sections: readonly Section[] = [
           { name: 'location', in: 'body (json)', type: 'string', desc: 'Operator-confirmed logical location label (required, max 96 characters).' },
           { name: 'inboundTag', in: 'body (json)', type: 'string', desc: 'Local enabled inbound with exactly one fixed WireGuard route (required).' },
           { name: 'backupOutboundTags', in: 'body (json)', type: 'array', desc: 'One to eight distinct existing WireGuard outbound tags (required).' },
+          { name: 'notifyOnFailover', in: 'body (json)', type: 'boolean', desc: 'Optional opt-in delivery to already-configured Telegram/Discord admin channels for actual transitions. No credentials are included.' },
         ],
-        body: '{"location":"Germany","inboundTag":"in-de","backupOutboundTags":["windscribe-de-backup"]}',
+        body: '{"location":"Germany","inboundTag":"in-de","backupOutboundTags":["windscribe-de-backup"],"notifyOnFailover":false}',
       },
       {
         method: 'POST',
@@ -1541,6 +1542,41 @@ export const sections: readonly Section[] = [
         summary: 'Explicitly restore the original fixed primary route and remove the managed balancer. Refuses to overwrite a route that was edited outside Smart Direct. Requires an interactive recently reauthenticated superadmin session.',
         params: [
           { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/direct-access/failover-groups/:id/return-primary',
+        summary: 'Explicitly and safely return an active group to its original primary. Requires an interactive recently reauthenticated superadmin session, a fresh successful primary probe with an egress IP, and the group’s verified country. Changes only the running managed balancer; it does not restart Xray or touch WireGuard/firewall/kariz.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/direct-access/failover-groups/:id/notifications',
+        summary: 'Enable or disable opt-in administrator alerts for one group. Requires an interactive recently reauthenticated superadmin session. It sends no test notification and never changes routes, balancers, Xray, WireGuard, firewall, or kariz.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+          { name: 'enabled', in: 'body (json)', type: 'boolean', desc: 'Whether actual automatic failovers and explicit safe primary returns may notify the already-configured Telegram/Discord admin channels.' },
+        ],
+        body: '{"enabled":true}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/direct-access/failover-groups/:id/dry-run',
+        summary: 'Probe an active group and simulate its original primary being unavailable. Returns the currently eligible same-country backup and per-candidate evidence without changing the running balancer, Xray template, process, WireGuard, firewall, kariz, or persistent group state.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+        ],
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/xray/direct-access/failover-groups/:id/events',
+        summary: 'List the bounded operational timeline for one group: staging, activation, health-evidence conditions, cooldowns, automatic same-location switches, manual primary returns, and deactivation. Never returns WireGuard secrets or raw outbound settings.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Failover group ID.' },
+          { name: 'limit', in: 'query', type: 'number', desc: 'Optional event count, 1–100 (default 50).' },
         ],
       },
       {
