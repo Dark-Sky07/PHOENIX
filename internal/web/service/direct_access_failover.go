@@ -27,6 +27,9 @@ type DirectAccessFailoverGroupInput struct {
 	Location           string   `json:"location"`
 	InboundTag         string   `json:"inboundTag"`
 	BackupOutboundTags []string `json:"backupOutboundTags"`
+	// NotifyOnFailover is opt-in. When enabled, automatic transitions and
+	// explicit safe returns use already-configured administrator channels.
+	NotifyOnFailover bool `json:"notifyOnFailover"`
 }
 
 // DirectAccessFailoverGroupView is safe to return to the browser: it exposes
@@ -43,6 +46,8 @@ type DirectAccessFailoverGroupView struct {
 	Enabled             bool     `json:"enabled"`
 	ActiveOutboundTag   string   `json:"activeOutboundTag,omitempty"`
 	ConsecutiveFailures int      `json:"consecutiveFailures"`
+	CooldownUntil       int64    `json:"cooldownUntil,omitempty"`
+	NotifyOnFailover    bool     `json:"notifyOnFailover"`
 	LastHealthCheckAt   int64    `json:"lastHealthCheckAt,omitempty"`
 	LastFailoverAt      int64    `json:"lastFailoverAt,omitempty"`
 	LastError           string   `json:"lastError,omitempty"`
@@ -66,6 +71,8 @@ func directAccessFailoverGroupView(row model.DirectAccessFailoverGroup) (DirectA
 		Enabled:             row.Enabled,
 		ActiveOutboundTag:   row.ActiveOutboundTag,
 		ConsecutiveFailures: row.ConsecutiveFailures,
+		CooldownUntil:       row.CooldownUntil,
+		NotifyOnFailover:    row.NotifyOnFailover,
 		LastHealthCheckAt:   row.LastHealthCheckAt,
 		LastFailoverAt:      row.LastFailoverAt,
 		LastError:           row.LastError,
@@ -190,10 +197,12 @@ func (s *DirectAccessService) CreateFailoverGroup(in DirectAccessFailoverGroupIn
 		PrimaryOutboundTag: primary,
 		BackupOutboundTags: string(encodedBackups),
 		BalancerTag:        directAccessFailoverBalancerTag(inboundTag),
+		NotifyOnFailover:   in.NotifyOnFailover,
 	}
 	if err := database.GetDB().Create(&row).Error; err != nil {
 		return nil, err
 	}
+	s.recordDirectAccessFailoverEvent(row, "staged", "", row.PrimaryOutboundTag, "", "explicit backup group staged; no route was changed")
 	view, err := directAccessFailoverGroupView(row)
 	if err != nil {
 		return nil, err
@@ -349,6 +358,7 @@ func (s *DirectAccessService) ActivateFailoverGroup(id int) (*DirectAccessFailov
 	group.ConsecutiveFailures = 0
 	group.LastHealthCheckAt = now
 	group.LastError = ""
+	s.recordDirectAccessFailoverEvent(group, "activated", group.PrimaryOutboundTag, group.PrimaryOutboundTag, country, "explicitly activated after every selected egress proved the same country")
 	s.recordDirectAccessFailoverAudit("ACTIVATE_DIRECT_ACCESS_FAILOVER", group, group.PrimaryOutboundTag, group.PrimaryOutboundTag)
 	view, err := directAccessFailoverGroupView(group)
 	if err != nil {
@@ -393,6 +403,7 @@ func (s *DirectAccessService) DeactivateFailoverGroup(id int) (*DirectAccessFail
 		"enabled":              false,
 		"active_outbound_tag":  group.PrimaryOutboundTag,
 		"consecutive_failures": 0,
+		"cooldown_until":       0,
 		"last_error":           "",
 	}
 	if err := database.GetDB().Model(&model.DirectAccessFailoverGroup{}).Where("id = ?", group.ID).Updates(updates).Error; err != nil {
@@ -403,7 +414,9 @@ func (s *DirectAccessService) DeactivateFailoverGroup(id int) (*DirectAccessFail
 	group.Enabled = false
 	group.ActiveOutboundTag = group.PrimaryOutboundTag
 	group.ConsecutiveFailures = 0
+	group.CooldownUntil = 0
 	group.LastError = ""
+	s.recordDirectAccessFailoverEvent(group, "deactivated", oldActive, group.PrimaryOutboundTag, group.VerifiedCountryCode, "explicitly restored the fixed primary route")
 	s.recordDirectAccessFailoverAudit("DEACTIVATE_DIRECT_ACCESS_FAILOVER", group, oldActive, group.PrimaryOutboundTag)
 	view, err := directAccessFailoverGroupView(group)
 	if err != nil {
@@ -423,7 +436,11 @@ func (s *DirectAccessService) DeleteFailoverGroup(id int) error {
 	if group.Enabled {
 		return fmt.Errorf("deactivate this same-location failover group before deleting it")
 	}
-	return database.GetDB().Delete(&model.DirectAccessFailoverGroup{}, group.ID).Error
+	db := database.GetDB()
+	if err := db.Where("failover_group_id = ?", group.ID).Delete(&model.DirectAccessFailoverEvent{}).Error; err != nil {
+		return err
+	}
+	return db.Delete(&model.DirectAccessFailoverGroup{}, group.ID).Error
 }
 
 func directAccessFailoverGroupByID(id int) (model.DirectAccessFailoverGroup, error) {
@@ -508,25 +525,31 @@ func (s *DirectAccessService) reconcileDirectAccessFailovers(template directAcce
 		if !group.Enabled {
 			continue
 		}
+		active := strings.TrimSpace(group.ActiveOutboundTag)
 		if err := validateActiveDirectAccessFailover(template, group); err != nil {
+			s.recordDirectAccessFailoverCondition(group, "configuration-error", active, "", err.Error())
 			s.setDirectAccessFailoverError(group.ID, err.Error())
 			continue
 		}
 		candidates, err := directAccessFailoverCandidates(group)
 		if err != nil {
+			s.recordDirectAccessFailoverCondition(group, "configuration-error", active, "", err.Error())
 			s.setDirectAccessFailoverError(group.ID, err.Error())
 			continue
 		}
-		active := strings.TrimSpace(group.ActiveOutboundTag)
 		activeHealth, known := health[active]
 		now := time.Now().UnixMilli()
 		if !known {
-			s.setDirectAccessFailoverHealthCheck(group.ID, now, group.ConsecutiveFailures, "active egress has no current health result")
+			const reason = "active egress has no current health result"
+			s.recordDirectAccessFailoverCondition(group, "health-evidence-missing", active, "", reason)
+			s.setDirectAccessFailoverHealthCheck(group.ID, now, group.ConsecutiveFailures, reason)
 			continue
 		}
 		if activeHealth.Success {
 			if strings.TrimSpace(activeHealth.EgressIP) == "" || strings.ToUpper(strings.TrimSpace(activeHealth.CountryCode)) != strings.ToUpper(strings.TrimSpace(group.VerifiedCountryCode)) {
-				s.setDirectAccessFailoverHealthCheck(group.ID, now, group.ConsecutiveFailures, "active egress no longer has current verified location evidence")
+				const reason = "active egress no longer has current verified location evidence"
+				s.recordDirectAccessFailoverCondition(group, "location-evidence-lost", active, "", reason)
+				s.setDirectAccessFailoverHealthCheck(group.ID, now, group.ConsecutiveFailures, reason)
 				continue
 			}
 			s.setDirectAccessFailoverHealthCheck(group.ID, now, 0, "")
@@ -534,31 +557,80 @@ func (s *DirectAccessService) reconcileDirectAccessFailovers(template directAcce
 		}
 
 		failures := group.ConsecutiveFailures + 1
+		failureReason := nonEmpty(strings.TrimSpace(activeHealth.Error), "active egress health check failed")
 		if failures < directAccessFailoverThreshold {
-			s.setDirectAccessFailoverHealthCheck(group.ID, now, failures, activeHealth.Error)
+			reason := fmt.Sprintf("health check failure %d of %d: %s", failures, directAccessFailoverThreshold, failureReason)
+			s.recordDirectAccessFailoverCondition(group, "probe-failure", active, "", reason)
+			s.setDirectAccessFailoverHealthCheck(group.ID, now, failures, reason)
 			continue
 		}
-		next := selectHealthySameLocationBackup(candidates, active, health, group.VerifiedCountryCode)
+		if directAccessFailoverCooldownActive(group, now) {
+			const reason = "automatic same-location failover is cooling down after a recent switch"
+			s.recordDirectAccessFailoverCondition(group, "cooldown", active, "", reason)
+			s.setDirectAccessFailoverHealthCheck(group.ID, now, failures, reason)
+			continue
+		}
+		// An automatic transition may never return an already-failed-over group
+		// to primary. Primary recovery is a deliberate, recent-auth operation
+		// with a fresh proof via ReturnFailoverGroupToPrimary, not a scheduler
+		// side effect that can make a flapping location oscillate.
+		next := selectHealthySameLocationBackup(directAccessAutomaticFailoverCandidates(candidates, group.PrimaryOutboundTag, active), active, health, group.VerifiedCountryCode)
 		if next == "" {
-			s.setDirectAccessFailoverHealthCheck(group.ID, now, failures, "no healthy, country-verified same-location backup is available")
+			const reason = "no healthy, country-verified same-location backup is available"
+			s.recordDirectAccessFailoverCondition(group, "no-eligible-backup", active, "", reason)
+			s.setDirectAccessFailoverHealthCheck(group.ID, now, failures, reason)
 			continue
 		}
 		if err := s.xrayService.OverrideBalancer(group.BalancerTag, next); err != nil {
-			s.setDirectAccessFailoverHealthCheck(group.ID, now, failures, fmt.Sprintf("switch balancer: %v", err))
+			reason := fmt.Sprintf("switch balancer: %v", err)
+			s.recordDirectAccessFailoverCondition(group, "balancer-switch-failed", active, next, reason)
+			s.setDirectAccessFailoverHealthCheck(group.ID, now, failures, reason)
 			continue
 		}
+		cooldownUntil := time.UnixMilli(now).Add(directAccessFailoverCooldown).UnixMilli()
 		if err := database.GetDB().Model(&model.DirectAccessFailoverGroup{}).Where("id = ?", group.ID).Updates(map[string]any{
 			"active_outbound_tag":  next,
 			"consecutive_failures": 0,
+			"cooldown_until":       cooldownUntil,
 			"last_health_check_at": now,
 			"last_failover_at":     now,
 			"last_error":           "",
 		}).Error; err != nil {
+			// Keep durable state and the running balancer aligned. A failed
+			// persistence write must not leave an invisible runtime transition.
+			if restoreErr := s.xrayService.OverrideBalancer(group.BalancerTag, active); restoreErr != nil {
+				logger.Errorf("smart direct: restore balancer %s after failover persistence error: %v", group.BalancerTag, restoreErr)
+			}
 			logger.Errorf("smart direct: persist failover %d: %v", group.ID, err)
 			continue
 		}
+		group.ActiveOutboundTag = next
+		group.ConsecutiveFailures = 0
+		group.CooldownUntil = cooldownUntil
+		group.LastHealthCheckAt = now
+		group.LastFailoverAt = now
+		group.LastError = ""
+		reason := fmt.Sprintf("active egress failed %d health checks; selected a healthy country-verified backup", failures)
+		s.recordDirectAccessFailoverEvent(group, "automatic-failover", active, next, group.VerifiedCountryCode, reason)
 		s.recordDirectAccessFailoverAudit("FAILOVER_DIRECT_ACCESS_SAME_LOCATION", group, active, next)
+		go s.notifyDirectAccessFailover(group, active, next, group.VerifiedCountryCode, true)
 	}
+}
+
+// directAccessAutomaticFailoverCandidates deliberately removes primary when a
+// backup is active. Returning to a recovered primary is manual and proof-gated
+// so scheduler races cannot oscillate a flapping route.
+func directAccessAutomaticFailoverCandidates(candidates []string, primary, active string) []string {
+	if strings.TrimSpace(active) == strings.TrimSpace(primary) {
+		return candidates
+	}
+	filtered := make([]string, 0, len(candidates))
+	for _, tag := range candidates {
+		if strings.TrimSpace(tag) != strings.TrimSpace(primary) {
+			filtered = append(filtered, tag)
+		}
+	}
+	return filtered
 }
 
 func selectHealthySameLocationBackup(candidates []string, active string, health map[string]DirectAccessHealth, country string) string {

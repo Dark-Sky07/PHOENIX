@@ -66,6 +66,10 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/direct-access/failover-groups", a.createDirectAccessFailoverGroup)
 	g.POST("/direct-access/failover-groups/:id/activate", a.activateDirectAccessFailoverGroup)
 	g.POST("/direct-access/failover-groups/:id/deactivate", a.deactivateDirectAccessFailoverGroup)
+	g.POST("/direct-access/failover-groups/:id/return-primary", a.returnDirectAccessFailoverGroupToPrimary)
+	g.POST("/direct-access/failover-groups/:id/notifications", a.updateDirectAccessFailoverNotifications)
+	g.POST("/direct-access/failover-groups/:id/dry-run", a.dryRunDirectAccessFailoverGroup)
+	g.GET("/direct-access/failover-groups/:id/events", a.listDirectAccessFailoverEvents)
 	g.DELETE("/direct-access/failover-groups/:id", a.deleteDirectAccessFailoverGroup)
 	g.POST("/direct-access/failover-groups/:id/del", a.deleteDirectAccessFailoverGroup)
 
@@ -412,6 +416,76 @@ func (a *XraySettingController) deactivateDirectAccessFailoverGroup(c *gin.Conte
 	}
 	group, err := a.DirectAccessService.DeactivateFailoverGroup(id)
 	jsonObj(c, group, err)
+}
+
+// returnDirectAccessFailoverGroupToPrimary is an explicit, recent-auth
+// operation. The service proves the primary's current country/IP evidence
+// before moving only the running managed balancer back to it.
+func (a *XraySettingController) returnDirectAccessFailoverGroupToPrimary(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "invalid failover group id", err)
+		return
+	}
+	group, err := a.DirectAccessService.ReturnFailoverGroupToPrimary(id)
+	jsonObj(c, group, err)
+}
+
+// updateDirectAccessFailoverNotifications is a recent-auth preference change
+// for this group only. It sends no test notification and does not touch any
+// routing or tunnel state.
+func (a *XraySettingController) updateDirectAccessFailoverNotifications(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "invalid failover group id", err)
+		return
+	}
+	var input struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || input.Enabled == nil {
+		if err == nil {
+			err = fmt.Errorf("enabled is required")
+		}
+		jsonMsg(c, "invalid failover notification preference", err)
+		return
+	}
+	group, err := a.DirectAccessService.UpdateFailoverGroupNotifications(id, *input.Enabled)
+	jsonObj(c, group, err)
+}
+
+// dryRunDirectAccessFailoverGroup is diagnostic-only. It refreshes temporary
+// probe evidence and returns the currently eligible same-location backup, but
+// does not change the running balancer, template, process, or tunnel.
+func (a *XraySettingController) dryRunDirectAccessFailoverGroup(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "invalid failover group id", err)
+		return
+	}
+	result, err := a.DirectAccessService.DryRunFailover(id)
+	jsonObj(c, result, err)
+}
+
+func (a *XraySettingController) listDirectAccessFailoverEvents(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "invalid failover group id", err)
+		return
+	}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if err != nil {
+		jsonMsg(c, "invalid failover event limit", err)
+		return
+	}
+	events, err := a.DirectAccessService.ListFailoverEvents(id, limit)
+	jsonObj(c, events, err)
 }
 
 func (a *XraySettingController) deleteDirectAccessFailoverGroup(c *gin.Context) {

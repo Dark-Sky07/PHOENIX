@@ -143,6 +143,7 @@ type DirectAccessService struct {
 	xrayService        XrayService
 	outboundService    outbound.OutboundService
 	auditLogService    AuditLogService
+	discordService     DiscordService
 }
 
 // Status returns the current, read-only mapping together with cached health

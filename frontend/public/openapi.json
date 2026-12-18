@@ -12375,12 +12375,17 @@
                   "backupOutboundTags": {
                     "type": "array",
                     "description": "One to eight distinct existing WireGuard outbound tags (required)."
+                  },
+                  "notifyOnFailover": {
+                    "type": "boolean",
+                    "description": "Optional opt-in delivery to already-configured Telegram/Discord admin channels for actual transitions. No credentials are included."
                   }
                 },
                 "required": [
                   "location",
                   "inboundTag",
-                  "backupOutboundTags"
+                  "backupOutboundTags",
+                  "notifyOnFailover"
                 ]
               },
               "example": {
@@ -12388,7 +12393,8 @@
                 "inboundTag": "in-de",
                 "backupOutboundTags": [
                   "windscribe-de-backup"
-                ]
+                ],
+                "notifyOnFailover": false
               }
             }
           }
@@ -12470,6 +12476,201 @@
             "in": "path",
             "required": true,
             "description": "Failover group ID.",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/direct-access/failover-groups/{id}/return-primary": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Explicitly and safely return an active group to its original primary. Requires an interactive recently reauthenticated superadmin session, a fresh successful primary probe with an egress IP, and the group’s verified country. Changes only the running managed balancer; it does not restart Xray or touch WireGuard/firewall/kariz.",
+        "operationId": "post_panel_api_xray_direct_access_failover_groups_id_return_primary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Failover group ID.",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/direct-access/failover-groups/{id}/notifications": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Enable or disable opt-in administrator alerts for one group. Requires an interactive recently reauthenticated superadmin session. It sends no test notification and never changes routes, balancers, Xray, WireGuard, firewall, or kariz.",
+        "operationId": "post_panel_api_xray_direct_access_failover_groups_id_notifications",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Failover group ID.",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Whether actual automatic failovers and explicit safe primary returns may notify the already-configured Telegram/Discord admin channels."
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              },
+              "example": {
+                "enabled": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/direct-access/failover-groups/{id}/dry-run": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Probe an active group and simulate its original primary being unavailable. Returns the currently eligible same-country backup and per-candidate evidence without changing the running balancer, Xray template, process, WireGuard, firewall, kariz, or persistent group state.",
+        "operationId": "post_panel_api_xray_direct_access_failover_groups_id_dry_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Failover group ID.",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/direct-access/failover-groups/{id}/events": {
+      "get": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "List the bounded operational timeline for one group: staging, activation, health-evidence conditions, cooldowns, automatic same-location switches, manual primary returns, and deactivation. Never returns WireGuard secrets or raw outbound settings.",
+        "operationId": "get_panel_api_xray_direct_access_failover_groups_id_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Failover group ID.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": true,
+            "description": "Optional event count, 1–100 (default 50).",
             "schema": {
               "type": "number"
             }

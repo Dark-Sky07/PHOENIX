@@ -280,3 +280,50 @@ func TestSelectHealthySameLocationBackupNeverCrossesCountry(t *testing.T) {
 		t.Fatalf("backup = %q, want no unproven cross-location choice", got)
 	}
 }
+
+func TestDirectAccessFailoverDryRunOnlyOffersCurrentSameCountryBackup(t *testing.T) {
+	group := model.DirectAccessFailoverGroup{
+		ID:                  17,
+		Location:            "Germany",
+		PrimaryOutboundTag:  "de-primary",
+		BackupOutboundTags:  `["de-backup","us-fast"]`,
+		ActiveOutboundTag:   "de-primary",
+		VerifiedCountryCode: "DE",
+	}
+	result, err := buildDirectAccessFailoverDryRun(group, map[string]DirectAccessHealth{
+		"de-primary": {Success: false, Error: "simulated outage"},
+		"de-backup":  {Success: true, Delay: 72, CountryCode: "DE", EgressIP: "198.51.100.31"},
+		"us-fast":    {Success: true, Delay: 4, CountryCode: "US", EgressIP: "198.51.100.32"},
+	}, 123)
+	if err != nil {
+		t.Fatalf("buildDirectAccessFailoverDryRun: %v", err)
+	}
+	if !result.WouldFailOver || result.EligibleBackupOutbound != "de-backup" || result.SimulatedFailedOutbound != "de-primary" {
+		t.Fatalf("dry run = %+v", result)
+	}
+	if len(result.Candidates) != 3 || !result.Candidates[1].Eligible || result.Candidates[2].Eligible {
+		t.Fatalf("candidate evidence = %+v", result.Candidates)
+	}
+}
+
+func TestDirectAccessFailoverCooldownIsBoundedAndVisible(t *testing.T) {
+	group := model.DirectAccessFailoverGroup{CooldownUntil: 200}
+	if !directAccessFailoverCooldownActive(group, 199) {
+		t.Fatal("expected cooldown before its recorded deadline")
+	}
+	if directAccessFailoverCooldownActive(group, 200) {
+		t.Fatal("cooldown must end exactly at its recorded deadline")
+	}
+}
+
+func TestDirectAccessAutomaticCandidatesNeverReturnBackupToPrimary(t *testing.T) {
+	candidates := []string{"primary", "backup-a", "backup-b"}
+	whenPrimaryActive := directAccessAutomaticFailoverCandidates(candidates, "primary", "primary")
+	if len(whenPrimaryActive) != 3 || whenPrimaryActive[0] != "primary" {
+		t.Fatalf("primary-active candidates = %#v", whenPrimaryActive)
+	}
+	whenBackupActive := directAccessAutomaticFailoverCandidates(candidates, "primary", "backup-a")
+	if len(whenBackupActive) != 2 || whenBackupActive[0] != "backup-a" || whenBackupActive[1] != "backup-b" {
+		t.Fatalf("backup-active candidates = %#v, want primary excluded", whenBackupActive)
+	}
+}
