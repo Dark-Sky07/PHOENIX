@@ -149,7 +149,7 @@ func (s *EdgeAccessService) Stage(input EdgeAccessStageInput) (*EdgeAccessInboun
 		if err != nil {
 			return err
 		}
-		*result = view
+		result = view
 		return nil
 	})
 	if err != nil {
@@ -219,7 +219,7 @@ func (s *EdgeAccessService) Delete(inboundID int, profileID string) (*EdgeAccess
 		if err != nil {
 			return err
 		}
-		*result = view
+		result = view
 		return nil
 	})
 	if err != nil {
