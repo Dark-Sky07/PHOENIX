@@ -351,7 +351,10 @@ func buildBatchTestConfig(items []*httpBatchItem, allOutbounds []any, ports []in
 	// outbound whose tag is missing. When a tested outbound's tag collides
 	// with a template outbound, the template version wins — same semantics
 	// as the pre-batch tester.
-	outbounds := make([]any, 0, len(allOutbounds)+len(items))
+	// Do not preallocate len(allOutbounds)+len(items): both lengths originate
+	// from decoded configuration and their sum could overflow on malformed,
+	// oversized input before Go has a chance to reject the allocation.
+	var outbounds []any
 	outbounds = append(outbounds, allOutbounds...)
 	for _, it := range items {
 		if !outboundsContainTag(outbounds, it.tag) {
