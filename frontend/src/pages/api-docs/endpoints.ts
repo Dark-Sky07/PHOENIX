@@ -1502,6 +1502,16 @@ export const sections: readonly Section[] = [
         body: 'outbounds=[{"tag":"direct","protocol":"freedom","settings":{}}]&mode=http',
       },
       {
+        method: 'GET',
+        path: '/panel/api/xray/direct-access/status',
+        summary: 'Read-only Smart Direct status for local inbounds with a default WireGuard egress route. Returns location labels, inbound/outbound tags and cached health only; it never returns WireGuard keys or raw outbound settings and never changes routing.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/direct-access/check',
+        summary: 'Run a bounded health probe through each currently selected WireGuard egress and return the Smart Direct status. Uses temporary Xray probes only; it does not rewrite routes, restart Xray, change WireGuard settings, or move users between locations.',
+      },
+      {
         method: 'POST',
         path: '/panel/api/xray/balancerStatus',
         summary: 'Live state of routing balancers in the running core (RoutingService.GetBalancerInfo): current override and the targets the strategy prefers. Returns a map keyed by balancer tag.',
