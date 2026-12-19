@@ -509,6 +509,31 @@ func (s *InboundService) GetAllInbounds() ([]*model.Inbound, error) {
 	return inbounds, nil
 }
 
+// persistInboundSettingsOnly updates the one column that callers have
+// intentionally changed. Traffic and migration paths often hold an inbound
+// snapshot while an administrator stages a subscription-only Edge endpoint;
+// a full Save of that stale snapshot would erase stream_settings and make a
+// successful Stage action disappear. Keep unrelated stream metadata intact.
+func persistInboundSettingsOnly(tx *gorm.DB, inbounds []*model.Inbound) error {
+	if tx == nil {
+		return errors.New("database transaction is required")
+	}
+	for _, inbound := range inbounds {
+		if inbound == nil || inbound.Id <= 0 {
+			return errors.New("invalid inbound settings persistence request")
+		}
+		result := tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
+			Update("settings", inbound.Settings)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("inbound %d no longer exists", inbound.Id)
+		}
+	}
+	return nil
+}
+
 func (s *InboundService) GetInboundsByTrafficReset(period string) ([]*model.Inbound, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound

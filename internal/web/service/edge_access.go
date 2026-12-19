@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -111,7 +112,10 @@ func (s *EdgeAccessService) Stage(input EdgeAccessStageInput) (*EdgeAccessInboun
 	var result EdgeAccessInboundView
 	err = database.GetDB().Transaction(func(tx *gorm.DB) error {
 		var inbound model.Inbound
-		if err := tx.First(&inbound, input.InboundID).Error; err != nil {
+		// Serialize two Stage/Delete requests for the same inbound on databases
+		// that support row locks. SQLite serializes writers at the transaction
+		// level, so the same code path remains safe for the default installation.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&inbound, input.InboundID).Error; err != nil {
 			return err
 		}
 		view, err := edgeAccessInboundView(inbound)
@@ -131,8 +135,9 @@ func (s *EdgeAccessService) Stage(input EdgeAccessStageInput) (*EdgeAccessInboun
 		if err != nil {
 			return err
 		}
+		profileID := newEdgeAccessProfileID()
 		external, _ := stream["externalProxy"].([]any)
-		external = append(external, newEdgeAccessEntry(newEdgeAccessProfileID(), hostname, remark))
+		external = append(external, newEdgeAccessEntry(profileID, hostname, remark))
 		stream["externalProxy"] = external
 		// Direct profiles are intentionally retained. The subscription emitters
 		// read this marker to put a clearly-labelled direct fallback beside Edge.
@@ -141,13 +146,16 @@ func (s *EdgeAccessService) Stage(input EdgeAccessStageInput) (*EdgeAccessInboun
 		if err != nil {
 			return err
 		}
-		if err := tx.Model(&inbound).Update("stream_settings", string(encoded)).Error; err != nil {
-			return err
-		}
-		inbound.StreamSettings = string(encoded)
-		view, err = edgeAccessInboundView(inbound)
+		persisted, err := persistEdgeAccessStream(tx, inbound.Id, string(encoded))
 		if err != nil {
 			return err
+		}
+		view, err = edgeAccessInboundView(persisted)
+		if err != nil {
+			return err
+		}
+		if !edgeAccessViewContainsProfile(view, profileID) || !view.DirectFallback {
+			return common.NewError("Cloudflare edge profile was not persisted")
 		}
 		result = view
 		return nil
@@ -169,7 +177,7 @@ func (s *EdgeAccessService) Delete(inboundID int, profileID string) (*EdgeAccess
 	var result EdgeAccessInboundView
 	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
 		var inbound model.Inbound
-		if err := tx.First(&inbound, inboundID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&inbound, inboundID).Error; err != nil {
 			return err
 		}
 		stream, err := edgeAccessStream(inbound.StreamSettings)
@@ -211,13 +219,16 @@ func (s *EdgeAccessService) Delete(inboundID int, profileID string) (*EdgeAccess
 		if err != nil {
 			return err
 		}
-		if err := tx.Model(&inbound).Update("stream_settings", string(encoded)).Error; err != nil {
-			return err
-		}
-		inbound.StreamSettings = string(encoded)
-		view, err := edgeAccessInboundView(inbound)
+		persisted, err := persistEdgeAccessStream(tx, inbound.Id, string(encoded))
 		if err != nil {
 			return err
+		}
+		view, err := edgeAccessInboundView(persisted)
+		if err != nil {
+			return err
+		}
+		if edgeAccessViewContainsProfile(view, profileID) {
+			return common.NewError("Cloudflare edge profile removal was not persisted")
 		}
 		result = view
 		return nil
@@ -226,6 +237,38 @@ func (s *EdgeAccessService) Delete(inboundID int, profileID string) (*EdgeAccess
 		return nil, err
 	}
 	return &result, nil
+}
+
+// persistEdgeAccessStream writes exactly the subscription-only metadata column
+// and reads it back before the transaction commits. A successful Stage/Delete
+// response is therefore evidence of a durable row update, not merely a
+// successfully marshalled in-memory stream map.
+func persistEdgeAccessStream(tx *gorm.DB, inboundID int, streamSettings string) (model.Inbound, error) {
+	if tx == nil || inboundID <= 0 {
+		return model.Inbound{}, common.NewError("invalid inbound persistence request")
+	}
+	update := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).
+		Update("stream_settings", streamSettings)
+	if update.Error != nil {
+		return model.Inbound{}, update.Error
+	}
+	if update.RowsAffected != 1 {
+		return model.Inbound{}, common.NewError("Cloudflare edge profile was not persisted")
+	}
+	var persisted model.Inbound
+	if err := tx.First(&persisted, inboundID).Error; err != nil {
+		return model.Inbound{}, err
+	}
+	return persisted, nil
+}
+
+func edgeAccessViewContainsProfile(view EdgeAccessInboundView, profileID string) bool {
+	for _, profile := range view.Profiles {
+		if profile.ID == profileID {
+			return true
+		}
+	}
+	return false
 }
 
 func edgeAccessInboundView(inbound model.Inbound) (EdgeAccessInboundView, error) {

@@ -51,7 +51,11 @@ func (s *ClientService) persistTunnelAllowedIPs(inboundSvc *InboundService, inbo
 	}
 	inbound.Settings = string(encoded)
 	db := database.GetDB()
-	if err := db.Save(inbound).Error; err != nil {
+	// This client-specific update owns settings only. A full Save can race an
+	// Edge Access Stage transaction and restore the stale streamSettings that
+	// was read above, silently deleting its subscription endpoint.
+	if err := db.Model(&model.Inbound{}).Where("id = ?", inboundID).
+		Update("settings", inbound.Settings).Error; err != nil {
 		return err
 	}
 	finalClients, err := inboundSvc.GetClients(inbound)
