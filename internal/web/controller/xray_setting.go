@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
@@ -15,6 +16,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// cloudflareTunnelLifecycleMu serializes the database -> Xray restart ->
+// cloudflared activation transition. Individual database transactions cannot
+// cover a process restart, so allowing two route mutations to interleave could
+// otherwise restore the wrong listener after their independent rollbacks.
+var cloudflareTunnelLifecycleMu sync.Mutex
 
 // XraySettingController handles Xray configuration and settings operations.
 type XraySettingController struct {
@@ -29,6 +36,7 @@ type XraySettingController struct {
 	OutboundWatchdogService     service.OutboundWatchdogService
 	DirectAccessService         service.DirectAccessService
 	EdgeAccessService           service.EdgeAccessService
+	CloudflareTunnelService     service.CloudflareTunnelService
 	RuleSetCatalogService       service.RuleSetCatalogService
 }
 
@@ -75,13 +83,24 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.DELETE("/direct-access/failover-groups/:id", a.deleteDirectAccessFailoverGroup)
 	g.POST("/direct-access/failover-groups/:id/del", a.deleteDirectAccessFailoverGroup)
 
-	// Edge Access stages Cloudflare-fronted subscription alternatives for
-	// compatible TLS WebSocket/gRPC inbounds. It never accepts or stores a
-	// Cloudflare credential and does not change running Xray listeners.
+	// Legacy Edge Access inspection/removal routes are retained only so an
+	// operator can identify and clean up old metadata. New staging is retired:
+	// strict access must use the panel-managed named-tunnel routes below.
 	g.GET("/edge-access/status", a.getEdgeAccessStatus)
 	g.POST("/edge-access/profiles", a.stageEdgeAccessProfile)
 	g.DELETE("/edge-access/inbounds/:inboundId/profiles/:profileId", a.deleteEdgeAccessProfile)
 	g.POST("/edge-access/inbounds/:inboundId/profiles/:profileId/del", a.deleteEdgeAccessProfile)
+
+	// Panel-managed Cloudflare named tunnels are the strict alternative to the
+	// legacy Edge subscription staging flow. They run cloudflared locally,
+	// force the selected Xray origin onto loopback, and emit no direct profile.
+	g.GET("/tunnel-access/status", a.getCloudflareTunnelStatus)
+	g.POST("/tunnel-access/install", a.installCloudflareTunnelConnector)
+	g.POST("/tunnel-access/connectors", a.createCloudflareTunnelConnector)
+	g.POST("/tunnel-access/connectors/:id", a.updateCloudflareTunnelConnector)
+	g.POST("/tunnel-access/connectors/:id/del", a.deleteCloudflareTunnelConnector)
+	g.POST("/tunnel-access/routes", a.createCloudflareTunnelRoute)
+	g.POST("/tunnel-access/routes/:id/del", a.deleteCloudflareTunnelRoute)
 
 	// Managed remote routing lists. The cache is data-only and can be reviewed
 	// before an administrator adds its entries to an Xray routing rule.
@@ -379,20 +398,15 @@ func (a *XraySettingController) getEdgeAccessStatus(c *gin.Context) {
 	jsonObj(c, status, err)
 }
 
-// stageEdgeAccessProfile adds a Cloudflare hostname as an alternate
-// subscription endpoint. Recent interactive superadmin authentication is
-// required because it changes client-visible connection metadata.
+// stageEdgeAccessProfile intentionally rejects the retired metadata-only
+// flow. It could alter a subscription hostname but could neither supervise
+// cloudflared nor force the origin off the server IP, so accepting it would
+// misrepresent a direct proxy as a strict tunnel.
 func (a *XraySettingController) stageEdgeAccessProfile(c *gin.Context) {
 	if !requireRecentInteractiveSuperAdmin(c) {
 		return
 	}
-	var input service.EdgeAccessStageInput
-	if err := c.ShouldBindJSON(&input); err != nil {
-		jsonMsg(c, "invalid Cloudflare edge profile", err)
-		return
-	}
-	view, err := a.EdgeAccessService.Stage(input)
-	jsonObj(c, view, err)
+	jsonMsg(c, "legacy Cloudflare Edge staging is retired; create a panel-managed Cloudflare Tunnel connector and strict hostname route instead", common.NewError("metadata-only Cloudflare Edge staging is not a tunnel"))
 }
 
 // deleteEdgeAccessProfile removes only the selected PHOENIX-managed
@@ -408,6 +422,135 @@ func (a *XraySettingController) deleteEdgeAccessProfile(c *gin.Context) {
 	}
 	view, err := a.EdgeAccessService.Delete(inboundID, c.Param("profileId"))
 	jsonObj(c, view, err)
+}
+
+// getCloudflareTunnelStatus exposes connector process evidence and strict
+// origin-binding readiness. Credential material is never serialized here.
+func (a *XraySettingController) getCloudflareTunnelStatus(c *gin.Context) {
+	status, err := a.CloudflareTunnelService.Status()
+	jsonObj(c, status, err)
+}
+
+func (a *XraySettingController) installCloudflareTunnelConnector(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	view, err := a.CloudflareTunnelService.Install(c.Request.Context())
+	jsonObj(c, view, err)
+}
+
+func (a *XraySettingController) createCloudflareTunnelConnector(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	var input service.CloudflareTunnelConnectorInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		jsonMsg(c, "invalid Cloudflare tunnel connector", err)
+		return
+	}
+	view, err := a.CloudflareTunnelService.CreateConnector(input)
+	jsonObj(c, view, err)
+}
+
+func (a *XraySettingController) updateCloudflareTunnelConnector(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, "invalid Cloudflare tunnel connector id", err)
+		return
+	}
+	var input service.CloudflareTunnelConnectorInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		jsonMsg(c, "invalid Cloudflare tunnel connector", err)
+		return
+	}
+	view, err := a.CloudflareTunnelService.UpdateConnector(id, input)
+	jsonObj(c, view, err)
+}
+
+func (a *XraySettingController) deleteCloudflareTunnelConnector(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err == nil && id > 0 {
+		err = a.CloudflareTunnelService.DeleteConnector(id)
+	} else if err == nil {
+		err = common.NewError("invalid Cloudflare tunnel connector id")
+	}
+	jsonMsg(c, "Cloudflare tunnel connector deleted", err)
+}
+
+func (a *XraySettingController) createCloudflareTunnelRoute(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	cloudflareTunnelLifecycleMu.Lock()
+	defer cloudflareTunnelLifecycleMu.Unlock()
+	var input service.CloudflareTunnelRouteInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		jsonMsg(c, "invalid Cloudflare tunnel hostname route", err)
+		return
+	}
+	view, err := a.CloudflareTunnelService.CreateRoute(input)
+	if err != nil {
+		jsonObj(c, view, err)
+		return
+	}
+	// The database binding change alone does not close Xray's prior public
+	// listener. Force reconciliation now so a successful route response means
+	// the strict origin has actually been moved to loopback in the running core.
+	a.XrayService.SetToNeedRestart()
+	if err := a.XrayService.RestartXray(true); err != nil {
+		// No route has been activated in cloudflared yet. Restore the persisted
+		// listener and discard the pending row so a failed lifecycle transition
+		// cannot leave database metadata claiming a private origin while the
+		// existing core is still serving its prior listener.
+		if rollbackErr := a.CloudflareTunnelService.RollbackCreateRoute(view.ID); rollbackErr != nil {
+			jsonObj(c, view, fmt.Errorf("strict route creation failed to restart Xray: %w; rollback failed: %v", err, rollbackErr))
+			return
+		}
+		jsonObj(c, nil, fmt.Errorf("strict route was not created because Xray could not restart with its loopback binding: %w", err))
+		return
+	}
+	view, err = a.CloudflareTunnelService.ActivateRoute(view.ID)
+	jsonObj(c, view, err)
+}
+
+func (a *XraySettingController) deleteCloudflareTunnelRoute(c *gin.Context) {
+	if !requireRecentInteractiveSuperAdmin(c) {
+		return
+	}
+	cloudflareTunnelLifecycleMu.Lock()
+	defer cloudflareTunnelLifecycleMu.Unlock()
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, "invalid Cloudflare tunnel hostname route id", err)
+		return
+	}
+	inbound, err := a.CloudflareTunnelService.PrepareDeleteRoute(id)
+	if err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if inbound != nil {
+		a.XrayService.SetToNeedRestart()
+		if err := a.XrayService.RestartXray(true); err != nil {
+			// Restore the database's strict binding before responding. The running
+			// Xray instance never received the public listener, and subscriptions
+			// stay fail-closed until its strict route is healthy again.
+			if rollbackErr := a.CloudflareTunnelService.RollbackDeleteRoute(id); rollbackErr != nil {
+				jsonMsg(c, "strict route deletion failed and its rollback could not restore the strict database state", fmt.Errorf("restart: %w; rollback: %v", err, rollbackErr))
+				return
+			}
+			_ = service.ReconcilePanelManagedCloudflareTunnels()
+			jsonMsg(c, "strict route deletion was rolled back because Xray could not restart after restoring its prior listener", err)
+			return
+		}
+	}
+	jsonMsg(c, "Cloudflare Tunnel hostname route deleted", a.CloudflareTunnelService.CompleteDeleteRoute(id))
 }
 
 // checkDirectAccess immediately refreshes the bounded health cache for the

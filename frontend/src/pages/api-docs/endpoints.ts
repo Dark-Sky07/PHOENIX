@@ -1603,12 +1603,14 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/xray/edge-access/status',
-        summary: 'List local inbounds and classify their Cloudflare Edge Access compatibility without probing Cloudflare, changing DNS, exposing credentials, or changing Xray. Only enabled local VLESS, VMess, and Trojan WS/gRPC TLS inbounds on port 443 with an origin certificate can be staged. Reality, raw TCP, UDP, remote-node, disabled, and certificate-less inbounds remain direct-only.',
+        summary: 'Legacy metadata-only Cloudflare Edge profiles. This read-only inventory remains for migration and cleanup; use /xray/tunnel-access/status for real panel-managed Cloudflare Tunnel state.',
+        deprecated: true,
       },
       {
         method: 'POST',
         path: '/panel/api/xray/edge-access/profiles',
-        summary: 'Stage a Cloudflare-proxied hostname as an additional subscription endpoint for one compatible inbound. Requires an interactive recently reauthenticated superadmin session. It neither accepts Cloudflare credentials nor edits DNS, firewall, running Xray listeners, or a Cloudflare Tunnel. Subscription emitters retain an explicitly labelled direct fallback.',
+        summary: 'Retired. Metadata-only Edge staging does not create or supervise a Cloudflare Tunnel and is rejected. Create a named-tunnel connector and strict hostname route instead.',
+        deprecated: true,
         params: [
           { name: 'inboundId', in: 'body (json)', type: 'integer', desc: 'Compatible local inbound ID (required).' },
           { name: 'hostname', in: 'body (json)', type: 'string', desc: 'Public proxied hostname under a controlled Cloudflare zone (required; hostname only, not URL or IP).' },
@@ -1619,7 +1621,8 @@ export const sections: readonly Section[] = [
       {
         method: 'DELETE',
         path: '/panel/api/xray/edge-access/inbounds/:inboundId/profiles/:profileId',
-        summary: 'Remove one PHOENIX-managed Cloudflare Edge subscription alternative. Manual externalProxy entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.',
+        summary: 'Remove one retired metadata-only Cloudflare Edge profile during migration. Requires an interactive recently reauthenticated superadmin session.',
+        deprecated: true,
         params: [
           { name: 'inboundId', in: 'path', type: 'integer', desc: 'Inbound ID.' },
           { name: 'profileId', in: 'path', type: 'string', desc: 'Managed edge profile UUID.' },
@@ -1628,11 +1631,66 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/xray/edge-access/inbounds/:inboundId/profiles/:profileId/del',
-        summary: 'Axios-compatible alias for deleting one PHOENIX-managed Cloudflare Edge subscription alternative. Manual entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.',
+        summary: 'Compatibility alias for removing one retired metadata-only Cloudflare Edge profile during migration.',
+        deprecated: true,
         params: [
           { name: 'inboundId', in: 'path', type: 'integer', desc: 'Inbound ID.' },
           { name: 'profileId', in: 'path', type: 'string', desc: 'Managed edge profile UUID.' },
         ],
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/xray/tunnel-access/status',
+        summary: 'List real panel-managed Cloudflare named-tunnel connector status, private-origin binding readiness, strict hostname routes, and compatible local Xray inbounds. Credentials are never included. A non-healthy connector is withheld from strict subscriptions rather than falling back to a server IP.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/tunnel-access/install',
+        summary: 'Download the pinned, checksum-verified cloudflared Linux binary into the panel-managed binary directory and start reconciliation. Requires an interactive recently reauthenticated superadmin session.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/tunnel-access/connectors',
+        summary: 'Store a Cloudflare named-tunnel UUID and its JSON credentials encrypted at rest. The credential is delivered only to the local cloudflared supervisor through an owner-only file and is never returned by this API. Requires an interactive recently reauthenticated superadmin session.',
+        params: [
+          { name: 'name', in: 'body (json)', type: 'string', desc: 'Local connector name.' },
+          { name: 'tunnelId', in: 'body (json)', type: 'string', desc: 'Cloudflare named-tunnel UUID.' },
+          { name: 'credentials', in: 'body (json)', type: 'string', desc: 'Named-tunnel credential JSON from Cloudflare (write-only).' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/tunnel-access/connectors/:id',
+        summary: 'Update a named-tunnel connector or replace its write-only credentials. Routes remain fail-closed while the local connector is restarted with the new configuration. Requires an interactive recently reauthenticated superadmin session.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Connector ID.' },
+          { name: 'name', in: 'body (json)', type: 'string', desc: 'Local connector name.' },
+          { name: 'tunnelId', in: 'body (json)', type: 'string', desc: 'Cloudflare named-tunnel UUID. Replacing it also requires replacement credentials.' },
+          { name: 'credentials', in: 'body (json)', type: 'string', optional: true, desc: 'Optional replacement named-tunnel credential JSON (write-only). Omit to preserve the encrypted credential.' },
+          { name: 'enabled', in: 'body (json)', type: 'boolean', desc: 'Whether the local connector should run. Disabled routes remain withheld from subscriptions.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/tunnel-access/connectors/:id/del',
+        summary: 'Delete an unassigned named-tunnel connector and stop its local cloudflared child. Connectors with strict routes must have those routes removed first. Requires an interactive recently reauthenticated superadmin session.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Connector ID.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/tunnel-access/routes',
+        summary: 'Create a strict Cloudflare hostname route for one compatible local TLS WebSocket/gRPC inbound. The panel moves that origin to loopback, restarts Xray, configures the local cloudflared ingress, and emits no direct subscription fallback. Requires an interactive recently reauthenticated superadmin session.',
+        params: [
+          { name: 'connectorId', in: 'body (json)', type: 'integer', desc: 'Enabled panel-managed connector ID.' },
+          { name: 'inboundId', in: 'body (json)', type: 'integer', desc: 'Compatible local inbound ID.' },
+          { name: 'hostname', in: 'body (json)', type: 'string', desc: 'Cloudflare hostname whose proxied CNAME points to the named tunnel.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/tunnel-access/routes/:id/del',
+        summary: 'Remove a strict hostname route. Removing the final route for an inbound restores its recorded prior listener binding and restarts Xray. Requires an interactive recently reauthenticated superadmin session.',
+        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Strict route ID.' }],
       },
       {
         method: 'POST',

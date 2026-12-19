@@ -1651,6 +1651,12 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	}
 	// Normalize streamSettings based on protocol
 	s.normalizeStreamSettings(inbound)
+	// Strict Cloudflare Tunnel routes move the origin to loopback. Do this
+	// check after stream normalization so an edit cannot reopen the server IP
+	// or convert its transport behind the tunnel without explicit route removal.
+	if err := ensureStrictTunnelInboundInvariant(inbound); err != nil {
+		return inbound, false, err
+	}
 	if err := validateXDriveStorage(inbound.StreamSettings); err != nil {
 		return inbound, false, err
 	}
