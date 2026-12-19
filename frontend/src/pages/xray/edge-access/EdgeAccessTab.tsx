@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Alert, Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { CloudOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 
 import { keys } from '@/api/queryKeys';
 import { HttpUtil } from '@/utils';
+import { getMessage } from '@/utils/messageBus';
 
 interface EdgeAccessProfile {
   id: string;
@@ -39,19 +40,33 @@ interface EdgeAccessStatus {
   inbounds: EdgeAccessInbound[];
 }
 
+type EdgeAccessStageInput = { inboundId: number; hostname: string; remark?: string };
+type EdgeAccessDeleteInput = { inboundId: number; profileId: string };
+type PendingEdgeAction =
+  | { kind: 'stage'; input: EdgeAccessStageInput }
+  | { kind: 'delete'; input: EdgeAccessDeleteInput };
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
+}
+
+function requiresRecentReauthentication(messageText: string): boolean {
+  return messageText.toLowerCase().includes('recent reauthentication required');
+}
+
 async function getStatus(): Promise<EdgeAccessStatus> {
   const msg = await HttpUtil.get<EdgeAccessStatus>('/panel/api/xray/edge-access/status', undefined, { silent: true });
   if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to load Cloudflare Edge Access status');
   return msg.obj;
 }
 
-async function stageProfile(input: { inboundId: number; hostname: string; remark?: string }): Promise<EdgeAccessInbound> {
+async function stageProfile(input: EdgeAccessStageInput): Promise<EdgeAccessInbound> {
   const msg = await HttpUtil.post<EdgeAccessInbound>('/panel/api/xray/edge-access/profiles', input, { silent: true });
   if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to stage Cloudflare edge profile');
   return msg.obj;
 }
 
-async function deleteProfile(input: { inboundId: number; profileId: string }): Promise<EdgeAccessInbound> {
+async function deleteProfile(input: EdgeAccessDeleteInput): Promise<EdgeAccessInbound> {
   const msg = await HttpUtil.post<EdgeAccessInbound>(`/panel/api/xray/edge-access/inbounds/${input.inboundId}/profiles/${encodeURIComponent(input.profileId)}/del`, undefined, { silent: true });
   if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to remove Cloudflare edge profile');
   return msg.obj;
@@ -69,23 +84,93 @@ export function EdgeAccessTab() {
     queryFn: getStatus,
     staleTime: 20_000,
   });
-  const [form] = Form.useForm<{ inboundId: number; hostname: string; remark?: string }>();
+  const [form] = Form.useForm<EdgeAccessStageInput>();
   const [stageOpen, setStageOpen] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthCode, setReauthCode] = useState('');
+  const [reauthError, setReauthError] = useState('');
+  const [reauthing, setReauthing] = useState(false);
+  const [pendingReauthAction, setPendingReauthAction] = useState<PendingEdgeAction | null>(null);
+
+  function handleActionError(error: unknown, action: PendingEdgeAction) {
+    const message = errorMessage(error, t('pages.xray.edgeAccess.actionFailed', 'The Cloudflare Edge Access action could not be completed.'));
+    setActionError(message);
+    if (requiresRecentReauthentication(message)) {
+      setPendingReauthAction(action);
+      setReauthError('');
+      setReauthOpen(true);
+    }
+  }
+
   const stageMutation = useMutation({
     mutationFn: stageProfile,
     onSuccess: async () => {
+      setActionError('');
+      setPendingReauthAction(null);
       setStageOpen(false);
       form.resetFields();
+      getMessage().success(t('pages.xray.edgeAccess.stageSucceeded', 'Cloudflare hostname staged. The direct fallback remains available in subscriptions.'));
       await queryClient.invalidateQueries({ queryKey: keys.xray.edgeAccess() });
     },
+    onError: (error, input) => handleActionError(error, { kind: 'stage', input }),
   });
   const deleteMutation = useMutation({
     mutationFn: deleteProfile,
-    onSuccess: async () => queryClient.invalidateQueries({ queryKey: keys.xray.edgeAccess() }),
+    onSuccess: async () => {
+      setActionError('');
+      setPendingReauthAction(null);
+      getMessage().success(t('pages.xray.edgeAccess.removeSucceeded', 'Cloudflare subscription alternative removed.'));
+      await queryClient.invalidateQueries({ queryKey: keys.xray.edgeAccess() });
+    },
+    onError: (error, input) => handleActionError(error, { kind: 'delete', input }),
   });
+
+  async function confirmRecentAuthentication() {
+    if (!reauthPassword) {
+      setReauthError(t('pages.xray.edgeAccess.passwordRequired', 'Password is required.'));
+      return;
+    }
+    setReauthing(true);
+    setReauthError('');
+    try {
+      const msg = await HttpUtil.post('/reauth', {
+        password: reauthPassword,
+        twoFactorCode: reauthCode,
+      }, { silent: true });
+      if (!msg.success) {
+        setReauthError(msg.msg || t('pages.xray.edgeAccess.reauthFailed', 'Could not confirm this sensitive action.'));
+        return;
+      }
+      const action = pendingReauthAction;
+      setReauthPassword('');
+      setReauthCode('');
+      setReauthOpen(false);
+      setPendingReauthAction(null);
+      setActionError('');
+      getMessage().success(t('pages.xray.edgeAccess.reauthSucceeded', 'Sensitive actions are confirmed for the next 10 minutes.'));
+      if (action?.kind === 'stage') stageMutation.mutate(action.input);
+      if (action?.kind === 'delete') deleteMutation.mutate(action.input);
+    } finally {
+      setReauthing(false);
+    }
+  }
+
+  function cancelRecentAuthentication() {
+    setReauthOpen(false);
+    setReauthPassword('');
+    setReauthCode('');
+    setReauthError('');
+    setPendingReauthAction(null);
+  }
 
   const eligible = useMemo(() => statusQuery.data?.inbounds.filter((row) => row.eligible) ?? [], [statusQuery.data]);
   const rows = statusQuery.data?.inbounds ?? [];
+  const noEligibleInbounds = !statusQuery.isLoading && !statusQuery.isError && rows.length > 0 && eligible.length === 0;
+  const stageDisabledReason = statusQuery.isError
+    ? t('pages.xray.edgeAccess.statusLoadFailed', 'Cloudflare Edge Access status could not be loaded. Refresh and resolve the displayed error before staging.')
+    : t('pages.xray.edgeAccess.noEligible', 'No eligible inbound is available. Use a local enabled VLESS, VMess, or Trojan inbound on TLS port 443 with WebSocket or gRPC and an origin certificate.');
 
   const columns = [
     {
@@ -127,7 +212,10 @@ export function EdgeAccessTab() {
               <Typography.Text type="secondary">{profile.remark}</Typography.Text>
               <Popconfirm
                 title={t('pages.xray.edgeAccess.removeConfirm', 'Remove this Cloudflare subscription alternative? Direct profiles and manually-created alternatives stay unchanged.')}
-                onConfirm={() => deleteMutation.mutate({ inboundId: row.inboundId, profileId: profile.id })}
+                onConfirm={() => {
+                  setActionError('');
+                  deleteMutation.mutate({ inboundId: row.inboundId, profileId: profile.id });
+                }}
               >
                 <Button type="text" danger size="small" icon={<DeleteOutlined />} loading={deleteMutation.isPending}>
                   {t('delete', 'Delete')}
@@ -167,16 +255,49 @@ export function EdgeAccessTab() {
       </Descriptions>
 
       <Space wrap>
-        <Button icon={<ReloadOutlined />} loading={statusQuery.isFetching} onClick={() => statusQuery.refetch()}>{t('refresh', 'Refresh')}</Button>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          disabled={eligible.length === 0}
-          onClick={() => setStageOpen(true)}
-        >
-          {t('pages.xray.edgeAccess.stage', 'Stage Cloudflare hostname')}
-        </Button>
+        <Button icon={<ReloadOutlined />} loading={statusQuery.isFetching} onClick={() => void statusQuery.refetch()}>{t('refresh', 'Refresh')}</Button>
+        <Tooltip title={eligible.length === 0 ? stageDisabledReason : undefined}>
+          <span>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              disabled={eligible.length === 0}
+              onClick={() => {
+                setActionError('');
+                setStageOpen(true);
+              }}
+            >
+              {t('pages.xray.edgeAccess.stage', 'Stage Cloudflare hostname')}
+            </Button>
+          </span>
+        </Tooltip>
       </Space>
+
+      {statusQuery.isError && (
+        <Alert
+          showIcon
+          type="error"
+          message={errorMessage(statusQuery.error, t('pages.xray.edgeAccess.statusLoadFailed', 'Cloudflare Edge Access status could not be loaded.'))}
+          action={<Button size="small" onClick={() => void statusQuery.refetch()}>{t('refresh', 'Refresh')}</Button>}
+        />
+      )}
+      {noEligibleInbounds && (
+        <Alert
+          showIcon
+          type="warning"
+          message={t('pages.xray.edgeAccess.noEligible', 'No eligible inbound is available. Use a local enabled VLESS, VMess, or Trojan inbound on TLS port 443 with WebSocket or gRPC and an origin certificate.')}
+        />
+      )}
+      {actionError && (
+        <Alert
+          showIcon
+          type="error"
+          message={actionError}
+          action={requiresRecentReauthentication(actionError) && !reauthOpen ? (
+            <Button size="small" onClick={() => setReauthOpen(true)}>{t('pages.xray.edgeAccess.confirmIdentity', 'Confirm identity')}</Button>
+          ) : undefined}
+        />
+      )}
 
       {rows.length === 0 ? <Empty description={t('pages.xray.edgeAccess.empty', 'No inbounds are available.')} /> : <Table<EdgeAccessInbound> rowKey="inboundId" columns={columns} dataSource={rows} pagination={false} scroll={{ x: 820 }} />}
 
@@ -185,8 +306,15 @@ export function EdgeAccessTab() {
         open={stageOpen}
         okText={t('pages.xray.edgeAccess.stage', 'Stage Cloudflare hostname')}
         okButtonProps={{ loading: stageMutation.isPending }}
-        onCancel={() => { setStageOpen(false); form.resetFields(); }}
-        onOk={() => form.validateFields().then((values) => stageMutation.mutate(values)).catch(() => undefined)}
+        onCancel={() => {
+          setStageOpen(false);
+          form.resetFields();
+          setActionError('');
+        }}
+        onOk={() => {
+          setActionError('');
+          void form.validateFields().then((values) => stageMutation.mutate(values)).catch(() => undefined);
+        }}
       >
         <Form form={form} layout="vertical">
           <Form.Item name="inboundId" label={t('pages.xray.edgeAccess.inbound', 'Inbound')} rules={[{ required: true, message: t('pages.xray.edgeAccess.selectInbound', 'Choose a compatible inbound') }]}>
@@ -205,6 +333,39 @@ export function EdgeAccessTab() {
             <Input maxLength={96} placeholder={t('pages.xray.edgeAccess.defaultRemark', 'Cloudflare edge')} />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        open={reauthOpen}
+        title={t('pages.xray.edgeAccess.reauthTitle', 'Confirm sensitive Cloudflare Edge action')}
+        okText={t('pages.xray.edgeAccess.confirmIdentity', 'Confirm identity')}
+        confirmLoading={reauthing}
+        onOk={() => void confirmRecentAuthentication()}
+        onCancel={cancelRecentAuthentication}
+      >
+        <Typography.Paragraph>
+          {t('pages.xray.edgeAccess.reauthDescription', 'Confirm your password to stage or remove a Cloudflare subscription alternative. This verification is valid for 10 minutes and does not log you out.')}
+        </Typography.Paragraph>
+        {reauthError && <Alert showIcon type="error" message={reauthError} style={{ marginBottom: 12 }} />}
+        <Input.Password
+          autoFocus
+          aria-label={t('pages.xray.edgeAccess.currentPassword', 'Current password')}
+          placeholder={t('pages.xray.edgeAccess.currentPassword', 'Current password')}
+          autoComplete="current-password"
+          value={reauthPassword}
+          onChange={(event) => setReauthPassword(event.target.value)}
+          onPressEnter={() => void confirmRecentAuthentication()}
+        />
+        <Input
+          aria-label={t('pages.xray.edgeAccess.authenticationCode', 'Two-factor or recovery code')}
+          placeholder={t('pages.xray.edgeAccess.authenticationCode', 'Two-factor or recovery code, if enabled')}
+          autoComplete="one-time-code"
+          inputMode="numeric"
+          style={{ marginTop: 12 }}
+          value={reauthCode}
+          onChange={(event) => setReauthCode(event.target.value)}
+          onPressEnter={() => void confirmRecentAuthentication()}
+        />
       </Modal>
     </Space>
   );
