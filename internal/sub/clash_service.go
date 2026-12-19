@@ -150,7 +150,16 @@ func (s *SubClashService) getProxies(inbound *model.Inbound, client model.Client
 			"remark":   "",
 		}}
 	}
-	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, defaultDest, inbound.Port)
+	if strictProxies, strict := s.SubService.strictTunnelExternalProxies(inbound); strict {
+		// Strict routes are fail-closed: an empty set produces no direct
+		// substitute while the managed connector is unavailable. Treat the
+		// generated endpoint as an override so Cloudflare replaces origin TLS
+		// and WebSocket host hints in the rendered proxy.
+		externalProxies = strictProxies
+		hasExternalProxy = true
+	} else {
+		externalProxies = withSubscriptionDirectFallback(stream, externalProxies, defaultDest, inbound.Port)
+	}
 	delete(stream, "externalProxy")
 	delete(stream, edgeAccessSubscriptionFallbackKey)
 

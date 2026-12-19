@@ -80,45 +80,13 @@ const (
 	edgeAccessDirectFallbackRemark    = "Direct fallback"
 )
 
-// withSubscriptionDirectFallback preserves the normal direct profile when a
-// PHOENIX-managed Cloudflare Edge Access entry is present. externalProxy has
-// historically meant "replace the advertised endpoint"; Edge Access is
-// deliberately different because a filtered edge hostname must never remove a
-// working direct path. Manual externalProxy entries keep their existing
-// replace-only behavior.
-func withSubscriptionDirectFallback(stream map[string]any, rawList []any, dest string, port int) []any {
-	enabled, _ := stream[edgeAccessSubscriptionFallbackKey].(bool)
-	if !enabled || dest == "" || port < 1 || port > 65535 {
-		return rawList
-	}
-	hasManagedEdge := false
-	for _, item := range rawList {
-		ep, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		managedBy, _ := ep[edgeAccessManagedByKey].(string)
-		if managedBy == edgeAccessManagedByValue {
-			hasManagedEdge = true
-			break
-		}
-	}
-	if !hasManagedEdge {
-		return rawList
-	}
-	fallback := map[string]any{
-		"forceTls": "same",
-		"dest":     dest,
-		"port":     float64(port),
-		"remark":   edgeAccessDirectFallbackRemark,
-	}
-	// Keep the Cloudflare route first: most clients select the first profile
-	// after a subscription refresh. The direct entry remains adjacent as a
-	// labelled fallback rather than displacing the Edge option.
-	out := make([]any, 0, len(rawList)+1)
-	out = append(out, rawList...)
-	out = append(out, fallback)
-	return out
+// withSubscriptionDirectFallback is retained only to read upgrades that still
+// carry the old metadata key. Direct fallback was the previous Edge Access
+// behaviour; strict named tunnels must never re-publish the server address, so
+// managed Edge metadata is now treated like every other external proxy and no
+// synthetic direct endpoint is appended.
+func withSubscriptionDirectFallback(_ map[string]any, rawList []any, _ string, _ int) []any {
+	return rawList
 }
 
 func resolveSmartExternalProxyList(rawList []any, inbound *model.Inbound, email string) []any {

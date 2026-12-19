@@ -141,7 +141,16 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 		}
 	}
 
-	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, defaultDest, inbound.Port)
+	if strictProxies, strict := s.SubService.strictTunnelExternalProxies(inbound); strict {
+		// Strict routes are fail-closed: an empty set produces no direct
+		// substitute while the managed connector is unavailable. Treat the
+		// generated endpoint as an override too, so its Cloudflare SNI/Host
+		// replaces all origin-only transport hints.
+		externalProxies = strictProxies
+		hasExternalProxy = true
+	} else {
+		externalProxies = withSubscriptionDirectFallback(stream, externalProxies, defaultDest, inbound.Port)
+	}
 	delete(stream, "externalProxy")
 	delete(stream, edgeAccessSubscriptionFallbackKey)
 

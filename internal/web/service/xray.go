@@ -333,8 +333,9 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 			}
 
 			// Subscription-only endpoint alternatives are never handed to the
-			// running Xray inbound. This includes PHOENIX Edge Access's
-			// fallback marker as well as externalProxy itself.
+			// running Xray inbound. Strict Cloudflare Tunnel routing is owned by
+			// the local cloudflared supervisor, while legacy externalProxy
+			// metadata remains subscription-only.
 			delete(stream, "externalProxy")
 			delete(stream, "subscriptionFallback")
 
