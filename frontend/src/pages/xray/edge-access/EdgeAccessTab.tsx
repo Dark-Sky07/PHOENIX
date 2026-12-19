@@ -61,7 +61,14 @@ async function getStatus(): Promise<EdgeAccessStatus> {
 }
 
 async function stageProfile(input: EdgeAccessStageInput): Promise<EdgeAccessInbound> {
-  const msg = await HttpUtil.post<EdgeAccessInbound>('/panel/api/xray/edge-access/profiles', input, { silent: true });
+  // setupAxios deliberately form-encodes legacy panel POSTs by default. This
+  // endpoint uses Gin's ShouldBindJSON, so without this explicit content type
+  // the server receives `inboundId=…&hostname=…`, rejects it as invalid JSON,
+  // and no profile is ever staged.
+  const msg = await HttpUtil.post<EdgeAccessInbound>('/panel/api/xray/edge-access/profiles', input, {
+    silent: true,
+    headers: { 'Content-Type': 'application/json' },
+  });
   if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to stage Cloudflare edge profile');
   return msg.obj;
 }
@@ -96,7 +103,11 @@ export function EdgeAccessTab() {
 
   function handleActionError(error: unknown, action: PendingEdgeAction) {
     const message = errorMessage(error, t('pages.xray.edgeAccess.actionFailed', 'The Cloudflare Edge Access action could not be completed.'));
+    // A staging failure otherwise remains behind the open modal, which made
+    // invalid requests look like a button that silently did nothing. Surface
+    // the exact server or transport error immediately as well as in the modal.
     setActionError(message);
+    getMessage().error(message);
     if (requiresRecentReauthentication(message)) {
       setPendingReauthAction(action);
       setReauthError('');
@@ -316,6 +327,14 @@ export function EdgeAccessTab() {
           void form.validateFields().then((values) => stageMutation.mutate(values)).catch(() => undefined);
         }}
       >
+        {actionError && (
+          <Alert
+            showIcon
+            type="error"
+            message={actionError}
+            style={{ marginBottom: 16 }}
+          />
+        )}
         <Form form={form} layout="vertical">
           <Form.Item name="inboundId" label={t('pages.xray.edgeAccess.inbound', 'Inbound')} rules={[{ required: true, message: t('pages.xray.edgeAccess.selectInbound', 'Choose a compatible inbound') }]}>
             <Select
