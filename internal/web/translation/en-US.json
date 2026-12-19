@@ -2273,7 +2273,20 @@
         "remark": "Subscription label",
         "remarkHint": "Shown only in client subscriptions; defaults to “Cloudflare edge”.",
         "defaultRemark": "Cloudflare edge",
-        "removeConfirm": "Remove this Cloudflare subscription alternative? Direct profiles and manually-created alternatives stay unchanged."
+        "removeConfirm": "Remove this Cloudflare subscription alternative? Direct profiles and manually-created alternatives stay unchanged.",
+        "statusLoadFailed": "Cloudflare Edge Access status could not be loaded. Refresh and resolve the displayed error before staging.",
+        "noEligible": "No eligible inbound is available. Use a local enabled VLESS, VMess, or Trojan inbound on TLS port 443 with WebSocket or gRPC and an origin certificate.",
+        "actionFailed": "The Cloudflare Edge Access action could not be completed.",
+        "stageSucceeded": "Cloudflare hostname staged. The direct fallback remains available in subscriptions.",
+        "removeSucceeded": "Cloudflare subscription alternative removed.",
+        "confirmIdentity": "Confirm identity",
+        "reauthTitle": "Confirm sensitive Cloudflare Edge action",
+        "reauthDescription": "Confirm your password to stage or remove a Cloudflare subscription alternative. This verification is valid for 10 minutes and does not log you out.",
+        "currentPassword": "Current password",
+        "passwordRequired": "Password is required.",
+        "authenticationCode": "Two-factor or recovery code, if enabled",
+        "reauthFailed": "Could not confirm this sensitive action.",
+        "reauthSucceeded": "Sensitive actions are confirmed for the next 10 minutes."
       }
     },
     "checkout": {
