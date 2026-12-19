@@ -41,6 +41,10 @@ type SubService struct {
 	// inbound whose NodeID is set. Keeps the per-link host derivation
 	// O(1) instead of O(N) DB hits.
 	nodesByID map[int]*model.Node
+	// strictTunnelRoutes memoizes the panel-local connector decision once per
+	// subscription request. A subscription can contain many clients for one
+	// inbound; without this cache each link would re-query tunnel health.
+	strictTunnelRoutes map[int]strictTunnelEndpointState
 }
 
 // NewSubService creates a new subscription service with the given configuration.
@@ -66,6 +70,7 @@ func (s *SubService) PrepareForRequest(host string) {
 	}
 	s.address = host
 	s.loadNodes()
+	s.strictTunnelRoutes = make(map[int]strictTunnelEndpointState)
 }
 
 func (s *SubService) configuredPublicHost() string {
@@ -859,7 +864,16 @@ func (s *SubService) genVmessLink(inbound *model.Inbound, email string) string {
 	obj["scy"] = clients[clientIndex].Security
 
 	externalProxies, _ := stream["externalProxy"].([]any)
-	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
+	if strictProxies, strict := s.strictTunnelExternalProxies(inbound); strict {
+		// A configured strict route fails closed. Never emit the normal server
+		// address while cloudflared is starting, degraded, or unverified.
+		if len(strictProxies) == 0 {
+			return ""
+		}
+		externalProxies = strictProxies
+	} else {
+		externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
+	}
 
 	if len(externalProxies) > 0 {
 		return s.buildVmessExternalProxyLinks(externalProxies, obj, inbound, email)
@@ -930,7 +944,16 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 	}
 
 	externalProxies, _ := stream["externalProxy"].([]any)
-	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
+	if strictProxies, strict := s.strictTunnelExternalProxies(inbound); strict {
+		// A configured strict route fails closed. Never emit the normal server
+		// address while cloudflared is starting, degraded, or unverified.
+		if len(strictProxies) == 0 {
+			return ""
+		}
+		externalProxies = strictProxies
+	} else {
+		externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
+	}
 
 	if len(externalProxies) > 0 {
 		return s.buildExternalProxyURLLinks(
@@ -983,7 +1006,16 @@ func (s *SubService) genTrojanLink(inbound *model.Inbound, email string) string 
 	}
 
 	externalProxies, _ := stream["externalProxy"].([]any)
-	externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
+	if strictProxies, strict := s.strictTunnelExternalProxies(inbound); strict {
+		// A configured strict route fails closed. Never emit the normal server
+		// address while cloudflared is starting, degraded, or unverified.
+		if len(strictProxies) == 0 {
+			return ""
+		}
+		externalProxies = strictProxies
+	} else {
+		externalProxies = withSubscriptionDirectFallback(stream, externalProxies, address, inbound.Port)
+	}
 
 	if len(externalProxies) > 0 {
 		return s.buildExternalProxyURLLinks(
@@ -1574,6 +1606,17 @@ func applyExternalProxyTLSObj(ep map[string]any, obj map[string]any, security st
 		for _, key := range []string{"sni", "fp", "alpn", "pcs", "ech"} {
 			delete(obj, key)
 		}
+		// The WebSocket Host / gRPC authority is client-visible too. A strict
+		// Cloudflare route must not retain an origin hostname in the share link,
+		// and Cloudflare needs its public hostname to select the ingress rule.
+		if host, ok := externalProxyPublicHost(ep); ok {
+			if _, exists := obj["host"]; exists {
+				obj["host"] = host
+			}
+			if _, exists := obj["authority"]; exists {
+				obj["authority"] = host
+			}
+		}
 	}
 	if sni, ok := externalProxySNI(ep); ok {
 		obj["sni"] = sni
@@ -1599,6 +1642,14 @@ func applyExternalProxyTLSParams(ep map[string]any, params map[string]string, se
 	if externalProxyClearsTLSHints(ep) {
 		for _, key := range []string{"sni", "fp", "alpn", "pcs", "ech"} {
 			delete(params, key)
+		}
+		if host, ok := externalProxyPublicHost(ep); ok {
+			if _, exists := params["host"]; exists {
+				params["host"] = host
+			}
+			if _, exists := params["authority"]; exists {
+				params["authority"] = host
+			}
 		}
 	}
 	if sni, ok := externalProxySNI(ep); ok {
@@ -1653,6 +1704,19 @@ func cloneStreamForExternalProxy(stream map[string]any) map[string]any {
 		clonedTs["settings"] = cloneMap(inner)
 	}
 	out["tlsSettings"] = clonedTs
+	// Strict Cloudflare routes also replace WebSocket Host. Keep nested stream
+	// maps independent per endpoint so one route cannot leak its public host
+	// into another endpoint generated in the same subscription response.
+	if ws, ok := out["wsSettings"].(map[string]any); ok && ws != nil {
+		clonedWS := cloneMap(ws)
+		if headers, ok := clonedWS["headers"].(map[string]any); ok && headers != nil {
+			clonedWS["headers"] = cloneMap(headers)
+		}
+		out["wsSettings"] = clonedWS
+	}
+	if grpc, ok := out["grpcSettings"].(map[string]any); ok && grpc != nil {
+		out["grpcSettings"] = cloneMap(grpc)
+	}
 	return out
 }
 
@@ -1674,6 +1738,7 @@ func applyExternalProxyTLSToStream(ep map[string]any, stream map[string]any, sec
 			delete(settings, "pinnedPeerCertSha256")
 			delete(settings, "echConfigList")
 		}
+		applyExternalProxyTransportHost(ep, stream)
 	}
 	if sni, ok := externalProxySNI(ep); ok {
 		tlsSettings["serverName"] = sni
@@ -1708,11 +1773,54 @@ func applyExternalProxyTLSToStream(ep map[string]any, stream map[string]any, sec
 	}
 }
 
+func applyExternalProxyTransportHost(ep map[string]any, stream map[string]any) {
+	host, ok := externalProxyPublicHost(ep)
+	if !ok {
+		return
+	}
+	network, _ := stream["network"].(string)
+	switch network {
+	case "ws":
+		ws, _ := stream["wsSettings"].(map[string]any)
+		if ws == nil {
+			ws = map[string]any{}
+			stream["wsSettings"] = ws
+		}
+		ws["host"] = host
+		headers, _ := ws["headers"].(map[string]any)
+		if headers == nil {
+			headers = map[string]any{}
+		} else {
+			for key := range headers {
+				if strings.EqualFold(key, "host") {
+					delete(headers, key)
+				}
+			}
+		}
+		headers["Host"] = host
+		ws["headers"] = headers
+	case "grpc":
+		grpc, _ := stream["grpcSettings"].(map[string]any)
+		if grpc == nil {
+			grpc = map[string]any{}
+			stream["grpcSettings"] = grpc
+		}
+		grpc["authority"] = host
+	}
+}
+
 func externalProxySNI(ep map[string]any) (string, bool) {
 	if sni, ok := ep["sni"].(string); ok && sni != "" {
 		return sni, true
 	}
 	return "", false
+}
+
+func externalProxyPublicHost(ep map[string]any) (string, bool) {
+	if host, ok := ep["host"].(string); ok && strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host), true
+	}
+	return externalProxySNI(ep)
 }
 
 func externalProxyALPN(value any) (string, bool) {

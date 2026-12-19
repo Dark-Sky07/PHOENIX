@@ -123,6 +123,11 @@ func persistentModels() []any {
 		&model.FleetPoolMember{},
 		&model.FleetAgentTunnelStatus{},
 		&model.ManagedTunnel{},
+		// Local panel-managed Cloudflare named-tunnel state. It is distinct from
+		// Fleet managed tunnels: no remote agent is needed to supervise this
+		// connector on the panel host.
+		&model.CloudflareTunnelConnector{},
+		&model.CloudflareTunnelRoute{},
 		&model.ApiToken{},
 		&model.LoginProtection{},
 		&model.UserSession{},

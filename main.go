@@ -97,6 +97,13 @@ func runWebServer() {
 	if err != nil {
 		log.Fatalf("Error initializing database: %v", err)
 	}
+	// A persisted connector observation cannot prove that cloudflared survived
+	// this panel restart. Reset it before subscription HTTP routes are exposed;
+	// strict Cloudflare profiles remain fail-closed until this process observes
+	// a newly registered edge connection.
+	if err := service.ResetPanelCloudflareTunnelRuntimeStatus(); err != nil {
+		log.Printf("Reset Cloudflare Tunnel runtime status: %v", err)
+	}
 	// Fail before declaring the panel service ready when a previous/manual
 	// installation left an incompatible core in the managed bin directory.
 	// Without this check the HTTP panel stays active while Xray exits before

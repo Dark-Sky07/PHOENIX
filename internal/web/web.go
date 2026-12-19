@@ -325,6 +325,18 @@ func (s *Server) startTask(restartXray bool) {
 			logger.Warning("start xray failed:", err)
 		}
 	}
+	// Cloudflare named-tunnel connectors run locally beside Xray. Reconcile
+	// after the initial core start, then keep their process/health evidence
+	// current without ever exposing a panel listener to the connector.
+	if err := service.ReconcilePanelManagedCloudflareTunnels(); err != nil {
+		logger.Warning("reconcile Cloudflare Tunnel connectors failed:", err)
+	}
+	s.cron.AddFunc("@every 10s", func() {
+		if err := service.ReconcilePanelManagedCloudflareTunnels(); err != nil {
+			logger.Warning("reconcile Cloudflare Tunnel connectors failed:", err)
+		}
+	})
+
 	// Check whether xray is running every second
 	s.cron.AddJob("@every 1s", job.NewCheckXrayRunningJob())
 
@@ -623,6 +635,10 @@ func (s *Server) stop(stopXray bool, stopTgBot bool) error {
 		<-s.cron.Stop().Done()
 	}
 	if stopXray {
+		// Prevent new Cloudflare-originated sessions while the local core is
+		// being stopped. The supervisor owns only outbound cloudflared children;
+		// it never changes firewall or DNS state on shutdown.
+		service.StopPanelManagedCloudflareTunnels()
 		// Capture a final best-effort Xray batch while the core and traffic
 		// writer are still alive. Active connections can transfer more bytes
 		// until the core actually stops; this is not a lossless barrier.
