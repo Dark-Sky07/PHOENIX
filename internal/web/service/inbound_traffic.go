@@ -775,9 +775,9 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 		}
 	}
 
-	err = tx.Save(inbounds).Error
+	err = persistInboundSettingsOnly(tx, inbounds)
 	if err != nil {
-		logger.Warning("AddClientTraffic update inbounds ", err)
+		logger.Warning("AddClientTraffic update inbound settings ", err)
 		logger.Error(inbounds)
 	} else {
 		for _, ib := range inbounds {
@@ -1013,7 +1013,7 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 		}
 		inbounds[inbound_index].Settings = string(newSettings)
 	}
-	err = tx.Save(inbounds).Error
+	err = persistInboundSettingsOnly(tx, inbounds)
 	if err != nil {
 		return false, 0, err
 	}

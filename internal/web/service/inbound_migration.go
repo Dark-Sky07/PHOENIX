@@ -206,11 +206,12 @@ func (s *InboundService) MigrationRequirements() (err error) {
 			return err
 		}
 	}
-	// GORM reports ErrEmptySlice for Save([]T{}). A fresh installation has no
-	// user inbounds yet, which is already the desired migrated state; do not
-	// turn that normal condition into a failed `x-ui migrate` command.
+	// This migration only changes settings. Do not Save complete inbound rows:
+	// it can overwrite subscription-only stream metadata (such as a staged
+	// Edge Access endpoint) that was written after this transaction read its
+	// inbound snapshot.
 	if len(inbounds) > 0 {
-		if saveErr := tx.Save(inbounds).Error; saveErr != nil {
+		if saveErr := persistInboundSettingsOnly(tx, inbounds); saveErr != nil {
 			err = saveErr
 			return err
 		}
