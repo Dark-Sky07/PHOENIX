@@ -1,10 +1,13 @@
 package sub
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/Dark-Sky07/phoenix/internal/database"
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
+	"github.com/Dark-Sky07/phoenix/internal/web/service"
 )
 
 func TestWithSubscriptionDirectFallbackOnlyForManagedEdge(t *testing.T) {
@@ -32,6 +35,105 @@ func TestWithSubscriptionDirectFallbackOnlyForManagedEdge(t *testing.T) {
 	entries = withSubscriptionDirectFallback(stream, manual, "direct.example.com", 443)
 	if len(entries) != 1 {
 		t.Fatalf("manual external proxy entries must preserve existing semantics, got %d entries", len(entries))
+	}
+}
+
+func TestStageEmitsCloudflareAndDirectEndpointsInSubscriptions(t *testing.T) {
+	initSubDB(t)
+	const (
+		subID      = "edge-subscription"
+		email      = "edge-client@example.test"
+		clientID   = "769c4f64-e61f-4f9e-879e-55378a7fcbe3"
+		edgeHost   = "edge.example.test"
+		directHost = "direct.example.test"
+	)
+
+	inbound := &model.Inbound{
+		UserId:   1,
+		Tag:      "vless-edge-subscription",
+		Remark:   "VLESS Edge",
+		Enable:   true,
+		Port:     443,
+		Protocol: model.VLESS,
+		Settings: `{"clients":[{"id":"` + clientID + `","email":"` + email + `","enable":true,"subId":"` + subID + `"}]}`,
+		StreamSettings: `{
+			"network":"ws",
+			"security":"tls",
+			"wsSettings":{"path":"/edge","headers":{"Host":"origin.example.test"}},
+			"tlsSettings":{"certificates":[{}]}
+		}`,
+	}
+	if err := database.GetDB().Create(inbound).Error; err != nil {
+		t.Fatalf("create inbound: %v", err)
+	}
+	seedSubClient(t, inbound, &model.ClientRecord{Email: email, SubID: subID, UUID: clientID, Enable: true})
+
+	staged, err := (&service.EdgeAccessService{}).Stage(service.EdgeAccessStageInput{
+		InboundID: inbound.Id,
+		Hostname:  edgeHost,
+		Remark:    "Cloudflare edge",
+	})
+	if err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	if len(staged.Profiles) != 1 || staged.Profiles[0].Hostname != edgeHost || !staged.DirectFallback {
+		t.Fatalf("staged profile response = %#v", staged)
+	}
+
+	// Reload from the database before rendering: this proves that every
+	// subscription format consumes the durable Stage metadata rather than the
+	// service's in-memory response object.
+	var stored model.Inbound
+	if err := database.GetDB().First(&stored, inbound.Id).Error; err != nil {
+		t.Fatalf("reload staged inbound: %v", err)
+	}
+	if !strings.Contains(stored.StreamSettings, `"externalProxy"`) || !strings.Contains(stored.StreamSettings, `"subscriptionFallback":true`) {
+		t.Fatalf("staged stream settings = %s", stored.StreamSettings)
+	}
+
+	textSvc := NewSubService(false, "-ie")
+	links, _, _, _, err := textSvc.GetSubs(subID, directHost)
+	if err != nil {
+		t.Fatalf("GetSubs: %v", err)
+	}
+	if len(links) != 1 {
+		t.Fatalf("text link records = %d, want 1: %#v", len(links), links)
+	}
+	textEndpoints := strings.Split(links[0], "\n")
+	if len(textEndpoints) != 2 || !strings.Contains(textEndpoints[0], "@"+edgeHost+":443") || !strings.Contains(textEndpoints[1], "@"+directHost+":443") {
+		t.Fatalf("text endpoints = %#v; want Edge then direct fallback", textEndpoints)
+	}
+
+	jsonBody, _, err := NewSubJsonService("", "", "", NewSubService(false, "-ie")).GetJson(subID, directHost)
+	if err != nil {
+		t.Fatalf("GetJson: %v", err)
+	}
+	if !strings.Contains(jsonBody, edgeHost) || !strings.Contains(jsonBody, directHost) {
+		t.Fatalf("JSON subscription omitted Edge or direct endpoint: %s", jsonBody)
+	}
+
+	clashBody, _, err := NewSubClashService(false, "", NewSubService(false, "-ie")).GetClash(subID, directHost)
+	if err != nil {
+		t.Fatalf("GetClash: %v", err)
+	}
+	if !strings.Contains(clashBody, edgeHost) || !strings.Contains(clashBody, directHost) {
+		t.Fatalf("Clash subscription omitted Edge or direct endpoint: %s", clashBody)
+	}
+
+	singboxBody, _, err := NewSubSingboxService(NewSubService(false, "-ie")).GetSingbox(subID, directHost)
+	if err != nil {
+		t.Fatalf("GetSingbox: %v", err)
+	}
+	var singboxDoc struct {
+		Outbounds []struct {
+			Server string `json:"server"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(singboxBody), &singboxDoc); err != nil {
+		t.Fatalf("decode sing-box subscription: %v\n%s", err, singboxBody)
+	}
+	if len(singboxDoc.Outbounds) != 2 || singboxDoc.Outbounds[0].Server != edgeHost || singboxDoc.Outbounds[1].Server != directHost {
+		t.Fatalf("sing-box endpoints = %#v; want Edge then direct fallback", singboxDoc.Outbounds)
 	}
 }
 
