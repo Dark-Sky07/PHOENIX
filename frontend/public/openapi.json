@@ -12816,8 +12816,9 @@
         "tags": [
           "Xray Settings"
         ],
-        "summary": "List local inbounds and classify their Cloudflare Edge Access compatibility without probing Cloudflare, changing DNS, exposing credentials, or changing Xray. Only enabled local VLESS, VMess, and Trojan WS/gRPC TLS inbounds on port 443 with an origin certificate can be staged. Reality, raw TCP, UDP, remote-node, disabled, and certificate-less inbounds remain direct-only.",
+        "summary": "Legacy metadata-only Cloudflare Edge profiles. This read-only inventory remains for migration and cleanup; use /xray/tunnel-access/status for real panel-managed Cloudflare Tunnel state.",
         "operationId": "get_panel_api_xray_edge_access_status",
+        "deprecated": true,
         "responses": {
           "200": {
             "description": "Successful response",
@@ -12846,8 +12847,9 @@
         "tags": [
           "Xray Settings"
         ],
-        "summary": "Stage a Cloudflare-proxied hostname as an additional subscription endpoint for one compatible inbound. Requires an interactive recently reauthenticated superadmin session. It neither accepts Cloudflare credentials nor edits DNS, firewall, running Xray listeners, or a Cloudflare Tunnel. Subscription emitters retain an explicitly labelled direct fallback.",
+        "summary": "Retired. Metadata-only Edge staging does not create or supervise a Cloudflare Tunnel and is rejected. Create a named-tunnel connector and strict hostname route instead.",
         "operationId": "post_panel_api_xray_edge_access_profiles",
+        "deprecated": true,
         "requestBody": {
           "required": true,
           "content": {
@@ -12910,8 +12912,9 @@
         "tags": [
           "Xray Settings"
         ],
-        "summary": "Remove one PHOENIX-managed Cloudflare Edge subscription alternative. Manual externalProxy entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.",
+        "summary": "Remove one retired metadata-only Cloudflare Edge profile during migration. Requires an interactive recently reauthenticated superadmin session.",
         "operationId": "delete_panel_api_xray_edge_access_inbounds_inboundId_profiles_profileId",
+        "deprecated": true,
         "parameters": [
           {
             "name": "inboundId",
@@ -12960,8 +12963,9 @@
         "tags": [
           "Xray Settings"
         ],
-        "summary": "Axios-compatible alias for deleting one PHOENIX-managed Cloudflare Edge subscription alternative. Manual entries and direct profiles remain unchanged. Requires an interactive recently reauthenticated superadmin session.",
+        "summary": "Compatibility alias for removing one retired metadata-only Cloudflare Edge profile during migration.",
         "operationId": "post_panel_api_xray_edge_access_inbounds_inboundId_profiles_profileId_del",
+        "deprecated": true,
         "parameters": [
           {
             "name": "inboundId",
@@ -12979,6 +12983,340 @@
             "description": "Managed edge profile UUID.",
             "schema": {
               "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/tunnel-access/status": {
+      "get": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "List real panel-managed Cloudflare named-tunnel connector status, private-origin binding readiness, strict hostname routes, and compatible local Xray inbounds. Credentials are never included. A non-healthy connector is withheld from strict subscriptions rather than falling back to a server IP.",
+        "operationId": "get_panel_api_xray_tunnel_access_status",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/tunnel-access/install": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Download the pinned, checksum-verified cloudflared Linux binary into the panel-managed binary directory and start reconciliation. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "post_panel_api_xray_tunnel_access_install",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/tunnel-access/connectors": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Store a Cloudflare named-tunnel UUID and its JSON credentials encrypted at rest. The credential is delivered only to the local cloudflared supervisor through an owner-only file and is never returned by this API. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "post_panel_api_xray_tunnel_access_connectors",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Local connector name."
+                  },
+                  "tunnelId": {
+                    "type": "string",
+                    "description": "Cloudflare named-tunnel UUID."
+                  },
+                  "credentials": {
+                    "type": "string",
+                    "description": "Named-tunnel credential JSON from Cloudflare (write-only)."
+                  }
+                },
+                "required": [
+                  "name",
+                  "tunnelId",
+                  "credentials"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/tunnel-access/connectors/{id}": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Update a named-tunnel connector or replace its write-only credentials. Routes remain fail-closed while the local connector is restarted with the new configuration. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "post_panel_api_xray_tunnel_access_connectors_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connector ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Local connector name."
+                  },
+                  "tunnelId": {
+                    "type": "string",
+                    "description": "Cloudflare named-tunnel UUID. Replacing it also requires replacement credentials."
+                  },
+                  "credentials": {
+                    "type": "string",
+                    "description": "Optional replacement named-tunnel credential JSON (write-only). Omit to preserve the encrypted credential."
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Whether the local connector should run. Disabled routes remain withheld from subscriptions."
+                  }
+                },
+                "required": [
+                  "name",
+                  "tunnelId",
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/tunnel-access/connectors/{id}/del": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Delete an unassigned named-tunnel connector and stop its local cloudflared child. Connectors with strict routes must have those routes removed first. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "post_panel_api_xray_tunnel_access_connectors_id_del",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connector ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/tunnel-access/routes": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Create a strict Cloudflare hostname route for one compatible local TLS WebSocket/gRPC inbound. The panel moves that origin to loopback, restarts Xray, configures the local cloudflared ingress, and emits no direct subscription fallback. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "post_panel_api_xray_tunnel_access_routes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "connectorId": {
+                    "type": "integer",
+                    "description": "Enabled panel-managed connector ID."
+                  },
+                  "inboundId": {
+                    "type": "integer",
+                    "description": "Compatible local inbound ID."
+                  },
+                  "hostname": {
+                    "type": "string",
+                    "description": "Cloudflare hostname whose proxied CNAME points to the named tunnel."
+                  }
+                },
+                "required": [
+                  "connectorId",
+                  "inboundId",
+                  "hostname"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/tunnel-access/routes/{id}/del": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Remove a strict hostname route. Removing the final route for an inbound restores its recorded prior listener binding and restarts Xray. Requires an interactive recently reauthenticated superadmin session.",
+        "operationId": "post_panel_api_xray_tunnel_access_routes_id_del",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Strict route ID.",
+            "schema": {
+              "type": "integer"
             }
           }
         ],

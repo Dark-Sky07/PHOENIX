@@ -98,7 +98,7 @@ export default function XrayPage() {
     { slug: 'routing', icon: <SwapOutlined />, label: t('pages.xray.Routings') },
     { slug: 'outbound', icon: <SendOutlined />, label: t('pages.xray.Outbounds') },
     { slug: 'balancer', icon: <ClusterOutlined />, label: t('pages.xray.Balancers') },
-    { slug: 'edge', icon: <CloudOutlined />, label: t('pages.xray.edgeAccess.nav', 'Cloudflare Edge') },
+    { slug: 'edge', icon: <CloudOutlined />, label: t('pages.xray.edgeAccess.nav', 'Cloudflare Tunnel') },
     { slug: 'direct', icon: <SafetyCertificateOutlined />, label: t('pages.xray.directAccess.nav', 'Smart Direct') },
     { slug: 'dns', icon: <DatabaseOutlined />, label: 'DNS' },
     { slug: 'advanced', icon: <CodeOutlined />, label: t('pages.xray.advancedTemplate') },

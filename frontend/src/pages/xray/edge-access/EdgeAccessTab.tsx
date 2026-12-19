@@ -1,22 +1,49 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Alert, Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { CloudOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { CloudDownloadOutlined, CloudOutlined, DeleteOutlined, EditOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 
 import { keys } from '@/api/queryKeys';
 import { HttpUtil } from '@/utils';
 import { getMessage } from '@/utils/messageBus';
 
-interface EdgeAccessProfile {
-  id: string;
-  hostname: string;
-  sni: string;
-  port: number;
-  remark: string;
+interface TunnelInstall {
+  supported: boolean;
+  installed: boolean;
+  managedPath?: string;
+  releaseVersion?: string;
+  reason?: string;
 }
 
-interface EdgeAccessInbound {
+interface TunnelRoute {
+  id: number;
+  connectorId: number;
+  inboundId: number;
+  hostname: string;
+  remark: string;
+  enabled: boolean;
+  originPort: number;
+  loopbackBound: boolean;
+  ready: boolean;
+  readinessReason?: string;
+  dnsCnameExpected: string;
+}
+
+interface TunnelConnector {
+  id: number;
+  name: string;
+  tunnelId: string;
+  hasCredentials: boolean;
+  enabled: boolean;
+  status: string;
+  pid: number;
+  lastError?: string;
+  lastObservedAt?: number;
+  routes: TunnelRoute[];
+}
+
+interface TunnelInbound {
   inboundId: number;
   inboundTag: string;
   remark: string;
@@ -29,114 +56,197 @@ interface EdgeAccessInbound {
   eligible: boolean;
   reason?: string;
   originCertificateConfigured: boolean;
-  directFallback: boolean;
-  profiles: EdgeAccessProfile[];
-  manualExternalProxyCount: number;
+  listen: string;
+  loopbackBound: boolean;
+  strictTunnelRouteCount: number;
 }
 
-interface EdgeAccessStatus {
+interface TunnelStatus {
+  install: TunnelInstall;
+  connectors: TunnelConnector[];
+  inbounds: TunnelInbound[];
   eligibleInbounds: number;
-  stagedProfiles: number;
-  inbounds: EdgeAccessInbound[];
+  strictRoutes: number;
 }
 
-type EdgeAccessStageInput = { inboundId: number; hostname: string; remark?: string };
-type EdgeAccessDeleteInput = { inboundId: number; profileId: string };
-type PendingEdgeAction =
-  | { kind: 'stage'; input: EdgeAccessStageInput }
-  | { kind: 'delete'; input: EdgeAccessDeleteInput };
+type ConnectorInput = { name: string; tunnelId: string; credentials?: string; enabled: boolean };
+type RouteInput = { connectorId: number; inboundId: number; hostname: string; remark?: string };
+
+const JSON_OPTIONS = { silent: true, headers: { 'Content-Type': 'application/json' } } as const;
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim() ? error.message : fallback;
 }
 
-function requiresRecentReauthentication(messageText: string): boolean {
+function needsRecentAuthentication(messageText: string): boolean {
   return messageText.toLowerCase().includes('recent reauthentication required');
 }
 
-async function getStatus(): Promise<EdgeAccessStatus> {
-  const msg = await HttpUtil.get<EdgeAccessStatus>('/panel/api/xray/edge-access/status', undefined, { silent: true });
-  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to load Cloudflare Edge Access status');
-  return msg.obj;
+function statusColor(status: string): 'success' | 'processing' | 'warning' | 'error' | 'default' {
+  if (status === 'healthy') return 'success';
+  if (status === 'starting') return 'processing';
+  if (status === 'degraded') return 'warning';
+  if (status === 'error') return 'error';
+  return 'default';
 }
 
-async function stageProfile(input: EdgeAccessStageInput): Promise<EdgeAccessInbound> {
-  // setupAxios deliberately form-encodes legacy panel POSTs by default. This
-  // endpoint uses Gin's ShouldBindJSON, so without this explicit content type
-  // the server receives `inboundId=…&hostname=…`, rejects it as invalid JSON,
-  // and no profile is ever staged.
-  const msg = await HttpUtil.post<EdgeAccessInbound>('/panel/api/xray/edge-access/profiles', input, {
-    silent: true,
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to stage Cloudflare edge profile');
-  return msg.obj;
+function transportLabel(row: TunnelInbound): string {
+  return `${row.protocol.toUpperCase()} · ${row.network || '—'} · ${row.security || 'none'} · local :${row.port}`;
 }
 
-async function deleteProfile(input: EdgeAccessDeleteInput): Promise<EdgeAccessInbound> {
-  const msg = await HttpUtil.post<EdgeAccessInbound>(`/panel/api/xray/edge-access/inbounds/${input.inboundId}/profiles/${encodeURIComponent(input.profileId)}/del`, undefined, { silent: true });
-  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to remove Cloudflare edge profile');
+async function getStatus(): Promise<TunnelStatus> {
+  const msg = await HttpUtil.get<TunnelStatus>('/panel/api/xray/tunnel-access/status', undefined, { silent: true });
+  if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Unable to load Cloudflare Tunnel status');
   return msg.obj;
-}
-
-function transportLabel(row: EdgeAccessInbound): string {
-  return `${row.protocol.toUpperCase()} · ${row.network || '—'} · ${row.security || 'none'} · :${row.port}`;
 }
 
 export function EdgeAccessTab() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const statusQuery = useQuery({
-    queryKey: keys.xray.edgeAccess(),
-    queryFn: getStatus,
-    staleTime: 20_000,
-  });
-  const [form] = Form.useForm<EdgeAccessStageInput>();
-  const [stageOpen, setStageOpen] = useState(false);
+  const [connectorForm] = Form.useForm<ConnectorInput>();
+  const [routeForm] = Form.useForm<RouteInput>();
+  const [connectorOpen, setConnectorOpen] = useState(false);
+  const [editingConnector, setEditingConnector] = useState<TunnelConnector | null>(null);
+  const [routeOpen, setRouteOpen] = useState(false);
   const [actionError, setActionError] = useState('');
   const [reauthOpen, setReauthOpen] = useState(false);
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthCode, setReauthCode] = useState('');
   const [reauthError, setReauthError] = useState('');
   const [reauthing, setReauthing] = useState(false);
-  const [pendingReauthAction, setPendingReauthAction] = useState<PendingEdgeAction | null>(null);
+  const [pendingRetry, setPendingRetry] = useState<(() => Promise<void>) | null>(null);
 
-  function handleActionError(error: unknown, action: PendingEdgeAction) {
-    const message = errorMessage(error, t('pages.xray.edgeAccess.actionFailed', 'The Cloudflare Edge Access action could not be completed.'));
-    // A staging failure otherwise remains behind the open modal, which made
-    // invalid requests look like a button that silently did nothing. Surface
-    // the exact server or transport error immediately as well as in the modal.
+  const statusQuery = useQuery({
+    queryKey: keys.xray.edgeAccess(),
+    queryFn: getStatus,
+    staleTime: 8_000,
+    refetchInterval: 10_000,
+  });
+  const status = statusQuery.data;
+
+  const invalidate = async () => {
+    await queryClient.invalidateQueries({ queryKey: keys.xray.edgeAccess() });
+  };
+
+  function reportActionError(error: unknown, retry?: () => Promise<void>) {
+    const message = errorMessage(error, t('pages.xray.edgeAccess.actionFailed', 'The Cloudflare Tunnel action could not be completed.'));
     setActionError(message);
     getMessage().error(message);
-    if (requiresRecentReauthentication(message)) {
-      setPendingReauthAction(action);
+    if (retry && needsRecentAuthentication(message)) {
+      setPendingRetry(() => retry);
       setReauthError('');
       setReauthOpen(true);
     }
   }
 
-  const stageMutation = useMutation({
-    mutationFn: stageProfile,
+  const installMutation = useMutation({
+    mutationFn: async () => {
+      const msg = await HttpUtil.post<TunnelInstall>('/panel/api/xray/tunnel-access/install', undefined, { silent: true });
+      if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Could not install cloudflared');
+      return msg.obj;
+    },
     onSuccess: async () => {
       setActionError('');
-      setPendingReauthAction(null);
-      setStageOpen(false);
-      form.resetFields();
-      getMessage().success(t('pages.xray.edgeAccess.stageSucceeded', 'Cloudflare hostname staged. The direct fallback remains available in subscriptions.'));
-      await queryClient.invalidateQueries({ queryKey: keys.xray.edgeAccess() });
+      getMessage().success(t('pages.xray.edgeAccess.installSucceeded', 'cloudflared was installed and connector reconciliation started.'));
+      await invalidate();
     },
-    onError: (error, input) => handleActionError(error, { kind: 'stage', input }),
   });
-  const deleteMutation = useMutation({
-    mutationFn: deleteProfile,
+
+  const connectorMutation = useMutation({
+    mutationFn: async (input: ConnectorInput) => {
+      const msg = await HttpUtil.post<TunnelConnector>('/panel/api/xray/tunnel-access/connectors', input, JSON_OPTIONS);
+      if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Could not save the Cloudflare connector');
+      return msg.obj;
+    },
     onSuccess: async () => {
       setActionError('');
-      setPendingReauthAction(null);
-      getMessage().success(t('pages.xray.edgeAccess.removeSucceeded', 'Cloudflare subscription alternative removed.'));
-      await queryClient.invalidateQueries({ queryKey: keys.xray.edgeAccess() });
+      setConnectorOpen(false);
+      setEditingConnector(null);
+      connectorForm.resetFields();
+      getMessage().success(t('pages.xray.edgeAccess.connectorSaved', 'Cloudflare named-tunnel connector saved.'));
+      await invalidate();
     },
-    onError: (error, input) => handleActionError(error, { kind: 'delete', input }),
   });
+
+  const updateConnectorMutation = useMutation({
+    mutationFn: async ({ id, input }: { id: number; input: ConnectorInput }) => {
+      const msg = await HttpUtil.post<TunnelConnector>(`/panel/api/xray/tunnel-access/connectors/${id}`, input, JSON_OPTIONS);
+      if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Could not update the Cloudflare connector');
+      return msg.obj;
+    },
+    onSuccess: async () => {
+      setActionError('');
+      setConnectorOpen(false);
+      setEditingConnector(null);
+      connectorForm.resetFields();
+      getMessage().success(t('pages.xray.edgeAccess.connectorUpdated', 'Cloudflare named-tunnel connector updated.'));
+      await invalidate();
+    },
+  });
+
+  const routeMutation = useMutation({
+    mutationFn: async (input: RouteInput) => {
+      const msg = await HttpUtil.post<TunnelRoute>('/panel/api/xray/tunnel-access/routes', input, JSON_OPTIONS);
+      if (!msg.success || !msg.obj) throw new Error(msg.msg || 'Could not create the strict hostname route');
+      return msg.obj;
+    },
+    onSuccess: async () => {
+      setActionError('');
+      setRouteOpen(false);
+      routeForm.resetFields();
+      getMessage().success(t('pages.xray.edgeAccess.routeSaved', 'Strict Tunnel route saved. The origin was moved to loopback and no direct subscription fallback is emitted.'));
+      await invalidate();
+    },
+  });
+
+  const deleteRouteMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const msg = await HttpUtil.post(`/panel/api/xray/tunnel-access/routes/${id}/del`, undefined, { silent: true });
+      if (!msg.success) throw new Error(msg.msg || 'Could not remove the strict hostname route');
+    },
+    onSuccess: async () => {
+      setActionError('');
+      getMessage().success(t('pages.xray.edgeAccess.routeRemoved', 'Strict Tunnel route removed.'));
+      await invalidate();
+    },
+  });
+
+  const deleteConnectorMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const msg = await HttpUtil.post(`/panel/api/xray/tunnel-access/connectors/${id}/del`, undefined, { silent: true });
+      if (!msg.success) throw new Error(msg.msg || 'Could not remove the Cloudflare connector');
+    },
+    onSuccess: async () => {
+      setActionError('');
+      getMessage().success(t('pages.xray.edgeAccess.connectorRemoved', 'Cloudflare connector removed.'));
+      await invalidate();
+    },
+  });
+
+  async function submitInstall() {
+    try { await installMutation.mutateAsync(); } catch (error) { reportActionError(error, submitInstall); }
+  }
+  async function submitConnector() {
+    const values = await connectorForm.validateFields();
+    const input: ConnectorInput = { ...values, enabled: values.enabled ?? true };
+    if (editingConnector && !input.credentials?.trim()) delete input.credentials;
+    try {
+      if (editingConnector) await updateConnectorMutation.mutateAsync({ id: editingConnector.id, input });
+      else await connectorMutation.mutateAsync(input);
+    } catch (error) {
+      reportActionError(error, submitConnector);
+    }
+  }
+  async function submitRoute() {
+    const values = await routeForm.validateFields();
+    try { await routeMutation.mutateAsync(values); } catch (error) { reportActionError(error, submitRoute); }
+  }
+  async function removeRoute(id: number) {
+    try { await deleteRouteMutation.mutateAsync(id); } catch (error) { reportActionError(error, () => removeRoute(id)); }
+  }
+  async function removeConnector(id: number) {
+    try { await deleteConnectorMutation.mutateAsync(id); } catch (error) { reportActionError(error, () => removeConnector(id)); }
+  }
 
   async function confirmRecentAuthentication() {
     if (!reauthPassword) {
@@ -146,48 +256,79 @@ export function EdgeAccessTab() {
     setReauthing(true);
     setReauthError('');
     try {
-      const msg = await HttpUtil.post('/reauth', {
-        password: reauthPassword,
-        twoFactorCode: reauthCode,
-      }, { silent: true });
+      const msg = await HttpUtil.post('/reauth', { password: reauthPassword, twoFactorCode: reauthCode }, JSON_OPTIONS);
       if (!msg.success) {
         setReauthError(msg.msg || t('pages.xray.edgeAccess.reauthFailed', 'Could not confirm this sensitive action.'));
         return;
       }
-      const action = pendingReauthAction;
+      const retry = pendingRetry;
       setReauthPassword('');
       setReauthCode('');
       setReauthOpen(false);
-      setPendingReauthAction(null);
+      setPendingRetry(null);
       setActionError('');
       getMessage().success(t('pages.xray.edgeAccess.reauthSucceeded', 'Sensitive actions are confirmed for the next 10 minutes.'));
-      if (action?.kind === 'stage') stageMutation.mutate(action.input);
-      if (action?.kind === 'delete') deleteMutation.mutate(action.input);
+      if (retry) await retry();
     } finally {
       setReauthing(false);
     }
   }
 
-  function cancelRecentAuthentication() {
-    setReauthOpen(false);
-    setReauthPassword('');
-    setReauthCode('');
-    setReauthError('');
-    setPendingReauthAction(null);
-  }
+  const eligibleInbounds = useMemo(() => status?.inbounds.filter((row) => row.eligible) ?? [], [status]);
+  const canCreateRoute = !!status?.install.installed && status.connectors.some((row) => row.enabled && row.hasCredentials) && eligibleInbounds.length > 0;
 
-  const eligible = useMemo(() => statusQuery.data?.inbounds.filter((row) => row.eligible) ?? [], [statusQuery.data]);
-  const rows = statusQuery.data?.inbounds ?? [];
-  const noEligibleInbounds = !statusQuery.isLoading && !statusQuery.isError && rows.length > 0 && eligible.length === 0;
-  const stageDisabledReason = statusQuery.isError
-    ? t('pages.xray.edgeAccess.statusLoadFailed', 'Cloudflare Edge Access status could not be loaded. Refresh and resolve the displayed error before staging.')
-    : t('pages.xray.edgeAccess.noEligible', 'No eligible inbound is available. Use a local enabled VLESS, VMess, or Trojan inbound on TLS port 443 with WebSocket or gRPC and an origin certificate.');
+  const routeColumns = [
+    {
+      title: t('pages.xray.edgeAccess.hostname', 'Public hostname'),
+      dataIndex: 'hostname',
+      render: (hostname: string, row: TunnelRoute) => (
+        <Space direction="vertical" size={1}>
+          <Typography.Text strong>{hostname}:443</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.remark}</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>CNAME → {row.dnsCnameExpected}</Typography.Text>
+        </Space>
+      ),
+    },
+    {
+      title: t('pages.xray.edgeAccess.origin', 'Strict origin'),
+      key: 'origin',
+      render: (_: unknown, row: TunnelRoute) => (
+        <Space direction="vertical" size={2}>
+          <Tag color={row.loopbackBound ? 'success' : 'error'}>{row.loopbackBound ? '127.0.0.1 bound' : 'not loopback bound'}</Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>127.0.0.1:{row.originPort}</Typography.Text>
+        </Space>
+      ),
+    },
+    {
+      title: t('pages.xray.edgeAccess.health', 'Reachability evidence'),
+      key: 'health',
+      render: (_: unknown, row: TunnelRoute) => (
+        <Space direction="vertical" size={2}>
+          <Tag color={row.ready ? 'success' : 'warning'}>{row.ready ? 'Ready — strict-only' : 'Withheld from subscriptions'}</Tag>
+          {!row.ready && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.readinessReason || 'Waiting for connector health'}</Typography.Text>}
+        </Space>
+      ),
+    },
+    {
+      title: t('pages.xray.edgeAccess.actions', 'Actions'),
+      key: 'actions',
+      render: (_: unknown, row: TunnelRoute) => (
+        <Popconfirm
+          title={t('pages.xray.edgeAccess.removeRouteConfirm', 'Remove this strict route? If it is the final route for the inbound, its prior listener binding is restored.')}
+          onConfirm={() => removeRoute(row.id)}
+          okButtonProps={{ loading: deleteRouteMutation.isPending }}
+        >
+          <Button danger size="small" icon={<DeleteOutlined />}>{t('pages.xray.edgeAccess.remove', 'Remove')}</Button>
+        </Popconfirm>
+      ),
+    },
+  ];
 
-  const columns = [
+  const inboundColumns = [
     {
       title: t('pages.xray.edgeAccess.inbound', 'Inbound'),
       key: 'inbound',
-      render: (_: unknown, row: EdgeAccessInbound) => (
+      render: (_: unknown, row: TunnelInbound) => (
         <Space direction="vertical" size={1}>
           <Typography.Text strong>{row.remark || row.inboundTag || `#${row.inboundId}`}</Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.inboundTag}</Typography.Text>
@@ -196,195 +337,106 @@ export function EdgeAccessTab() {
       ),
     },
     {
-      title: t('pages.xray.edgeAccess.compatibility', 'Cloudflare compatibility'),
+      title: t('pages.xray.edgeAccess.compatibility', 'Tunnel compatibility'),
       key: 'compatibility',
-      render: (_: unknown, row: EdgeAccessInbound) => row.eligible ? (
+      render: (_: unknown, row: TunnelInbound) => row.eligible ? (
         <Space direction="vertical" size={2}>
           <Tag color="success">{t('pages.xray.edgeAccess.compatible', 'Compatible')}</Tag>
-          {!row.originCertificateConfigured && <Typography.Text type="warning" style={{ fontSize: 12 }}>
-            {t('pages.xray.edgeAccess.certMissing', 'No inbound certificate was detected. Configure the Cloudflare-to-origin TLS certificate before enabling the DNS route.')}
-          </Typography.Text>}
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.strictTunnelRouteCount > 0 ? `${row.strictTunnelRouteCount} strict route(s)` : 'No strict route yet'}</Typography.Text>
         </Space>
       ) : (
         <Space direction="vertical" size={2}>
-          <Tag>{t('pages.xray.edgeAccess.directOnly', 'Direct only')}</Tag>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.reason || 'Not compatible with Cloudflare edge access'}</Typography.Text>
+          <Tag>{t('pages.xray.edgeAccess.unsupported', 'Not supported')}</Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.reason || 'Not compatible with Cloudflare Tunnel'}</Typography.Text>
         </Space>
       ),
     },
     {
-      title: t('pages.xray.edgeAccess.profiles', 'Staged edge endpoints'),
-      key: 'profiles',
-      render: (_: unknown, row: EdgeAccessInbound) => row.profiles.length > 0 ? (
-        <Space direction="vertical" size={4}>
-          {row.profiles.map((profile) => (
-            <Space key={profile.id} wrap>
-              <Tag color="blue">{profile.hostname}:443</Tag>
-              <Typography.Text type="secondary">{profile.remark}</Typography.Text>
-              <Popconfirm
-                title={t('pages.xray.edgeAccess.removeConfirm', 'Remove this Cloudflare subscription alternative? Direct profiles and manually-created alternatives stay unchanged.')}
-                onConfirm={() => {
-                  setActionError('');
-                  deleteMutation.mutate({ inboundId: row.inboundId, profileId: profile.id });
-                }}
-              >
-                <Button type="text" danger size="small" icon={<DeleteOutlined />} loading={deleteMutation.isPending}>
-                  {t('delete', 'Delete')}
-                </Button>
-              </Popconfirm>
-            </Space>
-          ))}
-          {row.directFallback && <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t('pages.xray.edgeAccess.directRetained', 'A clearly-labelled direct fallback is included beside every staged edge endpoint.')}
-          </Typography.Text>}
-        </Space>
-      ) : <Typography.Text type="secondary">—</Typography.Text>,
+      title: t('pages.xray.edgeAccess.binding', 'Origin binding'),
+      key: 'binding',
+      render: (_: unknown, row: TunnelInbound) => <Tag color={row.loopbackBound ? 'success' : 'default'}>{row.loopbackBound ? 'loopback only' : row.listen || 'all interfaces'}</Tag>,
     },
   ];
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Alert
-        showIcon
         type="info"
-        icon={<CloudOutlined />}
-        message={t('pages.xray.edgeAccess.title', 'Cloudflare Edge Access — staged subscription alternatives')}
-        description={t('pages.xray.edgeAccess.info', 'Use a Cloudflare-proxied hostname you control for compatible TLS WebSocket or gRPC inbounds. PHOENIX publishes it as an additional client endpoint and retains the direct profile. This page never asks for a Cloudflare API token, changes DNS, starts a tunnel, restarts Xray, or promises reachability on every network.')}
+        showIcon
+        icon={<SafetyCertificateOutlined />}
+        message={t('pages.xray.edgeAccess.title', 'Cloudflare Tunnel — strict, panel-managed access')}
+        description={t('pages.xray.edgeAccess.info', 'This runs a real local cloudflared named-tunnel connector. Each enabled route moves its compatible local Xray inbound to 127.0.0.1 and publishes only the Cloudflare hostname on port 443. There is no direct IP or hostname fallback in subscriptions; unhealthy connectors fail closed.')}
       />
       <Alert
-        showIcon
         type="warning"
-        icon={<SafetyCertificateOutlined />}
-        message={t('pages.xray.edgeAccess.prerequisitesTitle', 'Before staging an endpoint')}
-        description={t('pages.xray.edgeAccess.prerequisites', 'Create the hostname and its proxied route in your Cloudflare zone yourself, route it to this server over TLS, and test it externally. Reality, raw TCP, UDP, and remote-node inbounds remain direct; they are reported here instead of being silently converted.')}
+        showIcon
+        message={t('pages.xray.edgeAccess.prerequisitesTitle', 'Required Cloudflare preparation')}
+        description={t('pages.xray.edgeAccess.prerequisites', 'In Cloudflare Zero Trust, create a named tunnel and download its JSON credentials. For every hostname, create a proxied CNAME to TUNNEL-UUID.cfargotunnel.com. Paste the credentials only into the connector form below; PHOENIX encrypts them at rest, writes them as an owner-only file, and never returns them through this API. Token-mode tunnels are not accepted because their ingress rules are not panel-managed.')}
       />
+      {actionError && <Alert type="error" showIcon closable onClose={() => setActionError('')} message={actionError} />}
 
-      <Descriptions size="small" bordered column={{ xs: 1, sm: 2, lg: 3 }}>
-        <Descriptions.Item label={t('pages.xray.edgeAccess.compatibleInbounds', 'Compatible inbounds')}>{statusQuery.data?.eligibleInbounds ?? '—'}</Descriptions.Item>
-        <Descriptions.Item label={t('pages.xray.edgeAccess.stagedProfiles', 'Staged edge endpoints')}>{statusQuery.data?.stagedProfiles ?? '—'}</Descriptions.Item>
-        <Descriptions.Item label={t('pages.xray.edgeAccess.directFallback', 'Direct fallback')}>{t('pages.xray.edgeAccess.alwaysRetained', 'Always retained')}</Descriptions.Item>
-      </Descriptions>
-
-      <Space wrap>
-        <Button icon={<ReloadOutlined />} loading={statusQuery.isFetching} onClick={() => void statusQuery.refetch()}>{t('refresh', 'Refresh')}</Button>
-        <Tooltip title={eligible.length === 0 ? stageDisabledReason : undefined}>
-          <span>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              disabled={eligible.length === 0}
-              onClick={() => {
-                setActionError('');
-                setStageOpen(true);
-              }}
-            >
-              {t('pages.xray.edgeAccess.stage', 'Stage Cloudflare hostname')}
-            </Button>
-          </span>
-        </Tooltip>
-      </Space>
-
-      {statusQuery.isError && (
-        <Alert
-          showIcon
-          type="error"
-          message={errorMessage(statusQuery.error, t('pages.xray.edgeAccess.statusLoadFailed', 'Cloudflare Edge Access status could not be loaded.'))}
-          action={<Button size="small" onClick={() => void statusQuery.refetch()}>{t('refresh', 'Refresh')}</Button>}
-        />
-      )}
-      {noEligibleInbounds && (
-        <Alert
-          showIcon
-          type="warning"
-          message={t('pages.xray.edgeAccess.noEligible', 'No eligible inbound is available. Use a local enabled VLESS, VMess, or Trojan inbound on TLS port 443 with WebSocket or gRPC and an origin certificate.')}
-        />
-      )}
-      {actionError && (
-        <Alert
-          showIcon
-          type="error"
-          message={actionError}
-          action={requiresRecentReauthentication(actionError) && !reauthOpen ? (
-            <Button size="small" onClick={() => setReauthOpen(true)}>{t('pages.xray.edgeAccess.confirmIdentity', 'Confirm identity')}</Button>
-          ) : undefined}
-        />
-      )}
-
-      {rows.length === 0 ? <Empty description={t('pages.xray.edgeAccess.empty', 'No inbounds are available.')} /> : <Table<EdgeAccessInbound> rowKey="inboundId" columns={columns} dataSource={rows} pagination={false} scroll={{ x: 820 }} />}
-
-      <Modal
-        title={t('pages.xray.edgeAccess.stageTitle', 'Stage a Cloudflare endpoint')}
-        open={stageOpen}
-        okText={t('pages.xray.edgeAccess.stage', 'Stage Cloudflare hostname')}
-        okButtonProps={{ loading: stageMutation.isPending }}
-        onCancel={() => {
-          setStageOpen(false);
-          form.resetFields();
-          setActionError('');
-        }}
-        onOk={() => {
-          setActionError('');
-          void form.validateFields().then((values) => stageMutation.mutate(values)).catch(() => undefined);
-        }}
-      >
-        {actionError && (
-          <Alert
-            showIcon
-            type="error"
-            message={actionError}
-            style={{ marginBottom: 16 }}
-          />
+      <Card size="small" title={t('pages.xray.edgeAccess.connectorRuntime', 'Connector runtime')} extra={<Button size="small" icon={<ReloadOutlined />} onClick={() => statusQuery.refetch()} loading={statusQuery.isFetching}>{t('pages.xray.edgeAccess.refresh', 'Refresh')}</Button>}>
+        {statusQuery.isError ? <Alert type="error" showIcon message={errorMessage(statusQuery.error, 'Cloudflare Tunnel status could not be loaded.')} /> : (
+          <Descriptions size="small" column={{ xs: 1, sm: 2, md: 3 }}>
+            <Descriptions.Item label="cloudflared"><Tag color={status?.install.installed ? 'success' : 'warning'}>{status?.install.installed ? 'Installed' : 'Not installed'}</Tag></Descriptions.Item>
+            <Descriptions.Item label="Managed path"><Typography.Text code>{status?.install.managedPath || 'Unavailable'}</Typography.Text></Descriptions.Item>
+            <Descriptions.Item label="Strict routes">{status?.strictRoutes ?? 0}</Descriptions.Item>
+          </Descriptions>
         )}
-        <Form form={form} layout="vertical">
-          <Form.Item name="inboundId" label={t('pages.xray.edgeAccess.inbound', 'Inbound')} rules={[{ required: true, message: t('pages.xray.edgeAccess.selectInbound', 'Choose a compatible inbound') }]}>
-            <Select
-              placeholder={t('pages.xray.edgeAccess.selectInbound', 'Choose a compatible inbound')}
-              options={eligible.map((row) => ({
-                value: row.inboundId,
-                label: `${row.remark || row.inboundTag} — ${transportLabel(row)}`,
-              }))}
-            />
-          </Form.Item>
-          <Form.Item name="hostname" label={t('pages.xray.edgeAccess.hostname', 'Cloudflare hostname')} rules={[{ required: true, message: t('pages.xray.edgeAccess.hostnameRequired', 'Enter the proxied hostname') }]} extra={t('pages.xray.edgeAccess.hostnameHint', 'Example: edge.example.com. Enter a hostname, not a URL or IP address.')}>
-            <Input autoComplete="off" placeholder="edge.example.com" />
-          </Form.Item>
-          <Form.Item name="remark" label={t('pages.xray.edgeAccess.remark', 'Subscription label')} extra={t('pages.xray.edgeAccess.remarkHint', 'Shown only in client subscriptions; defaults to “Cloudflare edge”.')}>
-            <Input maxLength={96} placeholder={t('pages.xray.edgeAccess.defaultRemark', 'Cloudflare edge')} />
-          </Form.Item>
+        {!status?.install.installed && status?.install.supported && (
+          <Space style={{ marginTop: 12 }}>
+            <Tooltip title={status.install.reason}><Button type="primary" icon={<CloudDownloadOutlined />} onClick={submitInstall} loading={installMutation.isPending}>{t('pages.xray.edgeAccess.install', 'Install verified cloudflared')}</Button></Tooltip>
+            <Typography.Text type="secondary">{status.install.reason}</Typography.Text>
+          </Space>
+        )}
+        {!status?.install.supported && <Alert style={{ marginTop: 12 }} type="error" showIcon message={status?.install.reason || 'This platform cannot use panel-managed cloudflared.'} />}
+      </Card>
+
+      <Card size="small" title={t('pages.xray.edgeAccess.connectors', 'Named-tunnel connectors')} extra={<Button icon={<PlusOutlined />} onClick={() => { setEditingConnector(null); connectorForm.resetFields(); connectorForm.setFieldsValue({ enabled: true }); setConnectorOpen(true); }} disabled={!status?.install.supported}>{t('pages.xray.edgeAccess.addConnector', 'Add connector')}</Button>}>
+        {!status?.connectors.length ? <Empty description={t('pages.xray.edgeAccess.noConnectors', 'No Cloudflare named-tunnel connector has been configured.')} /> : (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            {status.connectors.map((connector) => (
+              <Card key={connector.id} size="small" type="inner" title={<Space><CloudOutlined /><span>{connector.name}</span><Tag color={statusColor(connector.status)}>{connector.status}</Tag></Space>} extra={<Space><Button size="small" icon={<EditOutlined />} onClick={() => { setEditingConnector(connector); connectorForm.resetFields(); connectorForm.setFieldsValue({ name: connector.name, tunnelId: connector.tunnelId, enabled: connector.enabled }); setConnectorOpen(true); }}>{t('pages.xray.edgeAccess.edit', 'Edit')}</Button><Popconfirm title={t('pages.xray.edgeAccess.removeConnectorConfirm', 'Remove this connector? Remove all of its hostname routes first.')} onConfirm={() => removeConnector(connector.id)}><Button danger size="small" icon={<DeleteOutlined />} disabled={connector.routes.length > 0}>{t('pages.xray.edgeAccess.remove', 'Remove')}</Button></Popconfirm></Space>}>
+                <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                  <Typography.Text type="secondary">Tunnel ID: <Typography.Text code>{connector.tunnelId}</Typography.Text>{connector.pid ? ` · PID ${connector.pid}` : ''}</Typography.Text>
+                  {connector.lastError && <Alert type={connector.status === 'error' ? 'error' : 'warning'} showIcon message={connector.lastError} />}
+                  {connector.routes.length > 0 && <Table<TunnelRoute> size="small" rowKey="id" columns={routeColumns} dataSource={connector.routes} pagination={false} scroll={{ x: 800 }} />}
+                </Space>
+              </Card>
+            ))}
+          </Space>
+        )}
+      </Card>
+
+      <Card size="small" title={t('pages.xray.edgeAccess.inboundsTitle', 'Compatible local Xray origins')} extra={<Tooltip title={canCreateRoute ? '' : t('pages.xray.edgeAccess.cannotRoute', 'Install cloudflared, add a connector with named-tunnel credentials, and choose a compatible local inbound first.')}><Button type="primary" icon={<LinkOutlined />} onClick={() => { routeForm.resetFields(); setRouteOpen(true); }} disabled={!canCreateRoute}>{t('pages.xray.edgeAccess.addRoute', 'Add strict hostname route')}</Button></Tooltip>}>
+        {status?.inbounds.length ? <Table<TunnelInbound> rowKey="inboundId" columns={inboundColumns} dataSource={status.inbounds} pagination={false} scroll={{ x: 780 }} /> : <Empty description={t('pages.xray.edgeAccess.empty', 'No inbounds are available.')} />}
+      </Card>
+
+      <Modal title={editingConnector ? t('pages.xray.edgeAccess.editConnectorTitle', 'Edit Cloudflare named-tunnel connector') : t('pages.xray.edgeAccess.connectorTitle', 'Add Cloudflare named-tunnel connector')} open={connectorOpen} onCancel={() => { setConnectorOpen(false); setEditingConnector(null); }} onOk={submitConnector} okText={editingConnector ? t('pages.xray.edgeAccess.updateConnector', 'Update connector') : t('pages.xray.edgeAccess.saveConnector', 'Save connector')} confirmLoading={connectorMutation.isPending || updateConnectorMutation.isPending} destroyOnClose>
+        <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t('pages.xray.edgeAccess.credentialsWarning', 'Paste only the named-tunnel JSON credentials downloaded from Cloudflare. They are encrypted at rest and never shown again.')} />
+        <Form form={connectorForm} layout="vertical" initialValues={{ enabled: true }}>
+          <Form.Item name="name" label={t('pages.xray.edgeAccess.connectorName', 'Connector name')} rules={[{ required: true, message: 'Enter a connector name' }]}><Input placeholder="primary-cloudflare-tunnel" autoComplete="off" /></Form.Item>
+          <Form.Item name="tunnelId" label={t('pages.xray.edgeAccess.tunnelId', 'Cloudflare tunnel UUID')} rules={[{ required: true, message: 'Enter the tunnel UUID' }]}><Input placeholder="12345678-1234-1234-1234-123456789abc" autoComplete="off" /></Form.Item>
+          <Form.Item name="enabled" label={t('pages.xray.edgeAccess.connectorEnabled', 'Connector enabled')} valuePropName="checked"><Switch checkedChildren={t('pages.xray.edgeAccess.enabled', 'Enabled')} unCheckedChildren={t('pages.xray.edgeAccess.disabled', 'Disabled')} /></Form.Item>
+          <Form.Item name="credentials" label={t('pages.xray.edgeAccess.credentials', 'Named-tunnel credentials JSON')} rules={[{ required: !editingConnector, message: 'Paste the JSON credentials' }]} extra={editingConnector ? t('pages.xray.edgeAccess.credentialsUnchanged', 'Leave blank to keep the encrypted credentials currently stored for this connector.') : undefined}><Input.TextArea rows={7} spellCheck={false} autoComplete="off" placeholder={'{"AccountTag":"…","TunnelSecret":"…","TunnelID":"…"}'} /></Form.Item>
         </Form>
       </Modal>
 
-      <Modal
-        open={reauthOpen}
-        title={t('pages.xray.edgeAccess.reauthTitle', 'Confirm sensitive Cloudflare Edge action')}
-        okText={t('pages.xray.edgeAccess.confirmIdentity', 'Confirm identity')}
-        confirmLoading={reauthing}
-        onOk={() => void confirmRecentAuthentication()}
-        onCancel={cancelRecentAuthentication}
-      >
-        <Typography.Paragraph>
-          {t('pages.xray.edgeAccess.reauthDescription', 'Confirm your password to stage or remove a Cloudflare subscription alternative. This verification is valid for 10 minutes and does not log you out.')}
-        </Typography.Paragraph>
-        {reauthError && <Alert showIcon type="error" message={reauthError} style={{ marginBottom: 12 }} />}
-        <Input.Password
-          autoFocus
-          aria-label={t('pages.xray.edgeAccess.currentPassword', 'Current password')}
-          placeholder={t('pages.xray.edgeAccess.currentPassword', 'Current password')}
-          autoComplete="current-password"
-          value={reauthPassword}
-          onChange={(event) => setReauthPassword(event.target.value)}
-          onPressEnter={() => void confirmRecentAuthentication()}
-        />
-        <Input
-          aria-label={t('pages.xray.edgeAccess.authenticationCode', 'Two-factor or recovery code')}
-          placeholder={t('pages.xray.edgeAccess.authenticationCode', 'Two-factor or recovery code, if enabled')}
-          autoComplete="one-time-code"
-          inputMode="numeric"
-          style={{ marginTop: 12 }}
-          value={reauthCode}
-          onChange={(event) => setReauthCode(event.target.value)}
-          onPressEnter={() => void confirmRecentAuthentication()}
-        />
+      <Modal title={t('pages.xray.edgeAccess.routeTitle', 'Add strict Cloudflare hostname route')} open={routeOpen} onCancel={() => setRouteOpen(false)} onOk={submitRoute} okText={t('pages.xray.edgeAccess.saveRoute', 'Move origin to loopback and save')} confirmLoading={routeMutation.isPending} destroyOnClose>
+        <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t('pages.xray.edgeAccess.strictWarning', 'This changes the selected Xray inbound to listen only on 127.0.0.1 and restarts Xray. Its subscription will publish only this Cloudflare hostname after the connector becomes healthy.')} />
+        <Form form={routeForm} layout="vertical">
+          <Form.Item name="connectorId" label={t('pages.xray.edgeAccess.connector', 'Connector')} rules={[{ required: true, message: 'Choose a connector' }]}><Select options={(status?.connectors ?? []).filter((row) => row.enabled && row.hasCredentials).map((row) => ({ value: row.id, label: `${row.name} (${row.tunnelId})` }))} /></Form.Item>
+          <Form.Item name="inboundId" label={t('pages.xray.edgeAccess.selectInbound', 'Compatible local inbound')} rules={[{ required: true, message: 'Choose an inbound' }]}><Select options={eligibleInbounds.map((row) => ({ value: row.inboundId, label: `${row.remark || row.inboundTag} — ${transportLabel(row)}` }))} /></Form.Item>
+          <Form.Item name="hostname" label={t('pages.xray.edgeAccess.hostname', 'Public hostname')} rules={[{ required: true, message: 'Enter the proxied hostname' }]} extra={t('pages.xray.edgeAccess.hostnameHint', 'Example: edge.example.com. Enter a hostname, not a URL or IP address.')}><Input placeholder="edge.example.com" autoComplete="off" /></Form.Item>
+          <Form.Item name="remark" label={t('pages.xray.edgeAccess.remark', 'Subscription label')}><Input placeholder="Cloudflare Tunnel" maxLength={96} /></Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal title={t('pages.xray.edgeAccess.reauthTitle', 'Confirm sensitive Cloudflare Tunnel action')} open={reauthOpen} onCancel={() => { setReauthOpen(false); setPendingRetry(null); }} onOk={confirmRecentAuthentication} okText={t('pages.xray.edgeAccess.confirmIdentity', 'Confirm identity')} confirmLoading={reauthing} destroyOnClose>
+        <Typography.Paragraph>{t('pages.xray.edgeAccess.reauthDescription', 'Confirm your password to change Cloudflare credentials, connector lifecycle, or strict routes. This verification is valid for 10 minutes and does not log you out.')}</Typography.Paragraph>
+        {reauthError && <Alert type="error" showIcon message={reauthError} style={{ marginBottom: 12 }} />}
+        <Input.Password value={reauthPassword} onChange={(event) => setReauthPassword(event.target.value)} placeholder={t('pages.xray.edgeAccess.currentPassword', 'Current password')} autoComplete="current-password" />
+        <Input value={reauthCode} onChange={(event) => setReauthCode(event.target.value)} placeholder={t('pages.xray.edgeAccess.authenticationCode', 'Two-factor or recovery code, if enabled')} autoComplete="one-time-code" style={{ marginTop: 12 }} />
       </Modal>
     </Space>
   );
