@@ -59,6 +59,19 @@ func TestParseXrayToolFieldsAcceptsExpectedLabels(t *testing.T) {
 	}
 }
 
+func TestParseXrayToolFieldsAcceptsCurrentX25519Labels(t *testing.T) {
+	// Xray v26.11.9 prints this exact shape for `xray x25519`. Password is
+	// its historical name for the X25519 public key, not a separate secret.
+	output := "PrivateKey: private-value\nPassword (PublicKey): public-value\nHash32: hash-value\n"
+	values, err := parseXrayToolFields(output, "Private key", "Public key")
+	if err != nil {
+		t.Fatalf("parseXrayToolFields: %v", err)
+	}
+	if values["privatekey"] != "private-value" || values["publickey"] != "public-value" {
+		t.Fatalf("unexpected parsed fields: %#v", values)
+	}
+}
+
 func TestParseXrayToolFieldsRejectsMalformedOutput(t *testing.T) {
 	for _, output := range []string{"", "Private key: only-one\n", "unstructured output\n"} {
 		if _, err := parseXrayToolFields(output, "Private key", "Public key"); err == nil {
