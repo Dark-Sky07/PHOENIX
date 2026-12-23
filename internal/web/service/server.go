@@ -105,7 +105,23 @@ func runXrayTool(arguments ...string) (string, error) {
 }
 
 func normalizeXrayToolLabel(label string) string {
-	return strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(label)))
+	return strings.NewReplacer(
+		" ", "",
+		"-", "",
+		"_", "",
+		"(", "",
+		")", "",
+	).Replace(strings.ToLower(strings.TrimSpace(label)))
+}
+
+// canonicalXrayToolFieldName maps labels that Xray has renamed while keeping
+// the API response stable. Current Xray releases (including v26.11.9) print
+// the x25519 public key as "Password (PublicKey)"; it is not a user password.
+func canonicalXrayToolFieldName(label string) string {
+	if label == "passwordpublickey" {
+		return "publickey"
+	}
+	return label
 }
 
 func parseXrayToolFields(output string, fields ...string) (map[string]string, error) {
@@ -119,7 +135,7 @@ func parseXrayToolFields(output string, fields ...string) (map[string]string, er
 		if !found {
 			continue
 		}
-		key := normalizeXrayToolLabel(label)
+		key := canonicalXrayToolFieldName(normalizeXrayToolLabel(label))
 		if _, needed := wanted[key]; needed {
 			if value = strings.TrimSpace(value); value != "" {
 				values[key] = value
