@@ -78,7 +78,8 @@
     "minimatch": "^11.0.1",
     "deepmerge": "npm:@afeisite/deepmerge-clone@4.3.2",
     "picomatch": "$picomatch",
-    "es-toolkit": "^1.53.1"
+    "es-toolkit": "^1.53.1",
+    "parse5": "^8.1.1"
   },
   "allowScripts": {
     "@scarf/scarf": false,
