@@ -219,7 +219,7 @@ func TestResolveCloudBackupEncryptionKey(t *testing.T) {
 	if k, err := resolveCloudBackupEncryptionKey(); err != nil || k != nil {
 		t.Fatalf("expected nil key when unset, got %v, %v", k, err)
 	}
-	hexKey := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	hexKey := strings.Repeat("ab", 32)
 	t.Setenv(cloudBackupEncryptionKeyEnv, hexKey)
 	if k, err := resolveCloudBackupEncryptionKey(); err != nil || len(k) != 32 {
 		t.Fatalf("expected 32-byte hex key, got len=%d err=%v", len(k), err)
