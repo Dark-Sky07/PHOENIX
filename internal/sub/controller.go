@@ -59,6 +59,11 @@ func (a *SUBController) enforceDeviceLimit(c *gin.Context, subId string) bool {
 	if err == nil {
 		return true
 	}
+	if errors.Is(err, service.ErrDeviceBanned) {
+		c.Header("Subscription-Status", "device_banned=true")
+		c.String(http.StatusForbidden, "device banned")
+		return false
+	}
 	if errors.Is(err, service.ErrDeviceLimitReached) {
 		c.Header("Subscription-Status", "device_limit_reached=true")
 		c.String(http.StatusForbidden, "device limit reached")
