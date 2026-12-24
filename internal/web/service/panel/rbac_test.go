@@ -116,7 +116,7 @@ func TestAdminRBACPermissionsAndCRUD(t *testing.T) {
 	if HasAdminPermission(unknown, "/panel/api/clients/list", "GET") {
 		t.Fatal("unknown role must fail closed")
 	}
-	
+
 	// Empty or unparseable permissions for AdminRoleAdmin must fail closed.
 	emptyAdmin := &model.User{Id: 101, Username: "emptyperms", Role: AdminRoleAdmin, Permissions: ""}
 	if HasAdminPermission(emptyAdmin, "/panel/api/clients/list", "GET") {
@@ -126,7 +126,7 @@ func TestAdminRBACPermissionsAndCRUD(t *testing.T) {
 	if HasAdminPermission(badPermsAdmin, "/panel/api/clients/list", "GET") {
 		t.Fatal("admin with empty parsed permissions must fail closed")
 	}
-	
+
 	// Short passwords (<8 chars) must be rejected on CreateAdmin and UpdateAdmin.
 	if _, err := userSvc.CreateAdmin("shortpw", "1234567", AdminRoleViewer, nil, ""); err == nil {
 		t.Fatal("expected CreateAdmin to reject passwords shorter than 8 characters")
