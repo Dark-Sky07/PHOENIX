@@ -6,13 +6,13 @@ import (
 
 func TestDetectClientProfile(t *testing.T) {
 	tests := []struct {
-		name              string
-		ua                string
-		wantFamily        string
-		wantFormat        string
-		wantFragment      bool
-		wantNoise         bool
-		wantFinalMask     bool
+		name          string
+		ua            string
+		wantFamily    string
+		wantFormat    string
+		wantFragment  bool
+		wantNoise     bool
+		wantFinalMask bool
 	}{
 		{name: "v2rayNG", ua: "v2rayNG/1.9.10", wantFamily: "v2rayng", wantFormat: "json", wantFragment: true, wantNoise: true, wantFinalMask: true},
 		{name: "v2rayN", ua: "v2rayN/7.0.0", wantFamily: "v2rayn", wantFormat: "json", wantFragment: true, wantNoise: true, wantFinalMask: true},
