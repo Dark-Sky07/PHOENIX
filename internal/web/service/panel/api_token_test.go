@@ -169,4 +169,15 @@ func TestApiTokenGranularPermissionsAndLegacyCompatibility(t *testing.T) {
 	if TokenAllowsRequest(malformed, "GET", "/panel/api/clients") {
 		t.Fatal("malformed explicit permission data must fail closed")
 	}
+
+// Route prefix matching must prevent keyword smuggling in path parameters.
+if got := permissionForRequest("POST", "/panel/api/setting/update/clients"); got != "settings:write" {
+	t.Fatalf("expected settings:write for /panel/api/setting/update/clients, got %q", got)
+}
+if got := permissionForRequest("POST", "/panel/api/inbounds/note/clients"); got != "inbounds:write" {
+	t.Fatalf("expected inbounds:write for /panel/api/inbounds/note/clients, got %q", got)
+}
+if got := permissionForRequest("GET", "/custom/panel/api/clients/list"); got != "clients:read" {
+	t.Fatalf("expected clients:read for custom base path, got %q", got)
+}
 }
