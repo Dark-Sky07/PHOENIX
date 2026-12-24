@@ -1395,7 +1395,6 @@ func (a *ClientController) resetClientDevices(c *gin.Context) {
 	jsonObj(c, gin.H{"removed": removed}, nil)
 }
 
-
 func (a *ClientController) onlines(c *gin.Context) {
 	online := a.inboundService.GetOnlineClients()
 	if reseller := resellerSession(c); reseller != nil {
