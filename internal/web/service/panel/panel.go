@@ -318,9 +318,6 @@ func fetchLatestPanelVersion() (string, error) {
 	return "", fmt.Errorf("%s", formatUpdateNetworkError(apiURL, lastErr))
 }
 
-
-
-
 func resolveUpdateFolders() (string, string) {
 	mainFolder := os.Getenv("XUI_MAIN_FOLDER")
 	if mainFolder == "" {
