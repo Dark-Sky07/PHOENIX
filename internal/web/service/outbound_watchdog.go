@@ -23,10 +23,10 @@ import (
 // ErrWatchdogCheckInProgress is returned when a failover check is already running.
 var ErrWatchdogCheckInProgress = errors.New("outbound watchdog check already in progress")
 var (
-	watchdogMu      sync.Mutex
+	watchdogMu       sync.Mutex
 	watchdogInFlight atomic.Bool
-	watchdogLastRun time.Time
-	watchdogState   = &OutboundWatchdogStatus{
+	watchdogLastRun  time.Time
+	watchdogState    = &OutboundWatchdogStatus{
 		FailCounts:  make(map[string]int),
 		LastResults: make(map[string]outbound.TestOutboundResult),
 	}
