@@ -47,7 +47,7 @@ func EffectiveAdminRole(u *model.User) string {
 	case AdminRoleViewer:
 		return AdminRoleViewer
 	default:
-		return AdminRoleSuperAdmin
+		return ""
 	}
 }
 
@@ -63,7 +63,7 @@ func EffectiveAdminPermissions(u *model.User) []string {
 	case AdminRoleAdmin:
 		raw := strings.TrimSpace(u.Permissions)
 		if raw == "" {
-			return append([]string(nil), ValidAdminModules...)
+			return nil
 		}
 		var list []string
 		if err := json.Unmarshal([]byte(raw), &list); err != nil {
@@ -76,11 +76,11 @@ func EffectiveAdminPermissions(u *model.User) []string {
 			}
 		}
 		if len(list) == 0 {
-			return append([]string(nil), ValidAdminModules...)
+			return nil
 		}
 		return list
 	default:
-		return []string{"*"}
+		return nil
 	}
 }
 
@@ -189,7 +189,7 @@ func HasAdminPermission(u *model.User, path string, method string) bool {
 		}
 		return false
 	default:
-		return true
+		return false
 	}
 }
 
@@ -247,8 +247,8 @@ func (s *UserService) CreateAdmin(username, password, role string, permissions [
 	if username == "" {
 		return nil, common.NewError("username is required")
 	}
-	if len(password) < 4 {
-		return nil, common.NewError("password must be at least 4 characters")
+	if len(password) < 8 {
+		return nil, common.NewError("password must be at least 8 characters")
 	}
 	db := database.GetDB()
 	var count int64
@@ -318,8 +318,8 @@ func (s *UserService) UpdateAdmin(id int, username, password, role string, permi
 		u.LoginEpoch++
 	}
 	if strings.TrimSpace(password) != "" {
-		if len(password) < 4 {
-			return nil, common.NewError("password must be at least 4 characters")
+		if len(password) < 8 {
+			return nil, common.NewError("password must be at least 8 characters")
 		}
 		hashed, err := crypto.HashPasswordAsBcrypt(password)
 		if err != nil {
