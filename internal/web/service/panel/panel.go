@@ -139,6 +139,8 @@ func (s *PanelService) StartUpdate() error {
 			"--setenv", "XUI_MAIN_FOLDER="+mainFolder,
 			"--setenv", "XUI_SERVICE="+serviceFolder,
 			"--setenv", "PHOENIX_REPO="+phoenixRepo,
+			"--setenv", "PHOENIX_GITHUB_MIRROR="+os.Getenv("PHOENIX_GITHUB_MIRROR"),
+			"--setenv", "PHOENIX_PROXY_URL="+os.Getenv("PHOENIX_PROXY_URL"),
 			bash, "-lc", updateScript,
 		)
 		out, err := cmd.CombinedOutput()
@@ -164,6 +166,8 @@ func (s *PanelService) StartUpdate() error {
 		// project; do not let an ambient service environment redirect a root
 		// update to an arbitrary repository.
 		"PHOENIX_REPO="+phoenixRepo,
+		"PHOENIX_GITHUB_MIRROR="+os.Getenv("PHOENIX_GITHUB_MIRROR"),
+		"PHOENIX_PROXY_URL="+os.Getenv("PHOENIX_PROXY_URL"),
 	)
 	setDetachedProcess(cmd)
 	if err := cmd.Start(); err != nil {
@@ -190,40 +194,52 @@ func panelUpdaterURLForVersion(version string) (string, error) {
 
 func downloadPanelUpdater(updaterURL string) (string, error) {
 	client := (&service.SettingService{}).NewProxiedHTTPClient(15 * time.Second)
-	resp, err := client.Get(updaterURL)
-	if err != nil {
-		return "", fmt.Errorf("download panel updater: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download panel updater: unexpected HTTP %d", resp.StatusCode)
-	}
-
-	file, err := os.CreateTemp("", "phoenix-update-*.sh")
-	if err != nil {
-		return "", err
-	}
-	path := file.Name()
-	ok := false
-	defer func() {
-		_ = file.Close()
-		if !ok {
-			_ = os.Remove(path)
+	candidates := buildCandidateURLs(updaterURL, os.Getenv("PHOENIX_GITHUB_MIRROR"), os.Getenv("PHOENIX_PROXY_URL"))
+	var lastErr error
+	for _, candidateURL := range candidates {
+		resp, err := client.Get(candidateURL)
+		if err != nil {
+			lastErr = err
+			logger.Warningf("download panel updater attempt failed for %s: %v", candidateURL, err)
+			continue
 		}
-	}()
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			lastErr = fmt.Errorf("unexpected HTTP %d", resp.StatusCode)
+			logger.Warningf("download panel updater attempt failed for %s: %v", candidateURL, lastErr)
+			continue
+		}
 
-	n, err := io.Copy(file, io.LimitReader(resp.Body, maxPanelUpdaterBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("write panel updater: %w", err)
+		file, err := os.CreateTemp("", "phoenix-update-*.sh")
+		if err != nil {
+			_ = resp.Body.Close()
+			return "", err
+		}
+		path := file.Name()
+		n, copyErr := io.Copy(file, io.LimitReader(resp.Body, maxPanelUpdaterBytes+1))
+		_ = resp.Body.Close()
+		closeErr := file.Close()
+		if copyErr != nil {
+			_ = os.Remove(path)
+			lastErr = fmt.Errorf("write panel updater: %w", copyErr)
+			logger.Warningf("download panel updater attempt failed for %s: %v", candidateURL, lastErr)
+			continue
+		}
+		if closeErr != nil {
+			_ = os.Remove(path)
+			return "", closeErr
+		}
+		if n > maxPanelUpdaterBytes {
+			_ = os.Remove(path)
+			return "", fmt.Errorf("panel updater exceeds %d bytes", maxPanelUpdaterBytes)
+		}
+		if err := os.Chmod(path, 0700); err != nil {
+			_ = os.Remove(path)
+			return "", err
+		}
+		return path, nil
 	}
-	if n > maxPanelUpdaterBytes {
-		return "", fmt.Errorf("panel updater exceeds %d bytes", maxPanelUpdaterBytes)
-	}
-	if err := file.Chmod(0700); err != nil {
-		return "", err
-	}
-	ok = true
-	return path, nil
+	return "", fmt.Errorf("%s", formatUpdateNetworkError(updaterURL, lastErr))
 }
 
 func fetchLatestPanelVersion() (string, error) {
@@ -232,31 +248,78 @@ func fetchLatestPanelVersion() (string, error) {
 	// newest tag is a pre-release. Use the releases list instead (includes
 	// pre-releases, newest first) — the same source of truth
 	// install-phoenix.sh uses to resolve the update target.
-	resp, err := client.Get("https://api.github.com/repos/" + phoenixRepo + "/releases?per_page=10")
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GitHub API returned status %d: %s", resp.StatusCode, resp.Status)
+	apiURL := "https" + "://api.github.com/repos/" + phoenixRepo + "/releases?per_page=10"
+	mirrorEnv := os.Getenv("PHOENIX_GITHUB_MIRROR")
+	proxyEnv := os.Getenv("PHOENIX_PROXY_URL")
+
+	var lastErr error
+	for _, candidateURL := range buildCandidateURLs(apiURL, mirrorEnv, proxyEnv) {
+		resp, err := client.Get(candidateURL)
+		if err != nil {
+			lastErr = err
+			logger.Warningf("fetch latest panel version attempt failed for %s: %v", candidateURL, err)
+			continue
+		}
+		metadata, readErr := io.ReadAll(io.LimitReader(resp.Body, maxPanelReleaseMetadataBytes+1))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("GitHub API returned status %d: %s", resp.StatusCode, resp.Status)
+			logger.Warningf("fetch latest panel version attempt failed for %s: %v", candidateURL, lastErr)
+			continue
+		}
+		if readErr != nil {
+			lastErr = fmt.Errorf("read GitHub release metadata: %w", readErr)
+			logger.Warningf("fetch latest panel version attempt failed for %s: %v", candidateURL, lastErr)
+			continue
+		}
+		if len(metadata) > maxPanelReleaseMetadataBytes {
+			lastErr = fmt.Errorf("GitHub release metadata exceeds %d KiB", maxPanelReleaseMetadataBytes>>10)
+			logger.Warningf("fetch latest panel version attempt failed for %s: %v", candidateURL, lastErr)
+			continue
+		}
+		var releases []service.Release
+		if err := json.Unmarshal(metadata, &releases); err != nil {
+			lastErr = err
+			logger.Warningf("fetch latest panel version parse failed for %s: %v", candidateURL, err)
+			continue
+		}
+		if len(releases) == 0 || releases[0].TagName == "" {
+			lastErr = fmt.Errorf("no releases found for %s", phoenixRepo)
+			continue
+		}
+		return releases[0].TagName, nil
 	}
 
-	metadata, err := io.ReadAll(io.LimitReader(resp.Body, maxPanelReleaseMetadataBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read GitHub release metadata: %w", err)
+	latestURL := "https" + "://github.com/" + phoenixRepo + "/releases/latest"
+	redirectClient := *client
+	redirectClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
-	if len(metadata) > maxPanelReleaseMetadataBytes {
-		return "", fmt.Errorf("GitHub release metadata exceeds %d KiB", maxPanelReleaseMetadataBytes>>10)
+	for _, candidateURL := range buildCandidateURLs(latestURL, mirrorEnv, proxyEnv) {
+		req, err := http.NewRequest(http.MethodHead, candidateURL, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		resp, err := redirectClient.Do(req)
+		if err != nil {
+			lastErr = err
+			logger.Warningf("redirect tag lookup failed for %s: %v", candidateURL, err)
+			continue
+		}
+		location := resp.Header.Get("Location")
+		_ = resp.Body.Close()
+		if tag := resolveLatestTagFromRedirect(location); tag != "" {
+			return tag, nil
+		}
+		lastErr = fmt.Errorf("redirect lookup for %s did not return a valid release tag (HTTP %d)", candidateURL, resp.StatusCode)
 	}
-	var releases []service.Release
-	if err := json.Unmarshal(metadata, &releases); err != nil {
-		return "", err
-	}
-	if len(releases) == 0 || releases[0].TagName == "" {
-		return "", fmt.Errorf("no releases found for %s", phoenixRepo)
-	}
-	return releases[0].TagName, nil
+
+	return "", fmt.Errorf("%s", formatUpdateNetworkError(apiURL, lastErr))
 }
+
+
+
 
 func resolveUpdateFolders() (string, string) {
 	mainFolder := os.Getenv("XUI_MAIN_FOLDER")
