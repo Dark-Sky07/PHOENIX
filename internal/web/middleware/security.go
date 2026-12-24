@@ -3,8 +3,12 @@ package middleware
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/web/session"
 
@@ -91,5 +95,89 @@ func isSafeMethod(method string) bool {
 		return true
 	default:
 		return false
+	}
+}
+// RateLimitConfig controls per-IP token-bucket rate limiting.
+type RateLimitConfig struct {
+	RequestsPerSecond float64
+	Burst             int
+	CleanupInterval   time.Duration
+	EntryTTL          time.Duration
+	Now               func() time.Time
+}
+
+type ipBucket struct {
+	tokens   float64
+	lastSeen time.Time
+}
+
+// RateLimitMiddleware enforces a per-IP token bucket using Gin's c.ClientIP().
+func RateLimitMiddleware(cfg RateLimitConfig) gin.HandlerFunc {
+	if cfg.RequestsPerSecond <= 0 {
+		cfg.RequestsPerSecond = 60
+	}
+	if cfg.Burst <= 0 {
+		cfg.Burst = 120
+	}
+	if cfg.CleanupInterval <= 0 {
+		cfg.CleanupInterval = 2 * time.Minute
+	}
+	if cfg.EntryTTL <= 0 {
+		cfg.EntryTTL = 5 * time.Minute
+	}
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
+	var (
+		mu        sync.Mutex
+		buckets   = make(map[string]*ipBucket)
+		lastSweep = nowFn()
+	)
+
+	return func(c *gin.Context) {
+		now := nowFn()
+		ip := c.ClientIP()
+		if ip == "" {
+			ip = "unknown"
+		}
+
+		mu.Lock()
+		if now.Sub(lastSweep) >= cfg.CleanupInterval {
+			for k, b := range buckets {
+				if now.Sub(b.lastSeen) > cfg.EntryTTL {
+					delete(buckets, k)
+				}
+			}
+			lastSweep = now
+		}
+		b, ok := buckets[ip]
+		if !ok {
+			b = &ipBucket{tokens: float64(cfg.Burst), lastSeen: now}
+			buckets[ip] = b
+		} else {
+			elapsed := now.Sub(b.lastSeen).Seconds()
+			if elapsed > 0 {
+				b.tokens = math.Min(float64(cfg.Burst), b.tokens+elapsed*cfg.RequestsPerSecond)
+			}
+			b.lastSeen = now
+		}
+		if b.tokens < 1 {
+			waitSec := int(math.Ceil((1 - b.tokens) / cfg.RequestsPerSecond))
+			if waitSec < 1 {
+				waitSec = 1
+			}
+			mu.Unlock()
+			c.Header("Retry-After", strconv.Itoa(waitSec))
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"success": false,
+				"msg":     "Too many requests",
+			})
+			return
+		}
+		b.tokens -= 1
+		mu.Unlock()
+		c.Next()
 	}
 }
