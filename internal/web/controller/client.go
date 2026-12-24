@@ -140,6 +140,9 @@ func (a *ClientController) initRouter(g *gin.RouterGroup) {
 	g.POST("/clearIps/:email", a.clearIps)
 	g.GET("/devices/:email", a.getClientDevices)
 	g.POST("/devices/:email/del", a.removeClientDevice)
+	g.POST("/devices/:email/ban", a.banClientDevice)
+	g.POST("/devices/:email/unban", a.unbanClientDevice)
+	g.POST("/devices/:email/reset", a.resetClientDevices)
 	g.POST("/onlines", a.onlines)
 	g.POST("/onlinesByGuid", a.onlinesByGuid)
 	g.POST("/unattributedOnlinesByGuid", a.unattributedOnlinesByGuid)
@@ -1322,6 +1325,69 @@ func (a *ClientController) removeClientDevice(c *gin.Context) {
 		return
 	}
 	removed, err := a.deviceService.RemoveDevice(email, req.Hwid)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.updateSuccess"), err)
+		return
+	}
+	jsonObj(c, gin.H{"removed": removed}, nil)
+}
+
+// banClientDevice bans one HWID of a client (body: {"hwid": "...", "reason": "..."}).
+func (a *ClientController) banClientDevice(c *gin.Context) {
+	email := c.Param("email")
+	if reseller := resellerSession(c); reseller != nil {
+		if !ensureClientOwned(c, reseller, email) {
+			return
+		}
+	}
+	var req struct {
+		Hwid   string `json:"hwid"`
+		Reason string `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	banned, err := a.deviceService.BanDevice(email, req.Hwid, req.Reason)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.updateSuccess"), err)
+		return
+	}
+	jsonObj(c, gin.H{"banned": banned}, nil)
+}
+
+// unbanClientDevice removes the ban on one HWID of a client (body: {"hwid": "..."}).
+func (a *ClientController) unbanClientDevice(c *gin.Context) {
+	email := c.Param("email")
+	if reseller := resellerSession(c); reseller != nil {
+		if !ensureClientOwned(c, reseller, email) {
+			return
+		}
+	}
+	var req struct {
+		Hwid string `json:"hwid"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	unbanned, err := a.deviceService.UnbanDevice(email, req.Hwid)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.updateSuccess"), err)
+		return
+	}
+	jsonObj(c, gin.H{"unbanned": unbanned}, nil)
+}
+
+// resetClientDevices clears all HWID-registered devices of a client.
+func (a *ClientController) resetClientDevices(c *gin.Context) {
+	email := c.Param("email")
+	if reseller := resellerSession(c); reseller != nil {
+		if !ensureClientOwned(c, reseller, email) {
+			return
+		}
+	}
+	removed, err := a.deviceService.ResetDevices(email)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.updateSuccess"), err)
 		return

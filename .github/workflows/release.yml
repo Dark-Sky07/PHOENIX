@@ -26,6 +26,7 @@ jobs:
       actions: read
       contents: write
     strategy:
+      fail-fast: false
       matrix:
         platform:
           - amd64
