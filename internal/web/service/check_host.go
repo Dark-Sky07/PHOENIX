@@ -293,14 +293,15 @@ func (s *CheckHostService) RunCheck(ctx context.Context, target string, mode str
 		maxPolls = 8
 	}
 
-	for attempt := range maxPolls {
+pollLoop:
+for attempt := range maxPolls {
 		waitDur := pollInterval
 		if attempt == 0 {
 			waitDur = initDelay
 		}
 		select {
 		case <-ctx.Done():
-			break
+			break pollLoop
 		case <-time.After(waitDur):
 		}
 
