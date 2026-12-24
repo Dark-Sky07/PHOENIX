@@ -97,6 +97,7 @@ func isSafeMethod(method string) bool {
 		return false
 	}
 }
+
 // RateLimitConfig controls per-IP token-bucket rate limiting.
 type RateLimitConfig struct {
 	RequestsPerSecond float64
