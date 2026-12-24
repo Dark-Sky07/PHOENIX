@@ -125,3 +125,50 @@ func TestClientDeviceTableMapping(t *testing.T) {
 		t.Fatal("duplicate (email, hwid) must violate the unique index")
 	}
 }
+func TestRegisterDevice_BanUnbanAndReset(t *testing.T) {
+	dbDir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dbDir)
+	if err := database.InitDB(filepath.Join(dbDir, "x-ui.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	h1 := HashHwid("User@Example.com", "hw-secret")
+	h2 := HashHwid("user@example.com", "  hw-secret  ")
+	if h1 == "" || h1 != h2 {
+		t.Fatalf("HashHwid must be deterministic and normalized, got %q vs %q", h1, h2)
+	}
+	if h1 == "hw-secret" {
+		t.Fatalf("HashHwid must not return raw hwid")
+	}
+
+	svc := ClientDeviceService{}
+	if err := svc.RegisterDevice("ban@example.com", "hw-1", 2, "1.1.1.1", "ua"); err != nil {
+		t.Fatalf("register hw-1: %v", err)
+	}
+	if err := svc.RegisterDevice("ban@example.com", "hw-2", 2, "1.1.1.2", "ua"); err != nil {
+		t.Fatalf("register hw-2: %v", err)
+	}
+	if ok, err := svc.BanDevice("ban@example.com", "hw-1", "abuse"); err != nil || !ok {
+		t.Fatalf("BanDevice failed: ok=%v err=%v", ok, err)
+	}
+	if err := svc.RegisterDevice("ban@example.com", "hw-1", 2, "1.1.1.1", "ua"); !errors.Is(err, ErrDeviceBanned) {
+		t.Fatalf("expected ErrDeviceBanned for limited client, got %v", err)
+	}
+	if err := svc.RegisterDevice("ban@example.com", "hw-1", 0, "1.1.1.1", "ua"); !errors.Is(err, ErrDeviceBanned) {
+		t.Fatalf("expected ErrDeviceBanned for unlimited client, got %v", err)
+	}
+	if ok, err := svc.UnbanDevice("ban@example.com", "hw-1"); err != nil || !ok {
+		t.Fatalf("UnbanDevice failed: ok=%v err=%v", ok, err)
+	}
+	if err := svc.RegisterDevice("ban@example.com", "hw-1", 2, "1.1.1.1", "ua"); err != nil {
+		t.Fatalf("expected unbanned device to pass, got %v", err)
+	}
+	removed, err := svc.ResetDevices("ban@example.com")
+	if err != nil {
+		t.Fatalf("ResetDevices failed: %v", err)
+	}
+	if removed != 2 {
+		t.Fatalf("expected 2 devices removed, got %d", removed)
+	}
+}
