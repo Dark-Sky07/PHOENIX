@@ -266,15 +266,45 @@ func (s *Server) UpdateUsers(clients []TuicClientSettings) {
 	}
 }
 
-// GetActiveEmails returns emails that were active within the specified time window.
+const lastOnlineRetention = 24 * time.Hour
+
+// PruneLastOnline removes entries older than maxAge from lastOnline to prevent
+// unbounded memory growth for removed or inactive users.
+func (s *Server) PruneLastOnline(maxAge time.Duration) int {
+	if maxAge <= 0 {
+		return 0
+	}
+	now := time.Now()
+	removed := 0
+	s.lastOnline.Range(func(key, value any) bool {
+		lastTime, ok := value.(time.Time)
+		if !ok || now.Sub(lastTime) > maxAge {
+			s.lastOnline.Delete(key)
+			removed++
+		}
+		return true
+	})
+	return removed
+}
+
+// GetActiveEmails returns emails that were active within the specified time window
+// and prunes entries older than max(window, lastOnlineRetention).
 func (s *Server) GetActiveEmails(window time.Duration) []string {
 	now := time.Now()
+	retention := max(window, lastOnlineRetention)
 	var active []string
 	s.lastOnline.Range(func(key, value any) bool {
-		email := key.(string)
-		lastTime := value.(time.Time)
-		if now.Sub(lastTime) <= window {
+		email, okKey := key.(string)
+		lastTime, okVal := value.(time.Time)
+		if !okKey || !okVal {
+			s.lastOnline.Delete(key)
+			return true
+		}
+		age := now.Sub(lastTime)
+		if age <= window {
 			active = append(active, email)
+		} else if age > retention {
+			s.lastOnline.Delete(key)
 		}
 		return true
 	})
