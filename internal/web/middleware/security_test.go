@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/web/session"
 
@@ -117,5 +118,44 @@ func TestSecurityHeadersMiddlewareSkipsHSTSWithoutDirectHTTPS(t *testing.T) {
 
 	if got := rec.Result().Header.Get("Strict-Transport-Security"); got != "" {
 		t.Fatalf("Strict-Transport-Security = %q, want empty", got)
+	}
+}
+func TestRateLimitMiddlewareBurst429AndCleanup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	r := gin.New()
+	r.Use(RateLimitMiddleware(RateLimitConfig{
+		RequestsPerSecond: 1,
+		Burst:             2,
+		CleanupInterval:   time.Minute,
+		EntryTTL:          2 * time.Minute,
+		Now:               func() time.Time { return now },
+	}))
+	r.GET("/ping", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	doReq := func(ip string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		req.RemoteAddr = ip + ":12345"
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := doReq("203.0.113.10"); w.Code != http.StatusOK {
+		t.Fatalf("req 1 expected 200, got %d", w.Code)
+	}
+	if w := doReq("203.0.113.10"); w.Code != http.StatusOK {
+		t.Fatalf("req 2 expected 200, got %d", w.Code)
+	}
+	w := doReq("203.0.113.10")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("req 3 expected 429 with Retry-After, got %d (%q)", w.Code, w.Header().Get("Retry-After"))
+	}
+	if w2 := doReq("203.0.113.11"); w2.Code != http.StatusOK {
+		t.Fatalf("other IP expected 200, got %d", w2.Code)
+	}
+	now = now.Add(3 * time.Minute)
+	if w3 := doReq("203.0.113.10"); w3.Code != http.StatusOK {
+		t.Fatalf("after TTL expected 200, got %d", w3.Code)
 	}
 }
