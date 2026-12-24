@@ -978,7 +978,7 @@ func InitDB(dbPath string) error {
 		if err = ensureSQLiteDatabaseDir(dbPath); err != nil {
 			return err
 		}
-		dsn := dbPath + "?_journal_mode=WAL&_busy_timeout=10000&_synchronous=NORMAL&_txlock=immediate"
+		dsn := buildSQLiteDSN(dbPath)
 		db, err = gorm.Open(sqlite.Open(dsn), c)
 		if err != nil {
 			return err
@@ -987,13 +987,9 @@ func InitDB(dbPath string) error {
 		if err != nil {
 			return err
 		}
+		// Per-connection PRAGMAs are applied to every pooled connection via buildSQLiteDSN;
+		// PRAGMA journal_mode=WAL ensures the database header is switched to WAL.
 		if _, err := sqlDB.Exec("PRAGMA journal_mode=WAL"); err != nil {
-			return err
-		}
-		if _, err := sqlDB.Exec("PRAGMA busy_timeout=10000"); err != nil {
-			return err
-		}
-		if _, err := sqlDB.Exec("PRAGMA synchronous=NORMAL"); err != nil {
 			return err
 		}
 	}
@@ -1027,6 +1023,45 @@ func InitDB(dbPath string) error {
 		return withPostgresSchemaMigrationLock(sqlDB, bootstrap)
 	}
 	return bootstrap()
+}
+
+// buildSQLiteDSN ensures required SQLite PRAGMAs are supplied via DSN query
+// parameters so mattn/go-sqlite3 applies them to every connection in the pool,
+// while preserving any caller-supplied query options.
+func buildSQLiteDSN(dbPath string) string {
+	base, rawQuery, hasQuery := strings.Cut(dbPath, "?")
+	params := map[string]string{}
+	if hasQuery {
+		for _, part := range strings.Split(rawQuery, "&") {
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			if ok {
+				params[k] = v
+			}
+		}
+	}
+	defaults := []struct{ k, v string }{
+		{"_journal_mode", "WAL"},
+		{"_busy_timeout", "10000"},
+		{"_synchronous", "NORMAL"},
+		{"_txlock", "immediate"},
+	}
+	var out []string
+	if hasQuery {
+		for _, part := range strings.Split(rawQuery, "&") {
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	for _, d := range defaults {
+		if _, exists := params[d.k]; !exists {
+			out = append(out, d.k+"="+d.v)
+		}
+	}
+	return base + "?" + strings.Join(out, "&")
 }
 
 // defaultDBPoolSettings keeps PostgreSQL's idle backend footprint bounded on
