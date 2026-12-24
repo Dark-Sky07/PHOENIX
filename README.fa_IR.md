@@ -32,7 +32,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/inst
 
 ---
 
-## :sparkles: معماری و قابلیت‌های PHOENIX (مبنای انتشار `v5.9.58-phoenix`)
+## :sparkles: معماری و قابلیت‌های PHOENIX (مبنای انتشار `v5.9.97-phoenix`)
 
 | دسته‌بندی | قابلیت‌ها |
 | --- | --- |
@@ -250,7 +250,7 @@ API مدیریتی سمت مدیر زیر `/panel/api/resellers` است و در 
 
 ## :camera: تصاویر
 
-تصاویر نماینده‌ای از رابط PHOENIX `v5.9.58-phoenix` هستند. نمای کلی، وضعیت native مدیریت‌شده و جریان‌های نمایندگی پس از این تصاویر نیز تکامل یافته‌اند:
+تصاویر نماینده‌ای از رابط PHOENIX `v5.9.97-phoenix` هستند. نمای کلی، وضعیت native مدیریت‌شده و جریان‌های نمایندگی پس از این تصاویر نیز تکامل یافته‌اند:
 
 <details>
 <summary>برای دیدن کلیک کنید</summary>
@@ -337,7 +337,7 @@ systemctl restart x-ui
 
 ## دونیت و اعتبار
 
-- **بنیاد تاریخی upstream:** PHOENIX از شاخهٔ `v3.3.1` آغاز شده و میراث GPL-3.0 آن را حفظ می‌کند. خط انتشار فعلی `v5.9.58-phoenix` مستقل نگهداری و در همین مخزن مستند می‌شود. سپاس از [alireza0](https://github.com/alireza0/) و همهٔ مشارکت‌کنندگان upstream.
+- **بنیاد تاریخی upstream:** PHOENIX از شاخهٔ `v3.3.1` آغاز شده و میراث GPL-3.0 آن را حفظ می‌کند. خط انتشار فعلی `v5.9.97-phoenix` مستقل نگهداری و در همین مخزن مستند می‌شود. سپاس از [alireza0](https://github.com/alireza0/) و همهٔ مشارکت‌کنندگان upstream.
 - **افزوده‌های PHOENIX:** کنترل‌های چندنمایندگی، AmneziaWG native، AnyTLS/Naive/ShadowTLS v3 با sing-box مدیریت‌شده، یکپارچه‌سازی OpenVPN و L2TP/IPsec، حفاظت چرخهٔ traffic/quota، ایمنی داشبورد عملیاتی، سخت‌سازی انتشار/به‌روزرسانی، برندینگ PHOENIX و نصب‌کنندهٔ آگاه از release.
 - **مجوز:** [GPL-3.0](LICENSE) — مانند پروژه‌ی اصلی.
 

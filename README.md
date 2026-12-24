@@ -32,7 +32,7 @@ This is the canonical automatic installer. It resolves the newest PHOENIX releas
 
 ---
 
-## :sparkles: PHOENIX Architecture & Capabilities (`v5.9.58-phoenix` release baseline)
+## :sparkles: PHOENIX Architecture & Capabilities (`v5.9.97-phoenix` release baseline)
 
 | Category | Capability |
 | --- | --- |
@@ -307,7 +307,7 @@ And the reseller's own endpoints (reachable with a reseller session):
 
 ## :camera: Screenshots
 
-Representative PHOENIX `v5.9.58-phoenix` interface screenshots. The Overview, managed native status and reseller workflows continue to evolve beyond these captures:
+Representative PHOENIX `v5.9.97-phoenix` interface screenshots. The Overview, managed native status and reseller workflows continue to evolve beyond these captures:
 
 <details>
 <summary>Click to expand</summary>
@@ -343,7 +343,12 @@ Representative PHOENIX `v5.9.58-phoenix` interface screenshots. The Overview, ma
 
 ## Core capabilities
 
-PHOENIX `v5.9.58-phoenix` combines the following maintained capabilities:
+PHOENIX `v5.9.97-phoenix` combines the following maintained capabilities:
+
+- **Cloudflare Tunnels & Edge Access (`internal/cloudflared`):** Panel-managed `cloudflared` installer/runner with pinned releases, SHA-256 verification, and staged Edge Access profiles.
+- **Smart Direct Failover:** Guided same-location failover setup, operational controls, and WireGuard egress monitoring.
+- **VPS Optimizer & Recovery:** Live CPU, memory, swap, disk, I/O, and network telemetry with RAM-pressure management, verified `vm.swappiness` readback, and pre-change rollback points.
+- **SSTP/PPTP VPN (`internal/pppvpn`) & Durable Accounting:** Native SSTP/PPTP support alongside resilient TUIC/Xray periodic traffic-accounting journal recovery.
 
 - **Multi-protocol service plane** — Xray inbounds (VLESS, VMess, Trojan, Shadowsocks, WireGuard, Hysteria2, HTTP, SOCKS/Mixed, Dokodemo-door/Tunnel and TUN), native AmneziaWG, and managed sing-box AnyTLS, Naive and ShadowTLS v3 listeners. The native sidecar remains intentionally separate from Xray and accepts only panel-owned settings.
 - **Modern transports & security** — TCP (Raw), mKCP, WebSocket, gRPC, HTTPUpgrade, and XHTTP, secured with TLS, XTLS, and REALITY.
@@ -452,7 +457,7 @@ are the authoritative references.
 
 ## Credits & License
 
-- **Historical upstream foundation:** PHOENIX originated from the `v3.3.1` code line and retains its GPL-3.0 heritage. The current `v5.9.58-phoenix` release line is independently maintained and documented here. Thanks to [alireza0](https://github.com/alireza0/) and every upstream contributor.
+- **Historical upstream foundation:** PHOENIX originated from the `v3.3.1` code line and retains its GPL-3.0 heritage. The current `v5.9.97-phoenix` release line is independently maintained and documented here. Thanks to [alireza0](https://github.com/alireza0/) and every upstream contributor.
 - **PHOENIX additions:** multi-reseller controls, native AmneziaWG, managed sing-box AnyTLS/Naive/ShadowTLS v3, OpenVPN and L2TP/IPsec integrations, protected traffic/quota lifecycle handling, operational dashboard safety, release/update hardening, PHOENIX branding, and the fork-aware latest-release installer.
 - **Licence:** [GPL-3.0](LICENSE) — same as upstream.
 
