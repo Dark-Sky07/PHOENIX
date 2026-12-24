@@ -1304,13 +1304,41 @@ config_after_update() {
     fi
 }
 
-download_update_file() {
-    local destination="$1" url="$2"
-    if ${curl_bin} -fLRsS --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$destination" "$url"; then
-        return 0
+PHOENIX_GITHUB_MIRROR="${PHOENIX_GITHUB_MIRROR:-}"
+PHOENIX_PROXY_URL="${PHOENIX_PROXY_URL:-}"
+
+phoenix_update_candidate_urls() {
+    local url="$1"
+    printf '%s\n' "$url"
+    if [[ -n "$PHOENIX_GITHUB_MIRROR" && "$PHOENIX_GITHUB_MIRROR" == https://* ]]; then
+        printf '%s/%s\n' "${PHOENIX_GITHUB_MIRROR%/}" "$url"
     fi
-    echo -e "${yellow}Retrying download over IPv4...${plain}"
-    ${curl_bin} -4fLRsS --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$destination" "$url"
+    if [[ -n "$PHOENIX_PROXY_URL" && "$PHOENIX_PROXY_URL" == https://* && "$PHOENIX_PROXY_URL" != "$PHOENIX_GITHUB_MIRROR" ]]; then
+        printf '%s/%s\n' "${PHOENIX_PROXY_URL%/}" "$url"
+    fi
+}
+
+download_update_file() {
+    local destination="$1" url="$2" candidate attempt=0
+    local -a curl_opts=(-fLRsS --connect-timeout 10 --speed-limit 1024 --speed-time 30 --retry 2 --retry-delay 2 --proto '=https' --proto-redir '=https' --tlsv1.2)
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        attempt=$((attempt + 1))
+        if [[ "$attempt" -gt 1 ]]; then
+            echo -e "${yellow}Trying fallback update source (${attempt}): ${candidate}${plain}"
+        fi
+        if ${curl_bin} "${curl_opts[@]}" -o "$destination" "$candidate"; then
+            return 0
+        fi
+        echo -e "${yellow}Retrying download over IPv4 (-4): ${candidate}${plain}"
+        if ${curl_bin} -4 "${curl_opts[@]}" -o "$destination" "$candidate"; then
+            return 0
+        fi
+        rm -f "$destination"
+    done < <(phoenix_update_candidate_urls "$url")
+    echo -e "${red}All download sources failed for ${url}.${plain}"
+    echo -e "${yellow}Hint: On restricted networks, set PHOENIX_GITHUB_MIRROR or PHOENIX_PROXY_URL to an HTTPS mirror/proxy and retry.${plain}"
+    return 1
 }
 
 preserve_update_data() {
@@ -2040,7 +2068,15 @@ update_x-ui() {
     fi
     if [[ -z "$tag_version" ]]; then
         echo -e "${yellow}Trying to fetch version with IPv4...${plain}"
-        tag_version=$(${curl_bin} -4 -Ls "https://api.github.com/repos/${PHOENIX_REPO}/releases?per_page=10" 2>/dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+        tag_version=$(${curl_bin} -4 --connect-timeout 10 -Ls "https://api.github.com/repos/${PHOENIX_REPO}/releases?per_page=10" 2>/dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+    fi
+    if [[ -z "$tag_version" ]]; then
+        echo -e "${yellow}GitHub API unavailable; trying releases/latest redirect fallback...${plain}"
+        local _loc
+        _loc=$(${curl_bin} -4fsSIL --connect-timeout 10 --max-redirs 0 -o /dev/null -w '%{redirect_url}' "https://github.com/${PHOENIX_REPO}/releases/latest" 2>/dev/null || true)
+        if [[ "$_loc" =~ /releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?) ]]; then
+            tag_version="${BASH_REMATCH[1]}"
+        fi
     fi
     [[ -n "$tag_version" ]] || _fail "ERROR: Failed to fetch x-ui version; the existing installation was not touched."
     if ! valid_phoenix_release_tag "$tag_version"; then
