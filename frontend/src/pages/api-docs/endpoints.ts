@@ -1016,6 +1016,35 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/clients/devices/:email/ban',
+        summary: 'Ban one device (HWID) of a client so it cannot fetch subscriptions, even if the client has no device limit.',
+        params: [
+          { name: 'email', in: 'path', type: 'string', desc: 'Client email.' },
+        ],
+        body: '{\n  "hwid": "d4f1...",\n  "reason": "shared subscription"\n}',
+        response: '{\n  "success": true,\n  "obj": { "banned": true }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/clients/devices/:email/unban',
+        summary: 'Remove the ban on one device (HWID) of a client.',
+        params: [
+          { name: 'email', in: 'path', type: 'string', desc: 'Client email.' },
+        ],
+        body: '{\n  "hwid": "d4f1..."\n}',
+        response: '{\n  "success": true,\n  "obj": { "unbanned": true }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/clients/devices/:email/reset',
+        summary: 'Clear all HWID-registered devices for a client.',
+        params: [
+          { name: 'email', in: 'path', type: 'string', desc: 'Client email.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": { "removed": 2 }\n}',
+      },
+      {
+        method: 'POST',
         path: '/panel/api/clients/onlines',
         summary: 'List the emails of currently connected clients (last seen within the heartbeat window), deduped across every node.',
         response: '{\n  "success": true,\n  "obj": ["user1", "user2"]\n}',
