@@ -76,14 +76,15 @@ def escaped(path):
 
 
 def source(path):
-    if path.startswith("github.com/"):
-        parts = path.split("/")
+    parts = path.split("/")
+    host = parts[0]
+    if host == "github.com" and len(parts) >= 3:
         sub = "/".join(parts[3:])
         if re.fullmatch(r"v[0-9]+", sub) and path != "github.com/go-ldap/ldap/v3":
             sub = ""
         return parts[1], parts[2], sub
-    if path.startswith("golang.org/x/"):
-        return "golang", path.split("/")[2], ""
+    if host == "golang.org" and len(parts) >= 3 and parts[1] == "x":
+        return "golang", parts[2], ""
     return ALIASES.get(path)
 
 
