@@ -294,7 +294,7 @@ func (s *CheckHostService) RunCheck(ctx context.Context, target string, mode str
 	}
 
 pollLoop:
-for attempt := range maxPolls {
+	for attempt := range maxPolls {
 		waitDur := pollInterval
 		if attempt == 0 {
 			waitDur = initDelay
