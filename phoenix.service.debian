@@ -17,6 +17,21 @@ RestartPreventExitStatus=23
 LimitNOFILE=1048576
 LimitNPROC=65535
 UMask=0027
+LockPersonality=true
+RestrictRealtime=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+SystemCallArchitectures=native
+# Optional stricter hardening (enable only after verifying your deployment's
+# certbot hooks, auto-updater, VPS Optimizer sysctl tuning, and WireGuard/AmneziaWG needs):
+# NoNewPrivileges=true
+# PrivateTmp=true
+# ProtectHome=true
+# ProtectSystem=strict
+# ProtectKernelTunables=true
+# ProtectKernelModules=true
+# RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target
