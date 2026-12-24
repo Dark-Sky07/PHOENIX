@@ -303,36 +303,47 @@ func TokenAllowsRequest(token *model.ApiToken, method, path string) bool {
 	return false
 }
 
+func apiRoutePath(path string) string {
+	path = strings.ToLower(path)
+	if idx := strings.Index(path, "/panel/api/"); idx >= 0 {
+		return path[idx+len("/panel/api"):]
+	}
+	if strings.HasSuffix(path, "/panel/api") {
+		return "/"
+	}
+	return path
+}
+
 func permissionForRequest(method, path string) string {
 	action := "write"
 	if IsReadOnlyAPIRequest(method) {
 		action = "read"
 	}
-	path = strings.ToLower(path)
+	route := apiRoutePath(path)
 	switch {
-	case strings.Contains(path, "/setting/apitokens"):
+	case strings.HasPrefix(route, "/setting/apitokens"):
 		return "tokens:manage"
-	case strings.Contains(path, "/setting/admins"):
+	case strings.HasPrefix(route, "/setting/admins"):
 		return "admins:manage"
-	case strings.Contains(path, "/setting/sessions"):
+	case strings.HasPrefix(route, "/setting/sessions"):
 		return "sessions:manage"
-	case strings.Contains(path, "/setting/webhooks"):
+	case strings.HasPrefix(route, "/setting/webhooks"):
 		return "webhooks:manage"
-	case strings.Contains(path, "/metrics"):
+	case strings.HasPrefix(route, "/metrics"):
 		return "metrics:read"
-	case strings.Contains(path, "/setting/auditlogs"):
+	case strings.HasPrefix(route, "/setting/auditlogs"):
 		return "audit:read"
-	case strings.Contains(path, "/clients"):
+	case strings.HasPrefix(route, "/clients"):
 		return "clients:" + action
-	case strings.Contains(path, "/inbounds"):
+	case strings.HasPrefix(route, "/inbounds"):
 		return "inbounds:" + action
-	case strings.Contains(path, "/nodes"):
+	case strings.HasPrefix(route, "/nodes"):
 		return "nodes:" + action
-	case strings.Contains(path, "/reseller"):
+	case strings.HasPrefix(route, "/reseller"):
 		return "resellers:" + action
-	case strings.Contains(path, "/server"), strings.Contains(path, "/openvpn"):
+	case strings.HasPrefix(route, "/server"), strings.HasPrefix(route, "/openvpn"):
 		return "server:" + action
-	case strings.Contains(path, "/xray"):
+	case strings.HasPrefix(route, "/xray"):
 		return "xray:" + action
 	default:
 		return "settings:" + action
