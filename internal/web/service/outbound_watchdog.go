@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Dark-Sky07/phoenix/internal/database/model"
@@ -18,10 +20,13 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/web/service/outbound"
 )
 
+// ErrWatchdogCheckInProgress is returned when a failover check is already running.
+var ErrWatchdogCheckInProgress = errors.New("outbound watchdog check already in progress")
 var (
-	watchdogMu      sync.Mutex
-	watchdogLastRun time.Time
-	watchdogState   = &OutboundWatchdogStatus{
+	watchdogMu       sync.Mutex
+	watchdogInFlight atomic.Bool
+	watchdogLastRun  time.Time
+	watchdogState    = &OutboundWatchdogStatus{
 		FailCounts:  make(map[string]int),
 		LastResults: make(map[string]outbound.TestOutboundResult),
 	}
@@ -96,7 +101,7 @@ func (s *OutboundWatchdogService) RunScheduledIfDue() {
 	watchdogLastRun = time.Now()
 	watchdogMu.Unlock()
 
-	if _, err := s.CheckAndFailover(false); err != nil {
+	if _, err := s.CheckAndFailover(false); err != nil && !errors.Is(err, ErrWatchdogCheckInProgress) {
 		logger.Warningf("outbound watchdog check warning: %v", err)
 	}
 }
@@ -104,6 +109,10 @@ func (s *OutboundWatchdogService) RunScheduledIfDue() {
 // CheckAndFailover probes the active primary outbound and, if it exceeds the failure threshold,
 // tests backup candidates and promotes the fastest healthy candidate.
 func (s *OutboundWatchdogService) CheckAndFailover(force bool) (*OutboundWatchdogStatus, error) {
+	if !watchdogInFlight.CompareAndSwap(false, true) {
+		return nil, ErrWatchdogCheckInProgress
+	}
+	defer watchdogInFlight.Store(false)
 	tpl, err := s.settingService.GetXrayConfigTemplate()
 	if err != nil {
 		return nil, err
