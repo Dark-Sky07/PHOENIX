@@ -8,13 +8,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Add opt-in backward-compatible `PHXB\x01` AES-256-GCM encryption for cloud backups via `PHOENIX_CLOUD_BACKUP_KEY` while preserving legacy unencrypted backup readability, and log prune errors instead of discarding them.
 - Add goroutine-free per-IP token-bucket `RateLimitMiddleware` (default 60 req/s, burst 120) returning HTTP 429 with `Retry-After` and amortized stale-bucket cleanup.
 - Pin Docker final stage to `alpine:${ALPINE_VERSION}` (default `3.21`), add container `HEALTHCHECK`, and parameterize Postgres credentials in `docker-compose.yml` with backward-compatible defaults (`:-xui`) and healthcheck.
+- Harden admin RBAC to fail closed on unknown non-empty roles, empty/unparseable admin permission lists, and fallback permission checks while preserving legacy empty-role primary admins; require minimum 8-character passwords on secondary admin create/update only.
+- Switch API token `permissionForRequest` matching from substring (`strings.Contains`) to route-prefix matching via `apiRoutePath` so path parameters cannot misclassify routes.
+- Restrict generated Xray config (`0600`) and SQLite dump (`0o600`) file permissions to owner read/write only.
+- Harden `.github/workflows/claude-issue-bot.yml`: remove `allowed_non_write_users: "*"`, cap `--max-turns` to `20`, restrict `gh` tool permissions, and pass issue metadata via environment variables instead of raw prompt interpolation.
+- Add `.gitleaksignore` entry for the superseded deterministic hex test fixture in commit `6d31d58` (already replaced at HEAD by runtime `strings.Repeat`).
 
 ### Fixed
 - Guard `OutboundWatchdogService.CheckAndFailover` with an `atomic.Bool` in-flight check (`ErrWatchdogCheckInProgress`) to prevent overlapping failover executions without holding `watchdogMu` across I/O.
 - Fix `break` inside `select` in `internal/web/service/check_host.go` using a labeled `pollLoop` so context cancellation stops polling immediately.
+- Guard `message.From` and `query.Message` against nil in Telegram bot router, acquire `messageWorkerPool` before spawning goroutines to bound concurrency, and log long-polling/handler startup errors.
+- Add a 5-second gRPC context timeout to `XrayAPI.AddUser` `AlterInbound` calls (matching `RemoveUserContext`).
+- Replace `panic(err)` setting helpers in `LdapSyncJob` with logged warnings and zero-value fallbacks.
 
 ### Documentation
 - Sync `README.md` and `README.fa_IR.md` baseline from `v5.9.58-phoenix` to `v5.9.97-phoenix` and add this `CHANGELOG.md`.
+### Notes
+- Kept `XRAY_VMESS_AEAD_FORCED=false` unchanged in `phoenix.service.debian` to preserve full backward compatibility with legacy VMess clients on existing live servers.
 
 ## [v5.9.97-phoenix] - 2026-12-23
 ### Fixed
