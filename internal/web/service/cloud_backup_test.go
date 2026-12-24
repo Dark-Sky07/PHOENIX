@@ -179,3 +179,53 @@ func TestCloudBackupGoogleDriveServiceAccountAndOAuthWithRetention(t *testing.T)
 		t.Fatalf("expected oldest Google Drive backup to be pruned, got deletedIDs=%v", deletedIDs)
 	}
 }
+
+func TestCloudBackupPayloadEncryptDecrypt(t *testing.T) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatalf("rand key: %v", err)
+	}
+	plain := []byte("SQLite format 3\x00test-database-content")
+
+	enc, err := EncryptBackupPayload(plain, key)
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	if string(enc[:4]) != "PHXB" || enc[4] != 1 {
+		t.Fatalf("unexpected envelope header: %x", enc[:5])
+	}
+	got, err := DecryptBackupPayload(enc, key)
+	if err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	if string(got) != string(plain) {
+		t.Fatalf("round-trip mismatch")
+	}
+
+	tampered := append([]byte(nil), enc...)
+	tampered[len(tampered)-1] ^= 0xff
+	if _, err := DecryptBackupPayload(tampered, key); err == nil {
+		t.Fatalf("expected error on tampered payload")
+	}
+
+	legacy, err := DecryptBackupPayload(plain, nil)
+	if err != nil || string(legacy) != string(plain) {
+		t.Fatalf("legacy passthrough failed: %v", err)
+	}
+}
+
+func TestResolveCloudBackupEncryptionKey(t *testing.T) {
+	t.Setenv(cloudBackupEncryptionKeyEnv, "")
+	if k, err := resolveCloudBackupEncryptionKey(); err != nil || k != nil {
+		t.Fatalf("expected nil key when unset, got %v, %v", k, err)
+	}
+	hexKey := strings.Repeat("ab", 32)
+	t.Setenv(cloudBackupEncryptionKeyEnv, hexKey)
+	if k, err := resolveCloudBackupEncryptionKey(); err != nil || len(k) != 32 {
+		t.Fatalf("expected 32-byte hex key, got len=%d err=%v", len(k), err)
+	}
+	t.Setenv(cloudBackupEncryptionKeyEnv, "too-short")
+	if _, err := resolveCloudBackupEncryptionKey(); err == nil {
+		t.Fatalf("expected error for invalid key")
+	}
+}

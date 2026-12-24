@@ -38,29 +38,49 @@ func (t *Tgbot) OnReceive() {
 	tgBotMutex.Unlock()
 
 	// Get updates channel using the context with shorter timeout for better error recovery
-	updates, _ := bot.UpdatesViaLongPolling(ctx, &params)
+	updates, err := bot.UpdatesViaLongPolling(ctx, &params)
+	if err != nil {
+		logger.Error("TgBot failed to start long polling:", err)
+		tgBotMutex.Lock()
+		botCancel = nil
+		isRunning = false
+		tgBotMutex.Unlock()
+		botWG.Done()
+		cancel()
+		return
+	}
 	go func() {
 		defer botWG.Done()
-		h, _ := th.NewBotHandler(bot, updates)
+		h, err := th.NewBotHandler(bot, updates)
+		if err != nil {
+			logger.Error("TgBot failed to create bot handler:", err)
+			return
+		}
 		tgBotMutex.Lock()
 		botHandler = h
 		tgBotMutex.Unlock()
 
 		h.HandleMessage(func(ctx *th.Context, message telego.Message) error {
+			if message.From == nil {
+				return nil
+			}
 			clearUserState(message.Chat.ID, message.From.ID)
 			t.SendMsgToTgbot(message.Chat.ID, t.I18nBot("tgbot.keyboardClosed"), tu.ReplyKeyboardRemove())
 			return nil
 		}, th.TextEqual(t.I18nBot("tgbot.buttons.closeKeyboard")))
 
 		h.HandleMessage(func(ctx *th.Context, message telego.Message) error {
+			if message.From == nil {
+				return nil
+			}
 			if !t.isCommandForCurrentBot(&message) {
 				return nil
 			}
 
-			// Use goroutine with worker pool for concurrent command processing
+			// Acquire worker slot before spawning goroutine to bound concurrency.
+			messageWorkerPool <- struct{}{}
 			go func() {
-				messageWorkerPool <- struct{}{}        // Acquire worker
-				defer func() { <-messageWorkerPool }() // Release worker
+				defer func() { <-messageWorkerPool }()
 
 				clearUserState(message.Chat.ID, message.From.ID)
 				t.answerCommand(&message, message.Chat.ID, checkAdmin(message.From.ID))
@@ -69,10 +89,13 @@ func (t *Tgbot) OnReceive() {
 		}, th.AnyCommand())
 
 		h.HandleCallbackQuery(func(ctx *th.Context, query telego.CallbackQuery) error {
-			// Use goroutine with worker pool for concurrent callback processing
+			if query.Message == nil {
+				return nil
+			}
+			// Acquire worker slot before spawning goroutine to bound concurrency.
+			messageWorkerPool <- struct{}{}
 			go func() {
-				messageWorkerPool <- struct{}{}        // Acquire worker
-				defer func() { <-messageWorkerPool }() // Release worker
+				defer func() { <-messageWorkerPool }()
 
 				clearUserState(query.Message.GetChat().ID, query.From.ID)
 				t.answerCallback(&query, checkAdmin(query.From.ID))
@@ -81,6 +104,9 @@ func (t *Tgbot) OnReceive() {
 		}, th.AnyCallbackQueryWithMessage())
 
 		h.HandleMessage(func(ctx *th.Context, message telego.Message) error {
+			if message.From == nil {
+				return nil
+			}
 			if userState, exists := getUserState(message.Chat.ID, message.From.ID); exists {
 				if !checkAdmin(message.From.ID) {
 					return nil

@@ -25,7 +25,8 @@ type LdapSyncJob struct {
 func mustGetString(fn func() (string, error)) string {
 	v, err := fn()
 	if err != nil {
-		panic(err)
+		logger.Warning("LDAP sync failed to load string setting:", err)
+		return ""
 	}
 	return v
 }
@@ -33,7 +34,8 @@ func mustGetString(fn func() (string, error)) string {
 func mustGetInt(fn func() (int, error)) int {
 	v, err := fn()
 	if err != nil {
-		panic(err)
+		logger.Warning("LDAP sync failed to load int setting:", err)
+		return 0
 	}
 	return v
 }
@@ -41,7 +43,8 @@ func mustGetInt(fn func() (int, error)) int {
 func mustGetBool(fn func() (bool, error)) bool {
 	v, err := fn()
 	if err != nil {
-		panic(err)
+		logger.Warning("LDAP sync failed to load bool setting:", err)
+		return false
 	}
 	return v
 }

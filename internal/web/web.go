@@ -185,6 +185,10 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	sendHSTS := directHTTPS && !config.IsSkipHSTS()
 	engine.Use(middleware.SecurityHeadersMiddleware(sendHSTS))
 	engine.Use(middleware.RequestBodyLimitMiddleware())
+	engine.Use(middleware.RateLimitMiddleware(middleware.RateLimitConfig{
+		RequestsPerSecond: 60,
+		Burst:             120,
+	}))
 
 	webDomain, err := s.settingService.GetWebDomain()
 	if err != nil {

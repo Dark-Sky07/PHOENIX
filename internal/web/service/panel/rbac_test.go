@@ -107,4 +107,31 @@ func TestAdminRBACPermissionsAndCRUD(t *testing.T) {
 	if !HasAdminPermission(legacy, "/panel/api/setting/admins/create", "POST") {
 		t.Fatal("legacy admin with empty Role must be treated as superadmin")
 	}
+
+	// Unknown non-empty role must fail closed (no superadmin escalation).
+	unknown := &model.User{Id: 100, Username: "unknown", Role: "mystery"}
+	if got := EffectiveAdminRole(unknown); got != "" {
+		t.Fatalf("expected unknown role to normalize to empty string, got %q", got)
+	}
+	if HasAdminPermission(unknown, "/panel/api/clients/list", "GET") {
+		t.Fatal("unknown role must fail closed")
+	}
+
+	// Empty or unparseable permissions for AdminRoleAdmin must fail closed.
+	emptyAdmin := &model.User{Id: 101, Username: "emptyperms", Role: AdminRoleAdmin, Permissions: ""}
+	if HasAdminPermission(emptyAdmin, "/panel/api/clients/list", "GET") {
+		t.Fatal("admin with empty permissions must fail closed")
+	}
+	badPermsAdmin := &model.User{Id: 102, Username: "badperms", Role: AdminRoleAdmin, Permissions: " , , "}
+	if HasAdminPermission(badPermsAdmin, "/panel/api/clients/list", "GET") {
+		t.Fatal("admin with empty parsed permissions must fail closed")
+	}
+
+	// Short passwords (<8 chars) must be rejected on CreateAdmin and UpdateAdmin.
+	if _, err := userSvc.CreateAdmin("shortpw", "1234567", AdminRoleViewer, nil, ""); err == nil {
+		t.Fatal("expected CreateAdmin to reject passwords shorter than 8 characters")
+	}
+	if _, err := userSvc.UpdateAdmin(viewerAdmin.Id, "auditor", "1234567", AdminRoleViewer, nil, "", false); err == nil {
+		t.Fatal("expected UpdateAdmin to reject passwords shorter than 8 characters")
+	}
 }

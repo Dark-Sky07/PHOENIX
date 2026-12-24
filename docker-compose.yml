@@ -35,7 +35,9 @@ services:
       #   docker compose --profile postgres up -d
       # and uncomment the two lines below.
       # XUI_DB_TYPE: "postgres"
-      # XUI_DB_DSN: "postgres://xui:xui@postgres:5432/xui?sslmode=disable"
+      # XUI_DB_DSN: "postgres://${POSTGRES_USER:-xui}:${POSTGRES_PASSWORD:-xui}@postgres:5432/${POSTGRES_DB:-xui}?sslmode=disable"
+      # Optional AES-256-GCM client-side encryption for cloud backups (64-char hex or base64 32-byte key):
+      # PHOENIX_CLOUD_BACKUP_KEY: "${PHOENIX_CLOUD_BACKUP_KEY:-}"
     tty: true
     ports:
       - "2053:2053"
@@ -60,9 +62,15 @@ services:
     container_name: phoenix_postgres
     profiles: ["postgres"]
     environment:
-      POSTGRES_USER: xui
-      POSTGRES_PASSWORD: xui
-      POSTGRES_DB: xui
+      # Backward-compatible defaults keep existing pgdata volumes working; override in .env for production.
+      POSTGRES_USER: ${POSTGRES_USER:-xui}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-xui}
+      POSTGRES_DB: ${POSTGRES_DB:-xui}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-xui} -d ${POSTGRES_DB:-xui}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     volumes:
       - $PWD/pgdata/:/var/lib/postgresql/data
     restart: unless-stopped

@@ -83,3 +83,5 @@ acc5eda33c1da5c60d7c193869abaea1eb7a627e:internal/xray/shadowsocks_udp_e2e_test.
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-full.test.ts.snap:generic-api-key:614
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-full.test.ts.snap:generic-api-key:288
 6c73cfa770eb09965b0d315aadf3180657a18bdc:frontend/src/test/__snapshots__/inbound-full.test.ts.snap:generic-api-key:115
+# Historical deterministic test hex key fixture replaced in HEAD (37a6358) with runtime strings.Repeat.
+6d31d581c6f3c73d1ed9be634530e846e6fea792:internal/web/service/cloud_backup_test.go:generic-api-key:222

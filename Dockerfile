@@ -2,6 +2,7 @@
 # behind the language version required by the module and makes tag builds
 # dependent on automatic toolchain downloads.
 ARG GO_VERSION=1.26.12
+ARG ALPINE_VERSION=3.21
 
 # ========================================================
 # Stage: Frontend (Vite)
@@ -73,7 +74,7 @@ RUN ./DockerInit.sh "$TARGETARCH" "$TARGETVARIANT"
 # ========================================================
 # Stage: Final Image of PHOENIX
 # ========================================================
-FROM alpine
+FROM alpine:${ALPINE_VERSION}
 ENV TZ=Asia/Tehran
 WORKDIR /app
 
@@ -148,6 +149,8 @@ ENV XUI_ENABLE_FAIL2BAN="true"
 ENV XUI_DB_TYPE=""
 ENV XUI_DB_DSN=""
 EXPOSE 2053
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD pidof x-ui >/dev/null || exit 1
 VOLUME [ "/etc/x-ui" ]
 CMD [ "./x-ui" ]
 ENTRYPOINT [ "/app/DockerEntrypoint.sh" ]

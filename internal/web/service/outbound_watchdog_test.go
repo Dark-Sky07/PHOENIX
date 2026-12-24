@@ -2,7 +2,9 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"sync"
 	"testing"
 )
 
@@ -65,5 +67,35 @@ func TestExtractWatchdogCandidatesAndPromote(t *testing.T) {
 	rule0 := rules[0].(map[string]any)
 	if rule0["outboundTag"] != "windscribe-wg-2" {
 		t.Fatalf("expected routing rule outboundTag updated to windscribe-wg-2, got %v", rule0["outboundTag"])
+	}
+}
+
+func TestCheckAndFailoverRejectsConcurrentOverlap(t *testing.T) {
+	if !watchdogInFlight.CompareAndSwap(false, true) {
+		t.Fatalf("expected watchdogInFlight to start false")
+	}
+	defer watchdogInFlight.Store(false)
+
+	var svc OutboundWatchdogService
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := svc.CheckAndFailover(true)
+			if st != nil {
+				errs <- errors.New("expected nil status on in-flight rejection")
+				return
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if !errors.Is(err, ErrWatchdogCheckInProgress) {
+			t.Fatalf("expected ErrWatchdogCheckInProgress, got %v", err)
+		}
 	}
 }
