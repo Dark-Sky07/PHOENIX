@@ -139,7 +139,24 @@ is_port_in_use() {
     return 1
 }
 
+retry_pkg_cmd() {
+    if "$@"; then
+        return 0
+    fi
+    echo -e "${yellow}Package manager step failed; retrying in 3s...${plain}"
+    sleep 3
+    if "$@"; then
+        return 0
+    fi
+    echo -e "${red}Package installation failed. If on a restricted network, check DNS/mirror configuration and retry.${plain}"
+    return 1
+}
+
 install_base() {
+    retry_pkg_cmd _install_base_once
+}
+
+_install_base_once() {
     case "${release}" in
         ubuntu | debian | armbian)
             apt_refresh && apt_get_locked install -y -q cron curl tar tzdata socat ca-certificates openssl unzip iproute2 procps kmod psmisc coreutils findutils grep gawk python3 sudo
@@ -1676,10 +1693,76 @@ EOF
 # exact PHOENIX release tag selected by the dynamic launcher. Never fall back to
 # a branch or an older tag: mixing files from different releases can pair an
 # incompatible management script with the panel binary.
+# Optional HTTPS mirror or reverse-proxy prefix for restricted networks (e.g. Iran).
+# Leave empty to download directly from GitHub. SHA-256 verification is always enforced.
+PHOENIX_GITHUB_MIRROR="${PHOENIX_GITHUB_MIRROR:-}"
+PHOENIX_PROXY_URL="${PHOENIX_PROXY_URL:-}"
+
+phoenix_candidate_urls() {
+    local url="$1"
+    printf '%s\n' "$url"
+    if [[ -n "$PHOENIX_GITHUB_MIRROR" && "$PHOENIX_GITHUB_MIRROR" == https://* ]]; then
+        printf '%s/%s\n' "${PHOENIX_GITHUB_MIRROR%/}" "$url"
+    fi
+    if [[ -n "$PHOENIX_PROXY_URL" && "$PHOENIX_PROXY_URL" == https://* && "$PHOENIX_PROXY_URL" != "$PHOENIX_GITHUB_MIRROR" ]]; then
+        printf '%s/%s\n' "${PHOENIX_PROXY_URL%/}" "$url"
+    fi
+}
+
+phoenix_fetch_file() {
+    local out="$1" url="$2" candidate attempt=0
+    local -a curl_opts=(-fLRsS --connect-timeout 10 --speed-limit 1024 --speed-time 30 --retry 2 --retry-delay 2 --proto '=https' --proto-redir '=https' --tlsv1.2)
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        attempt=$((attempt + 1))
+        if [[ "$attempt" -gt 1 ]]; then
+            echo -e "${yellow}Trying fallback source (${attempt}): ${candidate}${plain}"
+        fi
+        if curl "${curl_opts[@]}" -o "$out" "$candidate"; then
+            return 0
+        fi
+        echo -e "${yellow}Retrying over IPv4 (-4): ${candidate}${plain}"
+        if curl -4 "${curl_opts[@]}" -o "$out" "$candidate"; then
+            return 0
+        fi
+        rm -f "$out"
+    done < <(phoenix_candidate_urls "$url")
+    echo -e "${red}All download sources failed for ${url}.${plain}"
+    echo -e "${yellow}Hint: On restricted networks, set PHOENIX_GITHUB_MIRROR or PHOENIX_PROXY_URL to an HTTPS mirror/proxy and retry.${plain}"
+    return 1
+}
+
+phoenix_tag_from_redirect() {
+    local url="$1" location
+    location="$(curl -4fsSIL --connect-timeout 10 --max-redirs 0 -o /dev/null -w '%{redirect_url}' "$url" 2> /dev/null || true)"
+    if [[ "$location" =~ /releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*)?) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
 phoenix_latest_tag() {
-    curl -4fsSL "https://api.github.com/repos/${PHOENIX_REPO}/releases/latest" 2> /dev/null \
-        | grep -m1 '"tag_name":' \
-        | sed -E 's/.*"([^"]+)".*/\1/'
+    local tag="" api_url="https://api.github.com/repos/${PHOENIX_REPO}/releases/latest"
+    local web_url="https://github.com/${PHOENIX_REPO}/releases/latest" candidate
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        tag="$(curl -4fsSL --connect-timeout 10 --retry 2 --retry-delay 2 "$candidate" 2> /dev/null \
+            | grep -m1 '"tag_name":' \
+            | sed -E 's/.*"([^"]+)".*/\1/')"
+        if [[ -n "$tag" ]]; then
+            printf '%s' "$tag"
+            return 0
+        fi
+    done < <(phoenix_candidate_urls "$api_url")
+    # Fallback when api.github.com is rate-limited or blocked: parse redirect header.
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        tag="$(phoenix_tag_from_redirect "$candidate")"
+        if [[ -n "$tag" ]]; then
+            printf '%s' "$tag"
+            return 0
+        fi
+    done < <(phoenix_candidate_urls "$web_url")
+    return 1
 }
 phoenix_ref="${PHOENIX_REF:-${1:-${tag_version:-}}}"
 if [[ -z "${phoenix_ref}" ]]; then
@@ -1695,8 +1778,8 @@ if ! [[ "${phoenix_ref}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9._-]*
 fi
 phoenix_raw_fetch() {
     local out="$1" path="$2"
-    if ! curl -fLR --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$out" "https://raw.githubusercontent.com/${PHOENIX_REPO}/${phoenix_ref}/${path}" > /dev/null 2>&1; then
-        echo -e "${red}Release '${phoenix_ref}' does not contain ${path}; installation aborted.${plain}"
+    if ! phoenix_fetch_file "$out" "https://raw.githubusercontent.com/${PHOENIX_REPO}/${phoenix_ref}/${path}"; then
+        echo -e "${red}Release '${phoenix_ref}' asset ${path} could not be fetched; installation aborted.${plain}"
         rm -f "$out"
         return 1
     fi
@@ -1727,8 +1810,7 @@ verify_panel_release_archive() {
     local archive_path="$1" tag="$2" archive_name checksum_path expected_hash
     archive_name="$(basename "$archive_path")"
     checksum_path="${archive_path}.sha256"
-    if ! curl -4fLR --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 \
-        -o "$checksum_path" "https://github.com/${PHOENIX_REPO}/releases/download/${tag}/${archive_name}.sha256"; then
+    if ! phoenix_fetch_file "$checksum_path" "https://github.com/${PHOENIX_REPO}/releases/download/${tag}/${archive_name}.sha256"; then
         rm -f "$checksum_path"
         return 1
     fi
@@ -1973,21 +2055,18 @@ install_x-ui() {
 
     # Download resources
     if [ $# == 0 ]; then
-        tag_version="${PHOENIX_TAG:-$(curl -4fsSL "https://api.github.com/repos/${PHOENIX_REPO}/releases/latest" 2> /dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')}"
+        tag_version="${PHOENIX_TAG:-$(phoenix_latest_tag)}"
         if [[ ! -n "$tag_version" ]]; then
-            echo -e "${yellow}Trying to fetch version with IPv4...${plain}"
-            tag_version="${PHOENIX_TAG:-$(curl -4fsSL "https://api.github.com/repos/${PHOENIX_REPO}/releases/latest" 2> /dev/null | grep -m1 '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')}"
-            if [[ ! -n "$tag_version" ]]; then
-                echo -e "${red}Failed to fetch x-ui version, it may be due to GitHub API restrictions, please try it later${plain}"
-                exit 1
-            fi
+            echo -e "${red}Failed to fetch PHOENIX version (GitHub API and redirect fallback failed).${plain}"
+            echo -e "${yellow}Hint: Set PHOENIX_TAG=vX.Y.Z-phoenix or PHOENIX_GITHUB_MIRROR/PHOENIX_PROXY_URL and retry.${plain}"
+            exit 1
         fi
         if ! valid_phoenix_release_tag "$tag_version"; then
             echo -e "${red}Refusing invalid PHOENIX release tag; installation aborted.${plain}"
             exit 1
         fi
         echo -e "Got x-ui latest version: ${tag_version}, beginning the installation..."
-        curl -4fLR --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${xui_folder}-linux-$(arch).tar.gz" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz"
+        phoenix_fetch_file "${xui_folder}-linux-$(arch).tar.gz" "https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}Downloading x-ui failed, please be sure that your server can access GitHub ${plain}"
             exit 1
@@ -2008,7 +2087,7 @@ install_x-ui() {
 
         url="https://github.com/${PHOENIX_REPO}/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz"
         echo -e "Beginning to install x-ui $1"
-        curl -4fLR --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${xui_folder}-linux-$(arch).tar.gz" "${url}"
+        phoenix_fetch_file "${xui_folder}-linux-$(arch).tar.gz" "${url}"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}Download x-ui $1 failed, please check if the version exists ${plain}"
             exit 1

@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -303,15 +304,15 @@ func TokenAllowsRequest(token *model.ApiToken, method, path string) bool {
 	return false
 }
 
-func apiRoutePath(path string) string {
-	path = strings.ToLower(path)
-	if idx := strings.Index(path, "/panel/api/"); idx >= 0 {
-		return path[idx+len("/panel/api"):]
+func apiRoutePath(rawPath string) string {
+	cleaned := path.Clean("/" + strings.ToLower(rawPath))
+	if idx := strings.Index(cleaned, "/panel/api/"); idx >= 0 {
+		return cleaned[idx+len("/panel/api"):]
 	}
-	if strings.HasSuffix(path, "/panel/api") {
+	if strings.HasSuffix(cleaned, "/panel/api") {
 		return "/"
 	}
-	return path
+	return cleaned
 }
 
 func permissionForRequest(method, path string) string {

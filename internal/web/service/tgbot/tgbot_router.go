@@ -78,7 +78,11 @@ func (t *Tgbot) OnReceive() {
 			}
 
 			// Acquire worker slot before spawning goroutine to bound concurrency.
-			messageWorkerPool <- struct{}{}
+			select {
+			case messageWorkerPool <- struct{}{}:
+			case <-ctx.Done():
+				return nil
+			}
 			go func() {
 				defer func() { <-messageWorkerPool }()
 
@@ -93,7 +97,11 @@ func (t *Tgbot) OnReceive() {
 				return nil
 			}
 			// Acquire worker slot before spawning goroutine to bound concurrency.
-			messageWorkerPool <- struct{}{}
+			select {
+			case messageWorkerPool <- struct{}{}:
+			case <-ctx.Done():
+				return nil
+			}
 			go func() {
 				defer func() { <-messageWorkerPool }()
 

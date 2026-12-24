@@ -104,6 +104,7 @@ type RateLimitConfig struct {
 	Burst             int
 	CleanupInterval   time.Duration
 	EntryTTL          time.Duration
+	MaxEntries        int
 	Now               func() time.Time
 }
 
@@ -125,6 +126,9 @@ func RateLimitMiddleware(cfg RateLimitConfig) gin.HandlerFunc {
 	}
 	if cfg.EntryTTL <= 0 {
 		cfg.EntryTTL = 5 * time.Minute
+	}
+	if cfg.MaxEntries <= 0 {
+		cfg.MaxEntries = 50000
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
@@ -155,6 +159,20 @@ func RateLimitMiddleware(cfg RateLimitConfig) gin.HandlerFunc {
 		}
 		b, ok := buckets[ip]
 		if !ok {
+			if len(buckets) >= cfg.MaxEntries {
+				for k, existing := range buckets {
+					if now.Sub(existing.lastSeen) > cfg.EntryTTL {
+						delete(buckets, k)
+					}
+				}
+				lastSweep = now
+				if len(buckets) >= cfg.MaxEntries {
+					mu.Unlock()
+					c.Header("Retry-After", "1")
+					c.AbortWithStatus(http.StatusTooManyRequests)
+					return
+				}
+			}
 			b = &ipBucket{tokens: float64(cfg.Burst), lastSeen: now}
 			buckets[ip] = b
 		} else {
