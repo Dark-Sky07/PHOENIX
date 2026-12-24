@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
@@ -14,6 +16,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,6 +38,13 @@ import (
 // object storage (AWS S3, Cloudflare R2, MinIO, Backblaze B2), WebDAV
 // servers (Nextcloud, ownCloud, Hetzner Storage Box), or Google Drive (v3 API)
 // and enforces retention.
+const (
+	cloudBackupEncryptionKeyEnv = "PHOENIX_CLOUD_BACKUP_KEY"
+	cloudBackupFormatVersion    = byte(1)
+)
+
+var cloudBackupMagic = []byte("PHXB")
+
 type CloudBackupService struct {
 	settingService SettingService
 }
@@ -224,6 +234,19 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 	if err != nil {
 		return "", err
 	}
+	encKey, err := resolveCloudBackupEncryptionKey()
+	if err != nil {
+		return "", err
+	}
+	if len(encKey) > 0 {
+		payload, err = EncryptBackupPayload(payload, encKey)
+		if err != nil {
+			return "", fmt.Errorf("encrypt cloud backup payload: %w", err)
+		}
+		ext += ".enc"
+	} else {
+		logger.Warning("cloud backup uploaded without client-side encryption: set PHOENIX_CLOUD_BACKUP_KEY to enable AES-256-GCM")
+	}
 
 	ts := time.Now().UTC().Format("20060102-150405")
 	fileName := fmt.Sprintf("x-ui-backup-%s%s", ts, ext)
@@ -240,7 +263,9 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 			return "", err
 		}
 		if retention > 0 {
-			_ = pruneWebDAVBackups(ctx, client, storageEndpoint, prefix, accessKey, secretKey, retention)
+			if err := pruneWebDAVBackups(ctx, client, storageEndpoint, prefix, accessKey, secretKey, retention); err != nil {
+				logger.Warning("prune WebDAV backups failed:", err)
+			}
 		}
 	case "s3":
 		if bucket == "" {
@@ -253,7 +278,9 @@ func (s *CloudBackupService) backupNow(override *CloudBackupOverride) (string, e
 			return "", err
 		}
 		if retention > 0 {
-			_ = pruneS3Backups(ctx, client, storageEndpoint, region, bucket, prefix, accessKey, secretKey, retention)
+			if err := pruneS3Backups(ctx, client, storageEndpoint, region, bucket, prefix, accessKey, secretKey, retention); err != nil {
+				logger.Warning("prune S3 backups failed:", err)
+			}
 		}
 	case "gdrive":
 		driveName := fileName
@@ -289,6 +316,81 @@ func buildDatabaseBackupPayload() ([]byte, string, error) {
 	}
 	b, err := os.ReadFile(config.GetDBPath())
 	return b, ".db", err
+}
+
+func resolveCloudBackupEncryptionKey() ([]byte, error) {
+	raw := strings.TrimSpace(os.Getenv(cloudBackupEncryptionKeyEnv))
+	if raw == "" {
+		return nil, nil
+	}
+	if b, err := hex.DecodeString(raw); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+		if b, err := enc.DecodeString(raw); err == nil && len(b) == 32 {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("%s must decode to exactly 32 bytes (64 hex chars or base64)", cloudBackupEncryptionKeyEnv)
+}
+
+// EncryptBackupPayload wraps plaintext in a versioned AES-256-GCM envelope:
+// [4-byte magic "PHXB"][1-byte version=1][12-byte nonce][ciphertext+tag].
+func EncryptBackupPayload(plaintext, key []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, errors.New("cloud backup encryption key must be 32 bytes")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	header := append(append([]byte{}, cloudBackupMagic...), cloudBackupFormatVersion)
+	out := make([]byte, 0, len(header)+len(nonce)+len(plaintext)+gcm.Overhead())
+	out = append(out, header...)
+	out = append(out, nonce...)
+	out = gcm.Seal(out, nonce, plaintext, header)
+	return out, nil
+}
+
+// DecryptBackupPayload decrypts a PHXB v1 envelope, or returns data untouched
+// if it is a legacy unencrypted backup without the PHXB header.
+func DecryptBackupPayload(data, key []byte) ([]byte, error) {
+	if !bytes.HasPrefix(data, cloudBackupMagic) {
+		return data, nil
+	}
+	if len(data) < len(cloudBackupMagic)+1 {
+		return nil, errors.New("truncated encrypted backup header")
+	}
+	if data[len(cloudBackupMagic)] != cloudBackupFormatVersion {
+		return nil, fmt.Errorf("unsupported encrypted backup version: %d", data[len(cloudBackupMagic)])
+	}
+	if len(key) != 32 {
+		return nil, errors.New("32-byte key required to decrypt backup")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	headerLen := len(cloudBackupMagic) + 1
+	if len(data) < headerLen+gcm.NonceSize()+gcm.Overhead() {
+		return nil, errors.New("truncated encrypted backup payload")
+	}
+	header := data[:headerLen]
+	nonce := data[headerLen : headerLen+gcm.NonceSize()]
+	ciphertext := data[headerLen+gcm.NonceSize():]
+	return gcm.Open(nil, nonce, ciphertext, header)
 }
 
 // --- Google Drive v3 implementation ---
@@ -376,7 +478,9 @@ func uploadGoogleDrive(ctx context.Context, client *http.Client, clientSecret, c
 	}
 
 	if retention > 0 {
-		_ = pruneGoogleDriveBackups(ctx, client, apiBase, accessToken, folderID, retention)
+		if err := pruneGoogleDriveBackups(ctx, client, apiBase, accessToken, folderID, retention); err != nil {
+			logger.Warning("prune Google Drive backups failed:", err)
+		}
 	}
 	if folderID != "" {
 		return folderID + "/" + fileName, nil
