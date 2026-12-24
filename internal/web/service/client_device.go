@@ -68,7 +68,7 @@ func (s *ClientDeviceService) RegisterDevice(email string, hwid string, limitDev
 	if err == nil {
 		return db.Model(&model.ClientDevice{}).
 			Where("email = ? AND hwid = ?", email, hwid).
-			Updates(map[string]any{"last_seen_at": now, "ip": ip, "user_agent": userAgent}, "hwid_hash": hwidHash).Error
+			Updates(map[string]any{"last_seen_at": now, "ip": ip, "user_agent": userAgent, "hwid_hash": hwidHash}).Error
 	}
 	if limitDevice <= 0 {
 		return nil
