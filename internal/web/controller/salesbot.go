@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -48,6 +49,16 @@ func (a *SalesBotController) initRouter(g *gin.RouterGroup) {
 	g.POST("/broadcasts/:id/cancel", a.cancelBroadcast)
 	g.GET("/payments/status", a.getPaymentStatus)
 	g.POST("/payments/verify", a.verifyPaymentWebhook)
+	g.GET("/my-services", a.getMyServices)
+	g.POST("/orders/renew", a.createRenewalOrder)
+	g.POST("/orders/topup", a.createTopupOrder)
+	g.POST("/orders/:id/receipt", a.submitOrderReceipt)
+	g.POST("/payments/webhook/:provider", a.handlePaymentWebhook)
+	g.GET("/tickets", a.listTickets)
+	g.POST("/tickets", a.createTicket)
+	g.POST("/tickets/:id/reply", a.replyTicket)
+	g.GET("/reports/financial", a.getFinancialReport)
+	g.GET("/wallet/ledger", a.getWalletLedger)
 }
 
 func salesbotTenantID(c *gin.Context) int {
@@ -83,7 +94,10 @@ func handleSalesbotErr(c *gin.Context, err error) {
 		errors.Is(err, salesbot.ErrBroadcastEmpty),
 		errors.Is(err, salesbot.ErrBroadcastState),
 		errors.Is(err, salesbot.ErrPaymentDisabled),
-		errors.Is(err, salesbot.ErrInvalidSignature):
+		errors.Is(err, salesbot.ErrInvalidSignature),
+		errors.Is(err, salesbot.ErrChannelJoinRequired),
+		errors.Is(err, salesbot.ErrTicketEmpty),
+		errors.Is(err, salesbot.ErrSupportDisabled):
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": err.Error()})
 	case errors.Is(err, salesbot.ErrDuplicateWebhook):
 		c.JSON(http.StatusConflict, gin.H{"success": false, "msg": err.Error()})
@@ -373,4 +387,191 @@ func (a *SalesBotController) verifyPaymentWebhook(c *gin.Context) {
 	}
 	valid := salesbot.VerifyHMACSignature([]byte(req.Payload), req.Signature, req.Secret)
 	jsonObj(c, gin.H{"valid": valid}, nil)
+}
+
+func (a *SalesBotController) getMyServices(c *gin.Context) {
+	customerID, _ := strconv.Atoi(c.Query("customerId"))
+	if customerID <= 0 {
+		handleSalesbotErr(c, salesbot.ErrInvalidAmount)
+		return
+	}
+	items, err := a.svc.GetMyServices(salesbotTenantID(c), customerID, c.Query("subBaseUrl"))
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, items, nil)
+}
+
+func (a *SalesBotController) createRenewalOrder(c *gin.Context) {
+	var req struct {
+		CustomerID    int    `json:"customerId"`
+		PlanID        int    `json:"planId"`
+		ClientEmail   string `json:"clientEmail"`
+		PayFromWallet bool   `json:"payFromWallet"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	order, err := a.svc.CreateRenewalOrder(salesbotTenantID(c), req.CustomerID, req.PlanID, req.ClientEmail, req.PayFromWallet)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, order, nil)
+}
+
+func (a *SalesBotController) createTopupOrder(c *gin.Context) {
+	var req struct {
+		CustomerID    int    `json:"customerId"`
+		ClientEmail   string `json:"clientEmail"`
+		ExtraGB       int    `json:"extraGb"`
+		ExtraDays     int    `json:"extraDays"`
+		PayFromWallet bool   `json:"payFromWallet"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	order, err := a.svc.CreateTopupOrder(salesbotTenantID(c), req.CustomerID, req.ClientEmail, req.ExtraGB, req.ExtraDays, req.PayFromWallet)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, order, nil)
+}
+
+func (a *SalesBotController) submitOrderReceipt(c *gin.Context) {
+	id, ok := parseSalesbotID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		ReceiptRef string `json:"receiptRef"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	order, err := a.svc.SubmitReceipt(salesbotTenantID(c), id, req.ReceiptRef)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, order, nil)
+}
+
+func (a *SalesBotController) handlePaymentWebhook(c *gin.Context) {
+	providerName := c.Param("provider")
+	tenantID := salesbotTenantID(c)
+	cfg, err := a.svc.GetConfig(tenantID)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	reg := salesbot.NewPaymentProviderRegistry()
+	reg.Register(salesbot.NewZarinpalProvider(salesbot.ZarinpalConfig{Sandbox: cfg.ZarinpalSandbox}))
+	reg.Register(salesbot.NewStarsProvider(cfg.StarsEnabled))
+	reg.Register(salesbot.NewCryptoProvider(salesbot.CryptoConfig{}))
+	provider, ok := reg.Get(providerName)
+	if !ok {
+		handleSalesbotErr(c, salesbot.ErrPaymentDisabled)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 256*1024))
+	if err != nil {
+		handleSalesbotErr(c, salesbot.ErrInvalidAmount)
+		return
+	}
+	secret := ""
+	if cfg.CryptoIPNSecretEnc != "" {
+		if dec, decErr := salesbot.DecryptBotToken(cfg.CryptoIPNSecretEnc, a.svc.KeyOverride); decErr == nil {
+			secret = dec
+		}
+	}
+	sig := c.GetHeader("x-nowpayments-sig")
+	if sig == "" {
+		sig = c.GetHeader("X-Webhook-Signature")
+	}
+	ev, err := provider.VerifyWebhook(body, sig, secret)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	order, err := a.svc.SettlePaymentWebhook(tenantID, *ev)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, order, nil)
+}
+
+func (a *SalesBotController) listTickets(c *gin.Context) {
+	items, err := a.svc.ListSupportTickets(salesbotTenantID(c), c.Query("status"))
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, items, nil)
+}
+
+func (a *SalesBotController) createTicket(c *gin.Context) {
+	var req struct {
+		CustomerID int    `json:"customerId"`
+		Subject    string `json:"subject"`
+		Message    string `json:"message"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	item, err := a.svc.CreateSupportTicket(salesbotTenantID(c), req.CustomerID, req.Subject, req.Message)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, item, nil)
+}
+
+func (a *SalesBotController) replyTicket(c *gin.Context) {
+	id, ok := parseSalesbotID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Reply string `json:"reply"`
+		Close bool   `json:"close"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	item, err := a.svc.ReplySupportTicket(salesbotTenantID(c), id, req.Reply, req.Close)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, item, nil)
+}
+
+func (a *SalesBotController) getFinancialReport(c *gin.Context) {
+	rep, err := a.svc.GetFinancialReport(salesbotTenantID(c))
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, rep, nil)
+}
+
+func (a *SalesBotController) getWalletLedger(c *gin.Context) {
+	customerID, _ := strconv.Atoi(c.Query("customerId"))
+	page, _ := strconv.Atoi(c.Query("page"))
+	pageSize, _ := strconv.Atoi(c.Query("pageSize"))
+	ledger, err := a.svc.ListWalletLedger(salesbotTenantID(c), customerID, page, pageSize)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, ledger, nil)
 }

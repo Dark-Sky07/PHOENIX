@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v6.5.0-phoenix] - 2026-12-25
+### Added
+- **Renewal, Retention & My Services:** Added deduplicated expiry/traffic warning logs (`SalesNotificationLog`), one-click renewal (`POST /panel/api/salesbot/orders/renew`), extra traffic/day top-ups (`POST /panel/api/salesbot/orders/topup`), and `GET /panel/api/salesbot/my-services`.
+- **End-to-End Payments & Card-to-Card:** Encrypted Zarinpal/Crypto secrets via `PHOENIX_SALESBOT_KEY`, live idempotent webhook route (`POST /panel/api/salesbot/payments/webhook/:provider`), and Card-to-Card receipt submission (`POST /panel/api/salesbot/orders/:id/receipt`).
+- **Support Tickets, Forced Channel Join & Custom Templates:** Added `SalesSupportTicket` (`/tickets`, `/tickets/:id/reply`), forced channel join gate, and customizable Persian welcome/rules/footer templates.
+- **Financial Reporting & Ledger:** Added daily/monthly/per-plan financial summary (`GET /panel/api/salesbot/reports/financial`) and paginated wallet transaction ledger (`GET /panel/api/salesbot/wallet/ledger`).
+- **Beginner-Friendly Persian SalesBot UI:** Redesigned `SalesBotPage.tsx` with clear non-technical Persian labels, helper text under every field, status badges (`آماده` / `تنظیم نشده` / `آزمایشی`), and copyable webhook URLs while keeping all menus accessible.
+
+
 ## [v6.4.0-phoenix] - 2026-12-25
 ### Added
 - **Payment Gateway Adapters:** Opt-in Zarinpal v4 (`payment_zarinpal.go`, sandbox support), Telegram Stars `XTR` (`payment_stars.go`, invoice builder + pre-checkout/successful payment verifiers), NOWPayments / generic crypto webhook (`payment_crypto.go`, constant-time HMAC-SHA512/256), and thread-safe `PaymentProviderRegistry` with `httptest` unit tests.

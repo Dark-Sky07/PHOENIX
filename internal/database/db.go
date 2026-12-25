@@ -166,6 +166,8 @@ func persistentModels() []any {
 		&model.SalesDiscountCode{},
 		&model.SalesBroadcast{},
 		&model.PaymentWebhookEvent{},
+		&model.SalesNotificationLog{},
+		&model.SalesSupportTicket{},
 		&model.ResellerSale{},
 		&model.ResellerCreationIntent{},
 		&model.ResellerHistoricalSale{},
