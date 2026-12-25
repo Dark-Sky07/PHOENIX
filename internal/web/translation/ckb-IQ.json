@@ -365,7 +365,8 @@
       "nativeLastReconciled": "Last reconciliation attempt: {time}",
       "nativeNeverReconciled": "Not yet reconciled",
       "nativeStatusUnknown": "Awaiting verification",
-      "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes."
+      "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes.",
+      "heroPulse": "چاودێریی زیندوو"
     },
     "inbounds": {
       "title": "Inbounds",
@@ -1043,7 +1044,9 @@
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Copy checkout link",
-      "checkoutLinkCopied": "Checkout link copied"
+      "checkoutLinkCopied": "Checkout link copied",
+      "viewCards": "کارتەکان",
+      "viewTable": "خشتە"
     },
     "groups": {
       "title": "Groups",
@@ -2871,7 +2874,8 @@
     "groupActions": "Quick actions",
     "toggleTheme": "گۆڕینی ڕووکاری ڕووناک / تاریک",
     "hintNavigate": "navigate",
-    "hintSelect": "select"
+    "hintSelect": "select",
+    "triggerPlaceholder": "گەڕان یان Ctrl+K..."
   },
   "ispHealth": {
     "title": "چاودێری تەندروستی ISP",

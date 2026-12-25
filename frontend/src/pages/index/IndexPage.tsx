@@ -46,6 +46,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import AppSidebar from '@/layouts/AppSidebar';
 import ISPHealthCard from '@/components/ISPHealthCard';
 import { LazyMount } from '@/components/utility';
+import { Sparkline } from '@/components/viz';
 import { setMessageInstance } from '@/utils/messageBus';
 import { usePanelUpdateInfo } from '@/api/queries/usePanelUpdateInfo';
 import { useDefaultSettings } from '@/api/queries/useDefaultSettings';
@@ -416,45 +417,88 @@ export default function IndexPage() {
                 />
               ) : (
                 <div className="dash">
-                  <header className="dash-hero phoenix-rise">
-                    <div className="dash-hero-copy">
-                      <span className="phoenix-eyebrow">
-                        <span className="phoenix-kicker">PHOENIX</span>
-                        {displayVersion && <span className="dash-hero-version">v{displayVersion}</span>}
-                      </span>
-                      <h1 className="phoenix-page-title">{t('pages.index.title')}</h1>
-                      <p className="phoenix-page-subtitle">{t('pages.index.heroSubtitle', 'Live health of this server and every tunnel it runs.')}</p>
-                      <div className="dash-hero-pills">
-                        {services.map((svc) => (
-                          <span key={svc.key} className={`phoenix-pill is-${stateKind(svc.state)}`}>
-                            <span className="phoenix-dot" />
-                            {svc.name}
-                            {svc.key === 'xray' && xrayVersionLabel && <em>{xrayVersionLabel}</em>}
-                          </span>
-                        ))}
+                  <header className="dash-hero dash-hero-bento phoenix-rise">
+                    <div className="dash-hero-main">
+                      <div className="dash-hero-copy">
+                        <span className="phoenix-eyebrow">
+                          <span className="phoenix-kicker">PHOENIX</span>
+                          {displayVersion && <span className="dash-hero-version phoenix-ltr" dir="ltr">v{displayVersion}</span>}
+                          <span className="dash-hero-pulse-label">{t('pages.index.heroPulse', 'Ember Telemetry')}</span>
+                        </span>
+                        <h1 className="phoenix-page-title">{t('pages.index.title')}</h1>
+                        <p className="phoenix-page-subtitle">{t('pages.index.heroSubtitle', 'Live health of this server and every tunnel it runs.')}</p>
+                        <div className="dash-hero-pills">
+                          {services.map((svc) => (
+                            <span key={svc.key} className={`phoenix-pill is-${stateKind(svc.state)}`}>
+                              <span className="phoenix-dot" />
+                              {svc.name}
+                              {svc.key === 'xray' && xrayVersionLabel && <em className="phoenix-ltr" dir="ltr">{xrayVersionLabel}</em>}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="dash-hero-actions">
+                        {panelUpdateInfo.updateAvailable && (
+                          <Button type="primary" icon={<RocketOutlined />} onClick={openPanelVersion} className="dash-update-btn">
+                            {t('update')} {panelUpdateInfo.latestVersion}
+                          </Button>
+                        )}
+                        <Tooltip title={t('pages.index.restartXray')}>
+                          <Button icon={<ReloadOutlined />} onClick={restartXray}>{isMobile ? null : t('pages.index.restartXray')}</Button>
+                        </Tooltip>
+                        <Tooltip title={t('pages.index.logs')}>
+                          <Button icon={<BarsOutlined />} onClick={() => setLogsOpen(true)}>{isMobile ? null : t('pages.index.logs')}</Button>
+                        </Tooltip>
+                        <Tooltip title={t('pages.index.config')}>
+                          <Button icon={<ControlOutlined />} onClick={openConfig}>{isMobile ? null : t('pages.index.config')}</Button>
+                        </Tooltip>
+                        <Tooltip title={t('pages.index.backupTitle')}>
+                          <Button icon={<CloudServerOutlined />} onClick={() => setBackupOpen(true)}>{isMobile ? null : t('pages.index.backupTitle')}</Button>
+                        </Tooltip>
+                        <Tooltip title={t('pages.index.dashboardCustomize')}>
+                          <Button icon={<SettingOutlined />} onClick={() => setDashboardCustomizeOpen(true)}>{isMobile ? null : t('pages.index.dashboardCustomize')}</Button>
+                        </Tooltip>
                       </div>
                     </div>
-                    <div className="dash-hero-actions">
-                      {panelUpdateInfo.updateAvailable && (
-                        <Button type="primary" icon={<RocketOutlined />} onClick={openPanelVersion} className="dash-update-btn">
-                          {t('update')} {panelUpdateInfo.latestVersion}
-                        </Button>
-                      )}
-                      <Tooltip title={t('pages.index.restartXray')}>
-                        <Button icon={<ReloadOutlined />} onClick={restartXray}>{isMobile ? null : t('pages.index.restartXray')}</Button>
-                      </Tooltip>
-                      <Tooltip title={t('pages.index.logs')}>
-                        <Button icon={<BarsOutlined />} onClick={() => setLogsOpen(true)}>{isMobile ? null : t('pages.index.logs')}</Button>
-                      </Tooltip>
-                      <Tooltip title={t('pages.index.config')}>
-                        <Button icon={<ControlOutlined />} onClick={openConfig}>{isMobile ? null : t('pages.index.config')}</Button>
-                      </Tooltip>
-                      <Tooltip title={t('pages.index.backupTitle')}>
-                        <Button icon={<CloudServerOutlined />} onClick={() => setBackupOpen(true)}>{isMobile ? null : t('pages.index.backupTitle')}</Button>
-                      </Tooltip>
-                      <Tooltip title={t('pages.index.dashboardCustomize')}>
-                        <Button icon={<SettingOutlined />} onClick={() => setDashboardCustomizeOpen(true)}>{isMobile ? null : t('pages.index.dashboardCustomize')}</Button>
-                      </Tooltip>
+
+                    <div className="dash-hero-telemetry">
+                      <div className="dash-hero-kpis">
+                        <div className="dash-hero-kpi">
+                          <span className="dash-hero-kpi-label"><ArrowUpOutlined /> {t('pages.index.upload')}</span>
+                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{SizeFormatter.sizeFormat(status.netIO.up)}/s</span>
+                        </div>
+                        <div className="dash-hero-kpi">
+                          <span className="dash-hero-kpi-label"><ArrowDownOutlined /> {t('pages.index.download')}</span>
+                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{SizeFormatter.sizeFormat(status.netIO.down)}/s</span>
+                        </div>
+                        <div className="dash-hero-kpi">
+                          <span className="dash-hero-kpi-label"><SwapOutlined /> TCP / UDP</span>
+                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{status.tcpCount} / {status.udpCount}</span>
+                        </div>
+                        <div className="dash-hero-kpi">
+                          <span className="dash-hero-kpi-label"><ThunderboltOutlined /> {t('pages.index.cpu')}</span>
+                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{Math.round(status.cpu.percent)}%</span>
+                        </div>
+                      </div>
+                      <div className="dash-hero-sparkline" aria-hidden="true">
+                        <Sparkline
+                          data={netHistory.up}
+                          data2={netHistory.down}
+                          stroke="#f59e0b"
+                          stroke2="#e85002"
+                          height={52}
+                          strokeWidth={2}
+                          showGrid={false}
+                          showMarker={false}
+                          fillOpacity={0.2}
+                          valueMin={0}
+                          valueMax={null}
+                          maxPoints={60}
+                          yFormatter={(v) => `${SizeFormatter.sizeFormat(v)}/s`}
+                          showTooltip
+                          tooltipFormatter={(v) => `${SizeFormatter.sizeFormat(v)}/s`}
+                        />
+                      </div>
                     </div>
                   </header>
 

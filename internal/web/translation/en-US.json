@@ -365,7 +365,8 @@
       "nativeLastReconciled": "Last reconciliation attempt: {time}",
       "nativeNeverReconciled": "Not yet reconciled",
       "nativeStatusUnknown": "Awaiting verification",
-      "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes."
+      "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes.",
+      "heroPulse": "Ember Telemetry"
     },
     "inbounds": {
       "title": "Inbounds",
@@ -1043,7 +1044,9 @@
       "revokeSub": "Revoke & Rotate Subscription Link",
       "revokeSubConfirm": "Revoke the current subscription token and generate a new one immediately?",
       "checkoutLink": "Copy checkout link",
-      "checkoutLinkCopied": "Checkout link copied"
+      "checkoutLinkCopied": "Checkout link copied",
+      "viewCards": "Cards",
+      "viewTable": "Table"
     },
     "groups": {
       "title": "Groups",
@@ -2871,7 +2874,8 @@
     "groupActions": "Quick actions",
     "toggleTheme": "Toggle dark / light theme",
     "hintNavigate": "navigate",
-    "hintSelect": "select"
+    "hintSelect": "select",
+    "triggerPlaceholder": "Search or Ctrl+K..."
   },
   "ispHealth": {
     "title": "ISP Health Monitor",

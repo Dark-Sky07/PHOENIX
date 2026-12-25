@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v6.7.0-phoenix] - 2026-12-25
+### Added
+- **Ember Telemetry Three-Theme System:** Refreshed `theme.css` and `useTheme.tsx` with three unmistakably distinct palettes: Default Dark (**Ember Graphite**, `#14151b` / `#1c1f29` / `#2b2f3f` / `#e85002`), Ultra Dark (**Obsidian OLED**, `#040406` / `#0b0c10` / `#1c1e26` / `#ff6a1a`), and Light (**Ivory Daylight**, `#f6f1e9` / `#ffffff` / `#e3dbd0` / `#d9480f`). Preserved atomic `ThemeMode`, flash-free `data-theme-switching="true"` transitions, and cross-tab `storage` sync.
+- **Floating Glass Dock & Pill Command Trigger:** Restyled the sidebar (`AppSidebar.css`, `AppSidebar.tsx`) into a floating rounded frosted-glass dock using RTL/LTR logical properties, and added a sleek `Search or Ctrl+K...` pill trigger wired directly to the existing `CommandPalette`.
+- **Ember Pulse Hero Bento Dashboard:** Enhanced `IndexPage.tsx` and `IndexPage.css` with a glowing Bento hero header featuring live service status pills, `tabular-nums` monospace KPI readouts (`dir="ltr"`), and a live throughput `Sparkline`, keeping every existing dashboard card and widget intact.
+- **Clients Card-View Toggle (`Cards | Table`):** Added a `Segmented` view toggle persisted in `localStorage` (`clientsViewMode`) in `ClientsPage.tsx` and `ClientsPage.css`. Preserved the full Table view and added a responsive frosted-glass Card Grid (`3` cols desktop, `2` tablet, `1` mobile) with user initial avatars, protocol pills, circular SVG traffic progress arcs, expiry badges, and quick QR / Copy Link / Info actions.
+- **Global Ember Polish & i18n:** Cascaded hairline card borders, ember hover highlights, and `tabular-nums` across `page-cards.css`, `InboundList.css`, `SalesBotPage.css`, and `LoginPage.css`, and added symmetric `commandPalette.triggerPlaceholder`, `pages.clients.viewCards`, `pages.clients.viewTable`, and `pages.index.heroPulse` keys across `en-US.json`, `fa-IR.json`, and `ckb-IQ.json`. `XRAY_VMESS_AEAD_FORCED=false` remains unchanged.
+
 ## [v6.6.1-phoenix] - 2026-12-25
 ### Fixed
 - **Dashboard Layout & Overflow:** Enabled wrapping on Xray service row actions (`ServicePanel.css`) so buttons never spill over the running status pill or adjacent Network card; constrained `AccountingSafetyPanel` status tags inside their column with RTL-aware `inset-inline-start` accent bar and widened tablet/desktop wrapping breakpoint; allowed `ResourceTile` and `NetworkPanel` readouts to wrap cleanly without mid-unit ellipsis; and balanced the 5-card `dash-info` row at `<= 1400px` into a clean 3+2 grid with no empty slot.

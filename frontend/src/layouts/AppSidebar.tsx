@@ -403,6 +403,25 @@ export default function AppSidebar() {
           <Brand compact={collapsed} {...brandProps} />
         </div>
 
+        <div className={`sider-command-wrap${collapsed ? ' is-collapsed' : ''}`}>
+          <Tooltip title={collapsed ? `${t('commandPalette.triggerPlaceholder', 'Search or Ctrl+K...')}` : undefined} placement="right">
+            <button
+              type="button"
+              className="sider-command-pill"
+              aria-label={t('commandPalette.triggerPlaceholder', 'Search or Ctrl+K...')}
+              onClick={openCommandPalette}
+            >
+              <SearchOutlined className="sider-command-icon" />
+              {!collapsed && (
+                <>
+                  <span className="sider-command-label">{t('commandPalette.triggerPlaceholder', 'Search or Ctrl+K...')}</span>
+                  <kbd className="sider-command-kbd phoenix-ltr" dir="ltr">⌘K</kbd>
+                </>
+              )}
+            </button>
+          </Tooltip>
+        </div>
+
         <Menu
           theme={currentTheme}
           mode="inline"

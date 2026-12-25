@@ -12,3 +12,44 @@
 .salesbot-page .ant-card .ant-card-actions {
   background: transparent;
 }
+
+/* Global Ember Telemetry card hairline polish across all pages */
+.index-page .ant-card,
+.clients-page .ant-card,
+.inbounds-page .ant-card,
+.xray-page .ant-card,
+.settings-page .ant-card,
+.nodes-page .ant-card,
+.vps-optimizer-page .ant-card,
+.groups-page .ant-card,
+.fleet-page .ant-card,
+.resellers-page .ant-card,
+.api-docs-page .ant-card,
+.salesbot-page .ant-card {
+  border: 1px solid var(--phoenix-border) !important;
+  background: var(--phoenix-surface) !important;
+}
+
+.index-page .ant-card:hover,
+.clients-page .ant-card:hover,
+.inbounds-page .ant-card:hover,
+.xray-page .ant-card:hover,
+.settings-page .ant-card:hover,
+.nodes-page .ant-card:hover,
+.vps-optimizer-page .ant-card:hover,
+.groups-page .ant-card:hover,
+.fleet-page .ant-card:hover,
+.resellers-page .ant-card:hover,
+.api-docs-page .ant-card:hover,
+.salesbot-page .ant-card:hover {
+  border-color: color-mix(in srgb, var(--phoenix-card-hover-edge) 55%, var(--phoenix-border)) !important;
+}
+
+.inbounds-page .ant-statistic-content,
+.clients-page .ant-statistic-content,
+.salesbot-page .ant-statistic-content,
+.resellers-page .ant-statistic-content,
+.nodes-page .ant-statistic-content,
+.fleet-page .ant-statistic-content {
+  font-variant-numeric: tabular-nums;
+}
