@@ -183,4 +183,25 @@ func TestBotLanguageSelectionAndTemplates(t *testing.T) {
 	if got := RenderTemplate(&model.ResellerBotConfig{BotLanguage: "fa"}, "rules"); got != DefaultRulesTemplate {
 		t.Fatalf("expected Persian rules default, got %q", got)
 	}
+	ckbMenu := BuildMainMenuKeyboardForLang(true, "ckb")
+	if len(ckbMenu) == 0 || ckbMenu[0][0].Text != "کڕینی خزمەتگوزاری" {
+		t.Fatalf("unexpected Sorani Kurdish menu: %+v", ckbMenu)
+	}
+	ckbAdmin := BuildAdminOrderKeyboardForLang(42, "ckb")
+	if ckbAdmin[0][0].Text != "پەسەندکردنی پارەدان" || ckbAdmin[0][1].Text != "ڕەتکردنەوەی پارەدان" {
+		t.Fatalf("unexpected Sorani Kurdish admin keyboard: %+v", ckbAdmin)
+	}
+	ckbCfg, err := svc.SaveConfig(1, SaveConfigInput{BotLanguage: "ckb-IQ"})
+	if err != nil || ckbCfg.BotLanguage != "ckb" {
+		t.Fatalf("expected normalized 'ckb', got %+v err=%v", ckbCfg, err)
+	}
+	if got := RenderTemplate(ckbCfg, "welcome"); got != DefaultWelcomeTemplateCKB {
+		t.Fatalf("expected Sorani Kurdish welcome default, got %q", got)
+	}
+	if got := RenderTemplate(ckbCfg, "rules"); got != DefaultRulesTemplateCKB {
+		t.Fatalf("expected Sorani Kurdish rules default, got %q", got)
+	}
+	if got := RenderTemplate(ckbCfg, "footer"); got != DefaultFooterTemplateCKB {
+		t.Fatalf("expected Sorani Kurdish footer default, got %q", got)
+	}
 }

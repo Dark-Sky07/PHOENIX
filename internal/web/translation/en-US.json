@@ -2958,7 +2958,8 @@
       "baleAdminChatIdExtra": "When Bale is enabled, notifications go to this numeric ID.",
       "baleAdminChatIdPlaceholder": "e.g. 987654321",
       "supportUsername": "Support Username",
-      "supportUsernameExtra": "Support handle displayed to buyers inside the bot."
+      "supportUsernameExtra": "Support handle displayed to buyers inside the bot.",
+      "langCkb": "Sorani Kurdish (کوردی سۆرانی)"
     },
     "payments": {
       "zarinpalDivider": "Zarinpal Gateway (v4)",
