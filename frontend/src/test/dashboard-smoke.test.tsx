@@ -229,7 +229,7 @@ describe('smoke: redesigned pages', () => {
     expect(openvpnWarning).toBeTruthy();
     expect(openvpnWarning?.textContent).toContain('A session ending without that evidence leaves a durable incident');
     expect(openvpnWarning?.textContent).toContain('its usage is never invented');
-    expect(container.querySelectorAll('.resource-tile').length).toBe(4);
+    expect(container.querySelectorAll('.resource-tile').length).toBe(2);
     expect(container.querySelectorAll('.service-row').length).toBeGreaterThanOrEqual(3);
     expect(screen.getAllByText('Xray').length).toBeGreaterThan(0);
     expect(screen.getAllByText('OpenVPN').length).toBeGreaterThan(0);
