@@ -78,6 +78,8 @@ func (a *ServerController) initRouter(g *gin.RouterGroup) {
 	g.GET("/getNewVlessEnc", a.getNewVlessEnc)
 	g.GET("/clientIps", a.getClientIps)
 	g.GET("/isp-stats", a.getISPStats)
+	g.POST("/isp-config", a.saveISPConfig)
+	g.POST("/isp-stats/reset", a.resetISPStats)
 
 	g.POST("/stopXrayService", a.stopXrayService)
 	g.POST("/restartXrayService", a.restartXrayService)
@@ -619,16 +621,41 @@ func (a *ServerController) getNewmlkem768(c *gin.Context) {
 }
 
 func (a *ServerController) getISPStats(c *gin.Context) {
+	cfg := a.settingService.GetISPHealthSettings()
+	service.DefaultISPMonitor.SetEnabled(cfg.Enabled)
 	buckets := service.DefaultISPMonitor.Snapshot()
 	alerts := service.DefaultISPMonitor.EvaluateAlerts(service.ISPAlertConfig{
-		MinSamples:      5,
-		MaxErrorRatePct: 20,
-		MaxAvgLatencyMs: 800,
+		MinSamples:      cfg.MinSamples,
+		MaxErrorRatePct: cfg.MaxErrorRatePct,
+		MaxAvgLatencyMs: cfg.MaxAvgLatencyMs,
 	})
+	if cfg.NotifyEnabled && len(alerts) > 0 {
+		service.DefaultISPMonitor.DispatchISPAlerts(&a.settingService, alerts, cfg.AlertCooldownMin)
+	}
 	jsonObj(c, gin.H{
 		"buckets": buckets,
 		"alerts":  alerts,
+		"config":  cfg,
 	}, nil)
+}
+
+func (a *ServerController) saveISPConfig(c *gin.Context) {
+	var cfg service.ISPHealthSettings
+	if err := c.ShouldBindJSON(&cfg); err != nil {
+		jsonMsg(c, "invalid ISP health configuration", err)
+		return
+	}
+	if err := a.settingService.SaveISPHealthSettings(cfg); err != nil {
+		jsonMsg(c, "failed to save ISP health configuration", err)
+		return
+	}
+	saved := a.settingService.GetISPHealthSettings()
+	jsonObj(c, saved, nil)
+}
+
+func (a *ServerController) resetISPStats(c *gin.Context) {
+	service.DefaultISPMonitor.Reset()
+	jsonMsg(c, "ISP health stats reset", nil)
 }
 
 func (a *ServerController) getClientIps(c *gin.Context) {

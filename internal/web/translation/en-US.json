@@ -2890,7 +2890,20 @@
     "colErrorRate": "Error Rate",
     "colAvgLatency": "Avg Latency",
     "colMaxLatency": "Max Latency",
-    "healthy": "Healthy"
+    "healthy": "Healthy",
+    "subtitle": "Privacy-preserving aggregate latency and error rate from live panel & subscription traffic (no raw IPs stored).",
+    "settings": "Settings",
+    "settingsTitle": "ISP Health Settings",
+    "reset": "Reset",
+    "resetConfirm": "Clear collected ISP Health stats?",
+    "resetDone": "ISP Health stats reset",
+    "saved": "ISP Health settings saved",
+    "enabled": "Enable live sampling",
+    "minSamples": "Minimum samples before alert",
+    "maxErrorRatePct": "Max error rate (%)",
+    "maxAvgLatencyMs": "Max average latency (ms)",
+    "alertCooldownMin": "Alert cooldown (minutes)",
+    "notifyEnabled": "Send Telegram alerts on breach"
   },
   "salesbot": {
     "eyebrow": "RESELLER SALES BOT",

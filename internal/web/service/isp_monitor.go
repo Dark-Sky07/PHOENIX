@@ -1,9 +1,16 @@
 package service
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +46,28 @@ type ISPAlertConfig struct {
 	MaxAvgLatencyMs float64
 }
 
+// ISPHealthSettings holds user-configurable, backward-compatible ISP Health settings.
+type ISPHealthSettings struct {
+	Enabled          bool    `json:"enabled"`
+	MinSamples       int64   `json:"minSamples"`
+	MaxErrorRatePct  float64 `json:"maxErrorRatePct"`
+	MaxAvgLatencyMs  float64 `json:"maxAvgLatencyMs"`
+	AlertCooldownMin int     `json:"alertCooldownMin"`
+	NotifyEnabled    bool    `json:"notifyEnabled"`
+}
+
+// DefaultISPHealthSettings returns safe, non-spamming defaults.
+func DefaultISPHealthSettings() ISPHealthSettings {
+	return ISPHealthSettings{
+		Enabled:          true,
+		MinSamples:       5,
+		MaxErrorRatePct:  20,
+		MaxAvgLatencyMs:  800,
+		AlertCooldownMin: 30,
+		NotifyEnabled:    false,
+	}
+}
+
 // ISPAlert represents a threshold breach for a single aggregated ISP bucket.
 type ISPAlert struct {
 	ISP          string  `json:"isp"`
@@ -50,12 +79,13 @@ type ISPAlert struct {
 
 // ISPMonitor aggregates per-ISP/ASN health metrics without storing PII.
 type ISPMonitor struct {
-	mu         sync.RWMutex
-	maxBuckets int
-	buckets    map[string]*ispBucketStats
+	mu          sync.RWMutex
+	maxBuckets  int
+	enabled     atomic.Bool
+	buckets     map[string]*ispBucketStats
+	lastAlerted map[string]time.Time
 }
 
-// NewISPMonitor creates a bounded, thread-safe per-ISP aggregate monitor.
 // DefaultISPMonitor is the shared process-wide privacy-preserving ISP aggregate monitor.
 var DefaultISPMonitor = NewISPMonitor(defaultMaxISPBuckets)
 
@@ -63,10 +93,29 @@ func NewISPMonitor(maxBuckets int) *ISPMonitor {
 	if maxBuckets <= 0 {
 		maxBuckets = defaultMaxISPBuckets
 	}
-	return &ISPMonitor{
-		maxBuckets: maxBuckets,
-		buckets:    make(map[string]*ispBucketStats),
+	m := &ISPMonitor{
+		maxBuckets:  maxBuckets,
+		buckets:     make(map[string]*ispBucketStats),
+		lastAlerted: make(map[string]time.Time),
 	}
+	m.enabled.Store(true)
+	return m
+}
+
+// SetEnabled enables or disables live request sampling without clearing existing buckets.
+func (m *ISPMonitor) SetEnabled(enabled bool) {
+	if m == nil {
+		return
+	}
+	m.enabled.Store(enabled)
+}
+
+// IsEnabled reports whether live request sampling is currently enabled.
+func (m *ISPMonitor) IsEnabled() bool {
+	if m == nil {
+		return false
+	}
+	return m.enabled.Load()
 }
 
 func normalizeISPLabel(raw string) string {
@@ -78,6 +127,27 @@ func normalizeISPLabel(raw string) string {
 		label = label[:maxISPLabelLength]
 	}
 	return label
+}
+
+// ClassifyISPBucket derives a privacy-preserving bucket label from non-PII headers or route group.
+func ClassifyISPBucket(ispHeader, cfCountry, reqPath string) string {
+	if v := strings.TrimSpace(ispHeader); v != "" {
+		return normalizeISPLabel(v)
+	}
+	if v := strings.TrimSpace(cfCountry); v != "" && len(v) <= 8 {
+		return normalizeISPLabel("cf-" + v)
+	}
+	p := strings.ToLower(strings.TrimSpace(reqPath))
+	switch {
+	case strings.Contains(p, "/sub/"):
+		return "sub-endpoint"
+	case strings.Contains(p, "/panel/api/"):
+		return "panel-api"
+	case strings.Contains(p, "/assets/"):
+		return "static-assets"
+	default:
+		return "web-ui"
+	}
 }
 
 // RecordSample records one aggregate latency/error observation for an ISP bucket.
@@ -184,12 +254,112 @@ func (m *ISPMonitor) EvaluateAlerts(cfg ISPAlertConfig) []ISPAlert {
 	return alerts
 }
 
-// Reset clears all aggregated ISP buckets.
+// FilterAlertsWithCooldown returns only alerts whose (isp, reason) cooldown has elapsed.
+func (m *ISPMonitor) FilterAlertsWithCooldown(alerts []ISPAlert, cooldownMin int, now time.Time) []ISPAlert {
+	if m == nil || len(alerts) == 0 {
+		return nil
+	}
+	if cooldownMin < 0 {
+		cooldownMin = 0
+	}
+	cooldown := time.Duration(cooldownMin) * time.Minute
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lastAlerted == nil {
+		m.lastAlerted = make(map[string]time.Time)
+	}
+
+	var due []ISPAlert
+	for _, a := range alerts {
+		key := a.ISP + "|" + a.Reason
+		if prev, ok := m.lastAlerted[key]; ok && cooldown > 0 && now.Sub(prev) < cooldown {
+			continue
+		}
+		m.lastAlerted[key] = now
+		due = append(due, a)
+	}
+	return due
+}
+
+// FormatISPAlertMessage builds a concise English alert body for Telegram/Bale delivery.
+func FormatISPAlertMessage(alerts []ISPAlert) string {
+	if len(alerts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("PHOENIX ISP Health Alert
+")
+	for _, a := range alerts {
+		fmt.Fprintf(&b, "- %s (%s): req=%d err=%.1f%% avg=%.0fms
+",
+			a.ISP, a.Reason, a.Requests, a.ErrorRatePct, a.AvgLatencyMs)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// DispatchISPAlerts sends cooldown-filtered breach alerts asynchronously to Telegram when configured.
+func (m *ISPMonitor) DispatchISPAlerts(settings *SettingService, alerts []ISPAlert, cooldownMin int) {
+	if m == nil || settings == nil || len(alerts) == 0 {
+		return
+	}
+	due := m.FilterAlertsWithCooldown(alerts, cooldownMin, time.Now())
+	if len(due) == 0 {
+		return
+	}
+	text := FormatISPAlertMessage(due)
+	if text == "" {
+		return
+	}
+	go func() {
+		enabled, err := settings.GetTgbotEnabled()
+		if err != nil || !enabled {
+			return
+		}
+		token, err := settings.GetTgBotToken()
+		if err != nil || strings.TrimSpace(token) == "" {
+			return
+		}
+		chatID, err := settings.GetTgBotChatId()
+		if err != nil || strings.TrimSpace(chatID) == "" {
+			return
+		}
+		apiBase := "https://api.telegram.org"
+		if custom, err := settings.GetTgBotAPIServer(); err == nil && strings.TrimSpace(custom) != "" {
+			if u, parseErr := url.Parse(strings.TrimSpace(custom)); parseErr == nil && (u.Scheme == "https" || u.Scheme == "http") {
+				apiBase = strings.TrimRight(u.String(), "/")
+			}
+		}
+		payload, err := json.Marshal(map[string]string{
+			"chat_id": strings.TrimSpace(chatID),
+			"text":    text,
+		})
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		endpoint := fmt.Sprintf("%s/bot%s/sendMessage", apiBase, strings.TrimSpace(token))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			return
+		}
+		_ = resp.Body.Close()
+	}()
+}
+
+// Reset clears all aggregated ISP buckets and alert cooldown markers.
 func (m *ISPMonitor) Reset() {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
 	m.buckets = make(map[string]*ispBucketStats)
+	m.lastAlerted = make(map[string]time.Time)
 	m.mu.Unlock()
 }

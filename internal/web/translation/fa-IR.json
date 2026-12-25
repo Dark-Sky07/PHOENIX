@@ -2776,7 +2776,20 @@
     "colErrorRate": "نرخ خطا",
     "colAvgLatency": "میانگین تاخیر",
     "colMaxLatency": "حداکثر تاخیر",
-    "healthy": "سالم"
+    "healthy": "سالم",
+    "subtitle": "میانگین تاخیر و نرخ خطای ترافیک زنده پنل و اشتراک با حفظ حریم خصوصی (بدون ذخیره IP خام).",
+    "settings": "تنظیمات",
+    "settingsTitle": "تنظیمات سلامت ISP",
+    "reset": "بازنشانی",
+    "resetConfirm": "آیا آمار جمع‌آوری‌شده سلامت ISP پاک شود؟",
+    "resetDone": "آمار سلامت ISP بازنشانی شد",
+    "saved": "تنظیمات سلامت ISP ذخیره شد",
+    "enabled": "فعال‌سازی نمونه‌برداری زنده",
+    "minSamples": "حداقل نمونه قبل از هشدار",
+    "maxErrorRatePct": "حداکثر نرخ خطا (%)",
+    "maxAvgLatencyMs": "حداکثر تاخیر میانگین (ms)",
+    "alertCooldownMin": "فاصله بین هشدارها (دقیقه)",
+    "notifyEnabled": "ارسال هشدار تلگرام هنگام عبور از آستانه"
   },
   "salesbot": {
     "eyebrow": "ربات فروش نمایندگی",

@@ -242,6 +242,30 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 
 	engine.Use(locale.LocalizerMiddleware())
 
+	// Seed ISPHealth sampling flag from persisted settings and record real request latency.
+	service.DefaultISPMonitor.SetEnabled(s.settingService.GetISPHealthSettings().Enabled)
+	engine.Use(func(c *gin.Context) {
+		if !service.DefaultISPMonitor.IsEnabled() {
+			c.Next()
+			return
+		}
+		path := c.Request.URL.Path
+		if strings.HasSuffix(path, "/isp-stats") || strings.HasSuffix(path, "/isp-stats/reset") {
+			c.Next()
+			return
+		}
+		start := time.Now()
+		c.Next()
+		latencyMs := time.Since(start).Milliseconds()
+		isErr := c.Writer.Status() >= 500 || len(c.Errors) > 0
+		bucket := service.ClassifyISPBucket(
+			c.GetHeader("X-ISP"),
+			c.GetHeader("CF-IPCountry"),
+			path,
+		)
+		service.DefaultISPMonitor.RecordSample(bucket, latencyMs, isErr)
+	})
+
 	// `/assets/` serves the Vite-built bundle. In dev we pull from disk
 	// so the Vite watcher's incremental rebuilds show up without
 	// restarting the binary; in prod we serve the embedded dist FS

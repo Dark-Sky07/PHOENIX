@@ -419,8 +419,19 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/server/isp-stats',
-        summary: 'Get privacy-preserving aggregated per-ISP/ASN latency, error rate, and threshold alerts (no individual IPs or PII).',
-        response: '{\n  "success": true,\n  "obj": { "buckets": [], "alerts": [] }\n}',
+        summary: 'Get privacy-preserving aggregated per-ISP/ASN latency, error rate, threshold alerts, and active ISP Health settings (no individual IPs or PII).',
+        response: '{\n  "success": true,\n  "obj": { "buckets": [], "alerts": [], "config": { "enabled": true, "minSamples": 5, "maxErrorRatePct": 20, "maxAvgLatencyMs": 800, "alertCooldownMin": 30, "notifyEnabled": false } }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/isp-config',
+        summary: 'Persist ISP Health sampling and alert threshold settings into the panel settings store.',
+        body: '{\n  "enabled": true,\n  "minSamples": 5,\n  "maxErrorRatePct": 20,\n  "maxAvgLatencyMs": 800,\n  "alertCooldownMin": 30,\n  "notifyEnabled": false\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/isp-stats/reset',
+        summary: 'Clear in-memory ISP Health buckets and alert cooldown state.',
       },
       {
         method: 'GET',
