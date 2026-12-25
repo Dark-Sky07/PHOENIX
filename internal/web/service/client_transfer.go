@@ -62,6 +62,18 @@ type ClientTransferFallbackRef struct {
 	Path           string         `json:"path,omitempty"`
 }
 
+// ClientTransferTraffic carries consumed traffic counters and timestamps from
+// client_traffics so transfers preserve used bandwidth across panels. Older
+// exports that omit this field remain fully importable.
+type ClientTransferTraffic struct {
+	Up         int64 `json:"up"`
+	Down       int64 `json:"down"`
+	LastOnline int64 `json:"lastOnline,omitempty"`
+	Reset      int   `json:"reset,omitempty"`
+	ExpiryTime int64 `json:"expiryTime,omitempty"`
+	Total      int64 `json:"total,omitempty"`
+}
+
 type ClientTransferEntry struct {
 	Client model.Client `json:"client"`
 	// InboundIds remains populated in exports for older panels. New imports
@@ -70,6 +82,7 @@ type ClientTransferEntry struct {
 	InboundRefs        []ClientTransferInboundRef `json:"inboundRefs,omitempty"`
 	FlowOverrides      map[string]string          `json:"flowOverrides,omitempty"`
 	FlowOverridesByRef map[string]string          `json:"flowOverridesByRef,omitempty"`
+	Traffic            *ClientTransferTraffic     `json:"traffic,omitempty"`
 }
 
 // ClientTransferScope is nil for an administrator. For a reseller, both sets
@@ -201,9 +214,10 @@ func buildTransferInboundRef(db *gorm.DB, inboundID int, flowOverride string) (C
 	return ref, nil
 }
 
-// ExportClients returns only configuration and attachment metadata. Current
-// traffic counters, IP history, and database IDs are intentionally excluded:
-// importing a backup must not overwrite usage accumulated on the destination.
+// ExportClients returns configuration, attachment metadata, and consumed traffic
+// counters (up, down, lastOnline, reset, expiryTime, total) from
+// client_traffics so transferred clients retain used bandwidth on import.
+// IP history and database primary-key IDs remain excluded.
 // Each attachment also carries a portable inbound identity and fallback-parent
 // hint so imports do not silently attach to an unrelated destination ID.
 //
@@ -293,6 +307,67 @@ func (s *ClientService) ExportClients(scope *ClientTransferScope, selectedEmails
 	}
 	if len(selected) > 0 && len(exported) != len(selected) {
 		return nil, common.NewError("one or more selected clients were not found")
+	}
+	if len(out.Clients) > 0 {
+		emailKeys := make([]string, 0, len(out.Clients))
+		for _, entry := range out.Clients {
+			if key := transferEmailKey(entry.Client.Email); key != "" {
+				emailKeys = append(emailKeys, key)
+			}
+		}
+		trafficByEmail := make(map[string]*ClientTransferTraffic, len(emailKeys))
+		if len(emailKeys) > 0 {
+			var trafficRows []xray.ClientTraffic
+			if err := db.Where("LOWER(TRIM(email)) IN ?", emailKeys).Find(&trafficRows).Error; err != nil {
+				return nil, err
+			}
+			for _, tr := range trafficRows {
+				key := transferEmailKey(tr.Email)
+				if key == "" {
+					continue
+				}
+				existing, ok := trafficByEmail[key]
+				if !ok {
+					trafficByEmail[key] = &ClientTransferTraffic{
+						Up:         tr.Up,
+						Down:       tr.Down,
+						LastOnline: tr.LastOnline,
+						Reset:      tr.Reset,
+						ExpiryTime: tr.ExpiryTime,
+						Total:      tr.Total,
+					}
+					continue
+				}
+				existing.Up += tr.Up
+				existing.Down += tr.Down
+				if tr.LastOnline > existing.LastOnline {
+					existing.LastOnline = tr.LastOnline
+				}
+				if existing.Reset == 0 && tr.Reset != 0 {
+					existing.Reset = tr.Reset
+				}
+				if existing.ExpiryTime == 0 && tr.ExpiryTime != 0 {
+					existing.ExpiryTime = tr.ExpiryTime
+				}
+				if existing.Total == 0 && tr.Total != 0 {
+					existing.Total = tr.Total
+				}
+			}
+		}
+		for i := range out.Clients {
+			key := transferEmailKey(out.Clients[i].Client.Email)
+			if tr, ok := trafficByEmail[key]; ok {
+				out.Clients[i].Traffic = tr
+			} else {
+				out.Clients[i].Traffic = &ClientTransferTraffic{
+					Up:         0,
+					Down:       0,
+					Reset:      out.Clients[i].Client.Reset,
+					ExpiryTime: out.Clients[i].Client.ExpiryTime,
+					Total:      out.Clients[i].Client.TotalGB,
+				}
+			}
+		}
 	}
 	return out, nil
 }
@@ -851,12 +926,89 @@ func reconcileTransferSnapshotRuntime(inboundSvc *InboundService, snapshot *tran
 	return firstErr
 }
 
+// restoreTransferClientTraffic writes exported consumed traffic counters into
+// client_traffics after create/update/attach/detach steps finish so those
+// calls cannot leave zeroed rows behind. When preserveLimits is true (existing
+// clients), only consumed counters and reset/lastOnline timestamps are updated.
+func restoreTransferClientTraffic(db *gorm.DB, email string, traffic *ClientTransferTraffic, client model.Client, inboundIDs []int, preserveLimits bool) error {
+	if db == nil || traffic == nil {
+		return nil
+	}
+	trimmedEmail := strings.TrimSpace(email)
+	if trimmedEmail == "" {
+		return nil
+	}
+	up := traffic.Up
+	if up < 0 {
+		up = 0
+	}
+	down := traffic.Down
+	if down < 0 {
+		down = 0
+	}
+	lastOnline := traffic.LastOnline
+	if lastOnline < 0 {
+		lastOnline = 0
+	}
+	reset := traffic.Reset
+	if reset < 0 {
+		reset = 0
+	}
+	primaryInboundID := 0
+	if len(inboundIDs) > 0 {
+		primaryInboundID = inboundIDs[0]
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var rows []xray.ClientTraffic
+		if err := tx.Where("LOWER(TRIM(email)) = LOWER(?)", trimmedEmail).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			newRow := xray.ClientTraffic{
+				InboundId:  primaryInboundID,
+				Enable:     client.Enable,
+				Email:      trimmedEmail,
+				Up:         up,
+				Down:       down,
+				ExpiryTime: client.ExpiryTime,
+				Total:      client.TotalGB,
+				Reset:      reset,
+				LastOnline: lastOnline,
+			}
+			if newRow.ExpiryTime == 0 && traffic.ExpiryTime != 0 {
+				newRow.ExpiryTime = traffic.ExpiryTime
+			}
+			if newRow.Total == 0 && traffic.Total != 0 {
+				newRow.Total = traffic.Total
+			}
+			return tx.Create(&newRow).Error
+		}
+		updates := map[string]any{
+			"up":          up,
+			"down":        down,
+			"last_online": lastOnline,
+			"reset":       reset,
+		}
+		if !preserveLimits {
+			if traffic.ExpiryTime != 0 {
+				updates["expiry_time"] = traffic.ExpiryTime
+			}
+			if traffic.Total != 0 {
+				updates["total"] = traffic.Total
+			}
+		}
+		return tx.Model(&xray.ClientTraffic{}).Where("id = ?", rows[0].Id).Updates(updates).Error
+	})
+}
+
 // ImportClients applies a validated envelope by email. New clients receive
 // the exported configuration; existing destination client records remain
-// authoritative while missing attachments are added by default. An explicit
-// replaceAttachments flag is required before any destination attachment is
-// detached. Successful new reseller imports also receive an explicit
-// ResellerClient mapping.
+// authoritative while missing attachments are added by default. Whenever an
+// entry includes a traffic object, consumed traffic counters are restored into
+// client_traffics for both newly created and existing clients. Older exports
+// without traffic remain backward-compatible. An explicit replaceAttachments
+// flag is required before any destination attachment is detached. Successful
+// new reseller imports also receive an explicit ResellerClient mapping.
 func (s *ClientService) ImportClients(inboundSvc *InboundService, envelope ClientTransferEnvelope, scope *ClientTransferScope) (*ClientTransferReport, error) {
 	preflight, err := s.ValidateClientTransfer(inboundSvc, envelope, scope)
 	if err != nil {
@@ -960,6 +1112,17 @@ func (s *ClientService) ImportClients(inboundSvc *InboundService, envelope Clien
 			} else if flowChanged {
 				report.NeedRestart = true
 			}
+			if entry.Traffic != nil {
+				if trafficErr := restoreTransferClientTraffic(database.GetDB(), email, entry.Traffic, entry.Client, transferUniqueInts(entry.InboundIds), false); trafficErr != nil {
+					report.NeedRestart = true
+					if rollbackErr := rollbackTransferClients(s, inboundSvc, []transferCreatedIdentity{identity}); rollbackErr != nil {
+						trafficErr = fmt.Errorf("%w (rollback: %v)", trafficErr, rollbackErr)
+					}
+					report.Failed++
+					report.Errors = append(report.Errors, newTransferError(index, email, trafficErr.Error()))
+					continue
+				}
+			}
 			if scope != nil && scope.Reseller && scope.ResellerID > 0 {
 				resellerMappingEmails = append(resellerMappingEmails, email)
 			}
@@ -1049,6 +1212,17 @@ func (s *ClientService) ImportClients(inboundSvc *InboundService, envelope Clien
 			continue
 		} else if flowChanged {
 			report.NeedRestart = true
+		}
+		if entry.Traffic != nil {
+			if trafficErr := restoreTransferClientTraffic(database.GetDB(), email, entry.Traffic, *rec.ToClient(), desired, true); trafficErr != nil {
+				if rollbackErr := restoreTransferClientSnapshot(snapshot, inboundSvc); rollbackErr != nil {
+					trafficErr = fmt.Errorf("%w (existing-client rollback: %v)", trafficErr, rollbackErr)
+				}
+				report.NeedRestart = true
+				report.Failed++
+				report.Errors = append(report.Errors, newTransferError(index, email, trafficErr.Error()))
+				continue
+			}
 		}
 		if scope != nil && scope.Reseller && scope.ResellerID > 0 {
 			resellerMappingEmails = append(resellerMappingEmails, email)

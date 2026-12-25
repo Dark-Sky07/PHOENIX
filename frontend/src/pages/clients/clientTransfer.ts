@@ -1,3 +1,12 @@
+export interface ClientTransferTraffic {
+  up: number;
+  down: number;
+  lastOnline?: number;
+  reset?: number;
+  expiryTime?: number;
+  total?: number;
+}
+
 export interface ClientExportRequest {
   emails: string[];
   url: string;
