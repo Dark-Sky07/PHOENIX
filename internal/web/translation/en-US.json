@@ -367,7 +367,10 @@
       "nativeStatusUnknown": "Awaiting verification",
       "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes.",
       "heroPulse": "Ember Telemetry",
-      "heroThroughput": "BANDWIDTH THROUGHPUT"
+      "heroThroughput": "BANDWIDTH THROUGHPUT",
+      "heroLiveLabel": "PHOENIX LIVE PULSE",
+      "quickActions": "QUICK ACTIONS",
+      "hostInfo": "HOST & PANEL"
     },
     "inbounds": {
       "title": "Inbounds",

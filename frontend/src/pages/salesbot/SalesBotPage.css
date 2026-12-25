@@ -10,10 +10,28 @@
 }
 
 .salesbot-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  overflow: visible;
+  white-space: normal;
+}
+
+.salesbot-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  transform: none !important;
+}
+
+.salesbot-tabs > .ant-tabs-nav .ant-tabs-nav-operations {
+  display: none !important;
+}
+
+.salesbot-tabs > .ant-tabs-nav .ant-tabs-tab-active {
+  background: color-mix(in srgb, var(--phoenix-primary) 12%, transparent);
+  border-radius: 12px;
+}
+
+.salesbot-tabs > .ant-tabs-nav .ant-tabs-ink-bar {
+  display: none !important;
 }
 
 .salesbot-tabs > .ant-tabs-nav .ant-tabs-nav-wrap::-webkit-scrollbar {

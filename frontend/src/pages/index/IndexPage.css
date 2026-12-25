@@ -213,11 +213,98 @@
   color: var(--phoenix-text-3);
 }
 
-.dash-hero-wave-rate {
+.dash-hero-sub {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--phoenix-text-3);
+  margin-inline-start: 4px;
+}
+
+.dash-wave-history-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--phoenix-border);
+  background: transparent;
+  color: var(--phoenix-text-2);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease;
+}
+
+.dash-wave-history-btn:hover {
+  color: var(--phoenix-primary);
+  border-color: color-mix(in srgb, var(--phoenix-primary) 50%, var(--phoenix-border));
+}
+
+/* balanced 4-column zero-duplication bento grid -------------------------- */
+
+.dash-bento-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.dash-bento-dual {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.dash-qa-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dash-qa-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 76px;
+  padding: 10px 8px;
+  border-radius: var(--phoenix-radius-sm);
+  border: 1px solid var(--phoenix-border);
+  background: var(--phoenix-surface-muted);
+  color: var(--phoenix-text-2);
+  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--phoenix-text-2);
-  white-space: nowrap;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 140ms ease;
+}
+
+.dash-qa-btn .anticon {
+  font-size: 18px;
+  color: var(--phoenix-primary);
+}
+
+.dash-qa-btn:hover {
+  color: var(--phoenix-text);
+  border-color: color-mix(in srgb, var(--phoenix-primary) 52%, var(--phoenix-border));
+  background: color-mix(in srgb, var(--phoenix-primary) 10%, transparent);
+  transform: translateY(-1px);
+}
+
+@media (max-width: 1280px) {
+  .dash-bento-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .dash-bento-4 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .dash-hero-rows {

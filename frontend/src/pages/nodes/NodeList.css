@@ -141,3 +141,9 @@
   align-items: center;
   gap: 8px;
 }
+
+/* v7.0.0 Ember Telemetry parity */
+.ant-card,
+.ant-table-wrapper {
+  font-variant-numeric: tabular-nums;
+}

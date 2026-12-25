@@ -92,9 +92,11 @@ type NavTab = { key: string; icon: IconName; title: string; group?: 'overview' |
 
 function readCollapsed(): boolean {
   try {
-    return JSON.parse(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) || 'false');
+    const raw = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+    if (raw === null) return true;
+    return JSON.parse(raw);
   } catch {
-    return false;
+    return true;
   }
 }
 

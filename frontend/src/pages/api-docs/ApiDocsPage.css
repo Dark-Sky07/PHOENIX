@@ -424,3 +424,9 @@
 .api-docs-page.is-dark .swagger-ui .errors-wrapper .errors small {
   color: var(--sw-text);
 }
+
+/* v7.0.0 Ember Telemetry parity */
+.ant-card,
+.ant-table-wrapper {
+  font-variant-numeric: tabular-nums;
+}
