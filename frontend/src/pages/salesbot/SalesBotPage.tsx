@@ -278,7 +278,7 @@ export default function SalesBotPage() {
 
   const statItems: StatItem[] = [
     { key: 'orders', label: 'Orders', value: stats?.totalOrders ?? 0 },
-    { key: 'approved', label: 'Approved', value: stats?.approvedOrders ?? 0, tone: 'ok' },
+    { key: 'approved', label: 'Approved', value: stats?.approvedOrders ?? 0, tone: 'success' },
     { key: 'revenue', label: 'Revenue', value: (stats?.approvedRevenue ?? 0).toLocaleString() },
     { key: 'customers', label: 'Customers', value: stats?.activeCustomers ?? 0 },
     { key: 'trials', label: 'Free Trials', value: stats?.trialCount ?? 0 },
