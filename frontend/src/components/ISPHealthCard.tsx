@@ -105,7 +105,7 @@ export default function ISPHealthCard() {
           <Badge
             count={alerts.length}
             showZero={false}
-            style={{ backgroundColor: alerts.length > 0 ? '#ff4d4f' : '#52c41a' }}
+            style={{ backgroundColor: alerts.length > 0 ? 'var(--phoenix-error)' : 'var(--phoenix-success)' }}
           />
         </Space>
       }
@@ -118,7 +118,7 @@ export default function ISPHealthCard() {
       {buckets.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No aggregated ISP samples yet (no PII stored)" />
       ) : (
-        <Table rowKey="isp" size="small" columns={columns} dataSource={buckets} pagination={{ pageSize: 5 }} />
+        <Table rowKey="isp" size="small" scroll={{ x: 'max-content' }} columns={columns} dataSource={buckets} pagination={{ pageSize: 5 }} />
       )}
     </Card>
   );

@@ -470,7 +470,7 @@ export default function SalesBotPage() {
   return (
     <ConfigProvider theme={antdThemeConfig}>
       {contextHolder}
-      <Layout className={isDark ? 'dark' : ''}>
+      <Layout className={`salesbot-page${isDark ? ' dark' : ''}`}>
         <AppSidebar />
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
@@ -484,6 +484,7 @@ export default function SalesBotPage() {
             <Card style={{ marginTop: 16 }}>
               <Form form={configForm} layout="vertical" onFinish={(v) => void handleSaveConfig(v)}>
                 <Tabs
+                  tabBarGutter={16}
                   items={[
                     {
                       key: 'connection',
@@ -578,7 +579,7 @@ export default function SalesBotPage() {
                             </Col>
                             <Col xs={24}>
                               <Typography.Text type="secondary">لینک وب‌هوک زرین‌پال: </Typography.Text>
-                              <Input readOnly value={zarinpalWebhook} style={{ maxWidth: 520 }} addonAfter={<CopyOutlined onClick={() => copyText(zarinpalWebhook)} />} />
+                              <Input readOnly dir="ltr" value={zarinpalWebhook} style={{ maxWidth: 520, fontFamily: 'var(--font-mono)' }} addonAfter={<CopyOutlined onClick={() => copyText(zarinpalWebhook)} />} />
                             </Col>
                           </Row>
 
@@ -619,7 +620,7 @@ export default function SalesBotPage() {
                             </Col>
                             <Col xs={24}>
                               <Typography.Text type="secondary">لینک وب‌هوک کریپتو: </Typography.Text>
-                              <Input readOnly value={cryptoWebhook} style={{ maxWidth: 520 }} addonAfter={<CopyOutlined onClick={() => copyText(cryptoWebhook)} />} />
+                              <Input readOnly dir="ltr" value={cryptoWebhook} style={{ maxWidth: 520, fontFamily: 'var(--font-mono)' }} addonAfter={<CopyOutlined onClick={() => copyText(cryptoWebhook)} />} />
                             </Col>
                           </Row>
 
@@ -748,7 +749,7 @@ export default function SalesBotPage() {
                       children: (
                         <>
                           <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setPlanModalOpen(true)}>پلن جدید</Button>
-                          <Table rowKey="id" columns={planCols} dataSource={plans} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={planCols} dataSource={plans} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
@@ -758,19 +759,19 @@ export default function SalesBotPage() {
                       children: (
                         <>
                           <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setDiscountModalOpen(true)}>کد تخفیف جدید</Button>
-                          <Table rowKey="id" columns={discountCols} dataSource={discounts} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={discountCols} dataSource={discounts} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
                     {
                       key: 'orders',
                       label: `سفارش‌ها (${orders.length})`,
-                      children: <Table rowKey="id" columns={orderCols} dataSource={orders} pagination={{ pageSize: 10 }} />,
+                      children: <Table rowKey="id" columns={orderCols} dataSource={orders} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
                     },
                     {
                       key: 'customers',
                       label: `مشتریان (${customers.length})`,
-                      children: <Table rowKey="id" columns={customerCols} dataSource={customers} pagination={{ pageSize: 10 }} />,
+                      children: <Table rowKey="id" columns={customerCols} dataSource={customers} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
                     },
                     {
                       key: 'broadcasts',
@@ -778,7 +779,7 @@ export default function SalesBotPage() {
                       children: (
                         <>
                           <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setBroadcastModalOpen(true)}>ارسال پیام همگانی</Button>
-                          <Table rowKey="id" columns={broadcastCols} dataSource={broadcasts} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={broadcastCols} dataSource={broadcasts} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
@@ -794,9 +795,9 @@ export default function SalesBotPage() {
                             کل فروش تاییدشده: {(report?.totalRevenue ?? 0).toLocaleString()}
                           </Typography.Paragraph>
                           <Divider titlePlacement="start">تیکت‌های پشتیبانی</Divider>
-                          <Table rowKey="id" columns={ticketCols} dataSource={tickets} pagination={{ pageSize: 5 }} />
+                          <Table rowKey="id" columns={ticketCols} dataSource={tickets} scroll={{ x: 'max-content' }} pagination={{ pageSize: 5 }} />
                           <Divider titlePlacement="start">تاریخچه کیف پول (۲۰ تراکنش اخیر)</Divider>
-                          <Table rowKey="id" columns={ledgerCols} dataSource={ledger} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={ledgerCols} dataSource={ledger} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },

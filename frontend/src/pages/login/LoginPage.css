@@ -417,3 +417,10 @@
     font-size: 24px;
   }
 }
+
+/* Prevent mid-transition contrast flash when toggling Light / Dark theme. */
+.login-card,
+.login-form .ant-input,
+.login-form .ant-input-affix-wrapper {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+}

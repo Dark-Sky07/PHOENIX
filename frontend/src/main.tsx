@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
-import { message } from 'antd';
+import { ConfigProvider, message } from 'antd';
+import { useTranslation } from 'react-i18next';
 import 'antd/dist/reset.css';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/vazirmatn';
@@ -11,7 +12,7 @@ import '@/styles/page-shell.css';
 import '@/styles/page-cards.css';
 
 import { setupAxios } from '@/api/axios-init';
-import { readyI18n } from '@/i18n/react';
+import { isRtlLanguage, readyI18n } from '@/i18n/react';
 import { ThemeProvider } from '@/hooks/useTheme';
 import { QueryProvider } from '@/api/QueryProvider';
 import { registerPwaServiceWorker } from '@/hooks/usePwaInstall';
@@ -28,11 +29,19 @@ if (messageContainer) {
 readyI18n().then(() => {
   const root = document.getElementById('app');
   if (root) {
+    function DirectionProvider({ children }: { children: React.ReactNode }) {
+      const { i18n } = useTranslation();
+      const dir = isRtlLanguage(i18n.resolvedLanguage || i18n.language) ? 'rtl' : 'ltr';
+      return <ConfigProvider direction={dir}>{children}</ConfigProvider>;
+    }
+
     createRoot(root).render(
       <ThemeProvider>
-        <QueryProvider>
-          <RouterProvider router={router} />
-        </QueryProvider>
+        <DirectionProvider>
+          <QueryProvider>
+            <RouterProvider router={router} />
+          </QueryProvider>
+        </DirectionProvider>
       </ThemeProvider>,
     );
   }
