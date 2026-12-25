@@ -35,6 +35,7 @@ import {
   HddOutlined,
   ReloadOutlined,
   RocketOutlined,
+  SearchOutlined,
   SettingOutlined,
   SwapOutlined,
 } from '@ant-design/icons';
@@ -45,6 +46,7 @@ import { useStatusQuery } from '@/api/queries/useStatusQuery';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import AppSidebar from '@/layouts/AppSidebar';
 import ISPHealthCard from '@/components/ISPHealthCard';
+import { openCommandPalette } from '@/components/CommandPalette';
 import { LazyMount } from '@/components/utility';
 import { Sparkline } from '@/components/viz';
 import { setMessageInstance } from '@/utils/messageBus';
@@ -417,6 +419,33 @@ export default function IndexPage() {
                 />
               ) : (
                 <div className="dash">
+                  <div className="dash-topbar phoenix-rise" role="region" aria-label="PHOENIX">
+                    <div className="dash-topbar-brand">
+                      <span className="dash-topbar-title">PHOENIX</span>
+                      <span className={`phoenix-pill is-${stateKind(status.xray.state)} dash-topbar-status`}>
+                        <span className="phoenix-dot" />
+                        {status.xray.state === 'running' ? t('pages.index.heroPulse', 'Operational') : status.xray.state}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="dash-topbar-search"
+                      onClick={openCommandPalette}
+                      aria-label={t('commandPalette.triggerPlaceholder', 'Search or Ctrl+K...')}
+                    >
+                      <SearchOutlined className="dash-topbar-search-icon" />
+                      <span className="dash-topbar-search-label">{t('commandPalette.triggerPlaceholder', 'Search or Ctrl+K...')}</span>
+                      <kbd className="dash-topbar-kbd phoenix-ltr" dir="ltr">⌘K</kbd>
+                    </button>
+                    <div className="dash-topbar-meta">
+                      {xrayVersionLabel && (
+                        <span className="dash-topbar-chip phoenix-ltr" dir="ltr">Xray {xrayVersionLabel}</span>
+                      )}
+                      {displayVersion && (
+                        <span className="dash-topbar-chip is-muted phoenix-ltr" dir="ltr">v{displayVersion}</span>
+                      )}
+                    </div>
+                  </div>
                   <header className="dash-hero dash-hero-bento phoenix-rise">
                     <div className="dash-hero-main">
                       <div className="dash-hero-copy">
@@ -462,35 +491,24 @@ export default function IndexPage() {
                     </div>
 
                     <div className="dash-hero-telemetry">
-                      <div className="dash-hero-kpis">
-                        <div className="dash-hero-kpi">
-                          <span className="dash-hero-kpi-label"><ArrowUpOutlined /> {t('pages.index.upload')}</span>
-                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{SizeFormatter.sizeFormat(status.netIO.up)}/s</span>
+                      <div className="dash-hero-wave" aria-hidden="true">
+                        <div className="dash-hero-wave-head">
+                          <span className="dash-hero-wave-label">{t('pages.index.heroThroughput', 'BANDWIDTH THROUGHPUT')}</span>
+                          <span className="dash-hero-wave-rate phoenix-tabular-mono" dir="ltr">
+                            ↑ {SizeFormatter.sizeFormat(status.netIO.up)}/s · ↓ {SizeFormatter.sizeFormat(status.netIO.down)}/s
+                          </span>
                         </div>
-                        <div className="dash-hero-kpi">
-                          <span className="dash-hero-kpi-label"><ArrowDownOutlined /> {t('pages.index.download')}</span>
-                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{SizeFormatter.sizeFormat(status.netIO.down)}/s</span>
-                        </div>
-                        <div className="dash-hero-kpi">
-                          <span className="dash-hero-kpi-label"><SwapOutlined /> TCP / UDP</span>
-                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{status.tcpCount} / {status.udpCount}</span>
-                        </div>
-                        <div className="dash-hero-kpi">
-                          <span className="dash-hero-kpi-label"><ThunderboltOutlined /> {t('pages.index.cpu')}</span>
-                          <span className="dash-hero-kpi-value phoenix-tabular-mono" dir="ltr">{Math.round(status.cpu.percent)}%</span>
-                        </div>
-                      </div>
-                      <div className="dash-hero-sparkline" aria-hidden="true">
                         <Sparkline
                           data={netHistory.up}
                           data2={netHistory.down}
-                          stroke="#f59e0b"
-                          stroke2="#e85002"
-                          height={52}
-                          strokeWidth={2}
+                          stroke="#fb923c"
+                          stroke2="#ff6a1a"
+                          height={156}
+                          strokeWidth={2.5}
                           showGrid={false}
-                          showMarker={false}
-                          fillOpacity={0.2}
+                          showMarker
+                          markerRadius={4}
+                          fillOpacity={0.28}
                           valueMin={0}
                           valueMax={null}
                           maxPoints={60}
@@ -498,6 +516,44 @@ export default function IndexPage() {
                           showTooltip
                           tooltipFormatter={(v) => `${SizeFormatter.sizeFormat(v)}/s`}
                         />
+                      </div>
+                      <div className="dash-hero-rows">
+                        <div className="dash-hero-row">
+                          <span className="dash-hero-row-label"><ThunderboltOutlined /> {t('pages.index.cpu')}</span>
+                          <div className="dash-hero-row-right">
+                            <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">{Math.round(status.cpu.percent)}%</span>
+                            <span className="dash-cpu-segments" dir="ltr" aria-hidden="true">
+                              {Array.from({ length: 20 }, (_, i) => (
+                                <i
+                                  key={i}
+                                  className={i < Math.round((status.cpu.percent / 100) * 20) ? 'is-active' : ''}
+                                />
+                              ))}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="dash-hero-row">
+                          <span className="dash-hero-row-label"><DatabaseOutlined /> {t('pages.index.memory')}</span>
+                          <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">
+                            {SizeFormatter.sizeFormat(status.mem.current)} / {SizeFormatter.sizeFormat(status.mem.total)} ({Math.round(status.mem.percent)}%)
+                          </span>
+                        </div>
+                        <div className="dash-hero-row">
+                          <span className="dash-hero-row-label"><ArrowUpOutlined /> {t('pages.index.upload')}</span>
+                          <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">{SizeFormatter.sizeFormat(status.netIO.up)}/s</span>
+                        </div>
+                        <div className="dash-hero-row">
+                          <span className="dash-hero-row-label"><ArrowDownOutlined /> {t('pages.index.download')}</span>
+                          <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">{SizeFormatter.sizeFormat(status.netIO.down)}/s</span>
+                        </div>
+                        <div className="dash-hero-row">
+                          <span className="dash-hero-row-label"><SwapOutlined /> TCP / UDP</span>
+                          <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">{status.tcpCount} / {status.udpCount}</span>
+                        </div>
+                        <div className="dash-hero-row">
+                          <span className="dash-hero-row-label"><DesktopOutlined /> {t('pages.index.operationHours')}</span>
+                          <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">{TimeFormatter.formatSecond(status.appStats.uptime)}</span>
+                        </div>
                       </div>
                     </div>
                   </header>

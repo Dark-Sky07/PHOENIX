@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v6.8.0-phoenix] - 2026-12-25
+### Added
+- **Floating Top Pill Bar (`IndexPage.tsx`, `IndexPage.css`):** Added a translucent top command bar matching the Ember Telemetry dashboard mockup with the `PHOENIX` identity, live `Operational` status pill, centered `Search or Ctrl+K...` command trigger (`⌘K`), and version/Xray badges.
+- **Hero Waveform & Segmented CPU Meter (`IndexPage.tsx`, `IndexPage.css`):** Replaced the small side sparkline with a split two-column hero layout featuring a prominent `156px`-tall glowing amber area waveform (`BANDWIDTH THROUGHPUT`) with peak markers on the start side and hairline-separated tabular telemetry rows with a 20-segment vertical ember CPU bar on the end side.
+- **Clients Quick-Filter Pills & Centered Traffic Rings (`ClientsPage.tsx`, `ClientsPage.css`):** Added a horizontal quick-filter pill bar (`All`, `Active`, `Expiring`, `Depleted`, `Disabled`) wired to the existing `filters` state, and upgraded Card View traffic rings from `50px` side arcs to large `116px` centered circular SVG rings displaying bold tabular used/total GB readouts inside.
+
+### Fixed
+- **Sidebar Theme-Switch Flash (`AppSidebar.css`):** Replaced `transition: all ... !important` with layout-only width transitions so `data-theme-switching="true"` suppresses background/text flashes cleanly across `ultra-dark`, `dark`, and `light`.
+- **Clients Toggle & Table Overflow (`ClientsPage.css`):** Snapped segmented view-toggle transitions and ensured horizontal scroll safety so the traffic column never clips at `1280px`.
+- **Sales Bot & Commercial BiDi Polish (`SalesBotPage.tsx`, `CommercialPage.tsx`):** Unified `.toLocaleString()` formatting across all 6 Sales Bot stat cards, isolated the bot token input with `.phoenix-ltr`, and set `dir="ltr"` with clean top padding on the English-only Commercial control plane to prevent period inversion and eyebrow/subtitle clipping. `XRAY_VMESS_AEAD_FORCED=false` remains unchanged.
+
 ## [v6.7.0-phoenix] - 2026-12-25
 ### Added
 - **Ember Telemetry Three-Theme System:** Refreshed `theme.css` and `useTheme.tsx` with three unmistakably distinct palettes: Default Dark (**Ember Graphite**, `#14151b` / `#1c1f29` / `#2b2f3f` / `#e85002`), Ultra Dark (**Obsidian OLED**, `#040406` / `#0b0c10` / `#1c1e26` / `#ff6a1a`), and Light (**Ivory Daylight**, `#f6f1e9` / `#ffffff` / `#e3dbd0` / `#d9480f`). Preserved atomic `ThemeMode`, flash-free `data-theme-switching="true"` transitions, and cross-tab `storage` sync.

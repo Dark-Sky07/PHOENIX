@@ -711,7 +711,7 @@ export default function CommercialPage() {
       <Layout className={pageClass}>
         <AppSidebar />
         <Layout className="content-shell">
-          <Layout.Content id="content-layout" className="content-area">
+          <Layout.Content id="content-layout" className="content-area" dir="ltr" style={{ paddingTop: 20 }}>
             <PageHeader
               eyebrow="COMMERCIAL CONTROL PLANE"
               title="Commercial"
