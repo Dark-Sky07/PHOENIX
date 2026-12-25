@@ -2619,4 +2619,108 @@ export const sections: readonly Section[] = [
       },
     ],
   },
+  {
+    title: 'Reseller Sales Bot',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/config',
+        summary: 'Get the authenticated tenant (reseller or primary admin) sales bot configuration. Never returns the plaintext bot token.',
+        response: '{\n  "success": true,\n  "obj": { "resellerId": 1, "enabled": false, "botTokenSet": false, "freeTrialEnabled": false, "trialTrafficGb": 1, "trialDurationHours": 24, "trialDeviceLimit": 1 }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/config',
+        summary: 'Save the authenticated tenant sales bot configuration. Non-empty botToken is encrypted with AES-256-GCM before storage.',
+        body: '{\n  "enabled": true,\n  "botToken": "123456:ABC...",\n  "adminChatId": 123456789,\n  "supportUsername": "@support",\n  "freeTrialEnabled": true,\n  "trialTrafficGb": 2,\n  "trialDurationHours": 24,\n  "trialDeviceLimit": 1\n}',
+        response: '{\n  "success": true,\n  "obj": { "resellerId": 1, "enabled": true, "botTokenSet": true }\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/plans',
+        summary: 'List sales plans belonging to the authenticated tenant.',
+        params: [
+          { name: 'enabledOnly', in: 'query', type: 'boolean', desc: 'Filter to enabled plans only.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": []\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/plans',
+        summary: 'Create a new sales plan owned by the authenticated tenant.',
+        body: '{\n  "name": "Monthly 50GB",\n  "price": 150000,\n  "durationDays": 30,\n  "trafficGb": 50,\n  "deviceLimit": 2,\n  "enabled": true\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "name": "Monthly 50GB" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/plans/:id',
+        summary: 'Update an existing sales plan owned by the authenticated tenant.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Plan ID.' },
+        ],
+        body: '{\n  "name": "Monthly 60GB",\n  "price": 180000,\n  "durationDays": 30,\n  "trafficGb": 60,\n  "deviceLimit": 2,\n  "enabled": true\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "name": "Monthly 60GB" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/plans/:id/del',
+        summary: 'Delete a sales plan owned by the authenticated tenant.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Plan ID.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": { "deleted": true }\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/orders',
+        summary: 'List orders belonging to the authenticated tenant.',
+        params: [
+          { name: 'status', in: 'query', type: 'string', desc: 'Optional order status filter.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": []\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/orders/:id/approve',
+        summary: 'Atomically approve a pending sales order (credits wallet on wallet_topup orders). Prevents double approval.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Order ID.' },
+        ],
+        body: '{\n  "note": "verified receipt"\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "status": "approved" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/orders/:id/reject',
+        summary: 'Reject a pending sales order.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Order ID.' },
+        ],
+        body: '{\n  "note": "invalid receipt"\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "status": "rejected" }\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/customers',
+        summary: 'List Telegram customers belonging to the authenticated tenant.',
+        response: '{\n  "success": true,\n  "obj": []\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/customers/:id/wallet',
+        summary: 'Atomically credit or debit a tenant customer wallet and append a SalesWalletTx ledger entry.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Customer ID.' },
+        ],
+        body: '{\n  "delta": 100000,\n  "reason": "manual adjustment"\n}',
+        response: '{\n  "success": true,\n  "obj": { "customer": {}, "tx": {} }\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/stats',
+        summary: 'Get aggregated sales statistics for the authenticated tenant.',
+        response: '{\n  "success": true,\n  "obj": { "totalOrders": 0, "approvedOrders": 0, "approvedRevenue": 0, "activeCustomers": 0, "trialCount": 0 }\n}',
+      },
+    ],
+  },
 ];
