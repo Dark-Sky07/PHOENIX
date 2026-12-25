@@ -99,9 +99,9 @@
   padding: 44px 44px;
   color: #fff;
   background:
-    radial-gradient(90% 70% at 100% 0%, rgba(251, 191, 36, 0.32), transparent 60%),
-    radial-gradient(80% 80% at 0% 100%, rgba(225, 29, 72, 0.34), transparent 60%),
-    linear-gradient(145deg, #160709 0%, #3b0d0c 42%, #7c1f06 78%, #b84204 100%);
+    radial-gradient(90% 70% at 100% 0%, rgba(245, 158, 11, 0.28), transparent 60%),
+    radial-gradient(80% 80% at 0% 100%, rgba(232, 80, 2, 0.3), transparent 60%),
+    linear-gradient(145deg, #0b0c10 0%, #1c1f29 44%, #6c2408 82%, #c73e00 100%);
   overflow: hidden;
   isolation: isolate;
 }

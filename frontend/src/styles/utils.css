@@ -69,3 +69,10 @@
   direction: ltr;
   unicode-bidi: isolate;
 }
+
+.phoenix-tabular-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+}

@@ -86,7 +86,7 @@ body,
   width: 100%;
   max-width: 1520px;
   margin: 0 auto;
-  padding: 28px 28px 40px;
+  padding: 20px 24px 36px;
 }
 
 @media (max-width: 1024px) {

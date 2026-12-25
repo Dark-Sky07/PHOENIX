@@ -14,6 +14,7 @@ import {
   Pagination,
   Popover,
   Result,
+  Segmented,
   Select,
   Space,
   Spin,
@@ -25,6 +26,8 @@ import {
 } from 'antd';
 import type { ColumnsType, TableProps } from 'antd/es/table';
 import {
+  AppstoreOutlined,
+  BarsOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -80,6 +83,48 @@ import './ClientsPage.css';
 
 const FILTER_STATE_KEY = 'clientsFilterState';
 const DISABLED_PAGE_SIZE = 200;
+const VIEW_MODE_KEY = 'clientsViewMode';
+
+type ClientsViewMode = 'table' | 'cards';
+
+function readViewMode(): ClientsViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === 'cards' ? 'cards' : 'table';
+  } catch {
+    return 'table';
+  }
+}
+
+function TrafficArc({ up, down, total }: { up?: number; down?: number; total?: number }) {
+  const used = Math.max(0, (up || 0) + (down || 0));
+  const limit = Math.max(0, total || 0);
+  const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
+  const r = 20;
+  const c = 2 * Math.PI * r;
+  const dashOffset = c * (1 - (limit > 0 ? ratio : 0));
+  const strokeColor = limit > 0 && ratio >= 0.9 ? 'var(--phoenix-error)' : limit > 0 && ratio >= 0.7 ? 'var(--phoenix-warning)' : 'var(--phoenix-primary)';
+  return (
+    <div className="client-arc-wrap" dir="ltr">
+      <svg className="client-arc-svg" viewBox="0 0 50 50" width="50" height="50" aria-hidden="true">
+        <circle className="client-arc-track" cx="25" cy="25" r={r} fill="none" strokeWidth="4" />
+        <circle
+          className="client-arc-fill"
+          cx="25"
+          cy="25"
+          r={r}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 25 25)"
+        />
+      </svg>
+      <span className="client-arc-pct phoenix-tabular-mono">{limit > 0 ? `${Math.round(ratio * 100)}%` : '∞'}</span>
+    </div>
+  );
+}
 
 function UngroupIcon() {
   return (
@@ -198,6 +243,11 @@ export default function ClientsPage() {
   const { isDark, isUltra, antdThemeConfig } = useTheme();
   const { datepicker } = useDatepicker();
   const { isMobile } = useMediaQuery();
+  const [viewMode, setViewMode] = useState<ClientsViewMode>(() => readViewMode());
+  const onViewModeChange = useCallback((next: ClientsViewMode) => {
+    setViewMode(next);
+    try { localStorage.setItem(VIEW_MODE_KEY, next); } catch { /* ignore */ }
+  }, []);
   const [modal, modalContextHolder] = Modal.useModal();
   const [messageApi, messageContextHolder] = message.useMessage();
   useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
@@ -371,15 +421,6 @@ export default function ClientsPage() {
     if (nearExpiry || nearLimit) return 'expiring';
     return 'active';
   }, [expireDiff, trafficDiff]);
-
-  function bucketBadgeStatus(bucket: Bucket | null): 'success' | 'warning' | 'error' | 'default' {
-    switch (bucket) {
-      case 'depleted': return 'error';
-      case 'expiring': return 'warning';
-      case 'active': return 'success';
-      default: return 'default';
-    }
-  }
 
   // The list page renders rows the server already sorted, filtered, and
   // paginated. Local filtering is gone — keep the variable name so the rest
@@ -1126,6 +1167,17 @@ export default function ClientsPage() {
                             {t('pages.clients.showingCount', { shown: filtered, total })}
                           </span>
                         )}
+                        {!isMobile && (
+                          <Segmented<ClientsViewMode>
+                            className="clients-view-toggle"
+                            value={viewMode}
+                            onChange={onViewModeChange}
+                            options={[
+                              { value: 'cards', icon: <AppstoreOutlined />, label: t('pages.clients.viewCards', 'Cards') },
+                              { value: 'table', icon: <BarsOutlined />, label: t('pages.clients.viewTable', 'Table') },
+                            ]}
+                          />
+                        )}
                       </div>
 
                       {activeCount > 0 && (
@@ -1211,7 +1263,7 @@ export default function ClientsPage() {
 
                       </div>
 
-                      {!isMobile ? (
+                      {!isMobile && viewMode === 'table' ? (
                         <Table<ClientRecord>
                           columns={columns}
                           dataSource={sortedClients}
@@ -1273,32 +1325,74 @@ export default function ClientsPage() {
                                 />
                               </div>
                             )}
+                            <div className="client-cards-grid">
                             {filteredClients.map((row) => {
                               const bucket = clientBucket(row);
+                              const firstInboundId = row.inboundIds?.[0];
+                              const firstProtocol = firstInboundId !== undefined ? inboundsById[firstInboundId]?.protocol : undefined;
+                              const protocolKey = firstProtocol ? String(firstProtocol).toLowerCase() : '';
+                              const initial = (row.email || '?').trim().slice(0, 1).toUpperCase();
+                              const usedBytes = Math.max(0, (row.traffic?.up || 0) + (row.traffic?.down || 0));
+                              const totalBytes = Math.max(0, row.totalGB || 0);
                               return (
-                                <div key={row.email} className={`client-card${selectedRowKeys.includes(row.email) ? ' is-selected' : ''}`}>
+                                <div key={row.email} className={`client-card${selectedRowKeys.includes(row.email) ? ' is-selected' : ''}${row.enable ? '' : ' is-disabled'}`}>
                                   <div className="card-head">
                                     <Checkbox
                                       checked={selectedRowKeys.includes(row.email)}
                                       onChange={(e) => toggleSelect(row.email, e.target.checked)}
                                     />
-                                    {row.enable && bucket !== 'depleted' && isOnline(row.email)
-                                      ? <span className="online-dot" style={{ marginInlineEnd: 0 }} />
-                                      : <Badge status={bucketBadgeStatus(bucket)} />}
-                                    <span className="tag-name">{row.email}</span>
-                                    {bucket === 'depleted' && <Tag color="red" className="status-tag">{t('depleted')}</Tag>}
-                                    {bucket === 'expiring' && <Tag color="orange" className="status-tag">{t('depletingSoon')}</Tag>}
-                                    <div className="card-actions" onClick={(e) => e.stopPropagation()}>
-                                      <Tooltip title={t('pages.clients.clientInfo')}>
-                                        <InfoCircleOutlined className="row-action-trigger" onClick={() => onShowInfo(row)} />
-                                      </Tooltip>
-                                      <Switch
-                                        checked={!!row.enable}
-                                        size="small"
-                                        loading={togglingEmail === row.email}
-                                        onChange={(next) => onToggleEnable(row, next)}
-                                      />
-                                      <Dropdown
+                                    <span className="client-avatar" aria-hidden="true">
+                                      {initial}
+                                      {row.enable && bucket !== 'depleted' && isOnline(row.email)
+                                        ? <span className="client-avatar-dot is-online" />
+                                        : <span className={`client-avatar-dot is-${bucket || 'muted'}`} />}
+                                    </span>
+                                    <div className="client-card-identity">
+                                      <span className="tag-name">{row.email}</span>
+                                      <div className="client-card-badges">
+                                        {firstProtocol && (
+                                          <Tag color={INBOUND_PROTOCOL_COLORS[protocolKey] || 'default'} className="status-tag client-protocol-pill">
+                                            {String(firstProtocol).toUpperCase()}
+                                          </Tag>
+                                        )}
+                                        {bucket === 'depleted' && <Tag color="red" className="status-tag">{t('depleted')}</Tag>}
+                                        {bucket === 'expiring' && <Tag color="orange" className="status-tag">{t('depletingSoon')}</Tag>}
+                                      </div>
+                                    </div>
+                                    <Switch
+                                      checked={!!row.enable}
+                                      size="small"
+                                      loading={togglingEmail === row.email}
+                                      onChange={(next) => onToggleEnable(row, next)}
+                                    />
+                                  </div>
+
+                                  <div className="client-card-metrics">
+                                    <TrafficArc up={row.traffic?.up} down={row.traffic?.down} total={row.totalGB} />
+                                    <div className="client-card-meta">
+                                      <div className="client-card-usage phoenix-tabular-mono" dir="ltr">
+                                        {SizeFormatter.sizeFormat(usedBytes)} / {totalBytes > 0 ? SizeFormatter.sizeFormat(totalBytes) : '∞'}
+                                      </div>
+                                      <div className="client-card-expiry">
+                                        <Tag color={expiryColor(row)} className="status-tag">
+                                          <ClockCircleOutlined /> {expiryLabel(row)}{expiryRelative(row) ? ` · ${expiryRelative(row)}` : ''}
+                                        </Tag>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="client-card-footer" onClick={(e) => e.stopPropagation()}>
+                                    <Tooltip title={t('pages.clients.qrCode')}>
+                                      <Button size="small" type="text" icon={<QrcodeOutlined />} onClick={() => onShowQr(row)} />
+                                    </Tooltip>
+                                    <Tooltip title={t('pages.clients.checkoutLink')}>
+                                      <Button size="small" type="text" icon={<LinkOutlined />} onClick={() => onCopyCheckoutLink(row)} />
+                                    </Tooltip>
+                                    <Tooltip title={t('pages.clients.clientInfo')}>
+                                      <Button size="small" type="text" icon={<InfoCircleOutlined />} onClick={() => onShowInfo(row)} />
+                                    </Tooltip>
+                                    <div className="client-card-footer-spacer" />
+                                    <Dropdown
                                         trigger={['click']}
                                         placement="bottomRight"
                                         menu={{
@@ -1334,21 +1428,13 @@ export default function ClientsPage() {
                                           ],
                                         }}
                                       >
-                                        <MoreOutlined className="row-action-trigger" />
+                                        <Button size="small" type="text" icon={<MoreOutlined className="row-action-trigger" />} />
                                       </Dropdown>
-                                    </div>
                                   </div>
-                                  <ClientTrafficCell
-                                    compact
-                                    up={row.traffic?.up}
-                                    down={row.traffic?.down}
-                                    total={row.totalGB}
-                                    enabled={row.enable}
-                                    trafficDiff={trafficDiff}
-                                  />
                                 </div>
                               );
                             })}
+                            </div>
                           </div>
                         </Spin>
                       )}
