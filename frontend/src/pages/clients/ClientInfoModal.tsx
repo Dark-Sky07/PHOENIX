@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Divider, Modal, Popover, Space, Tag, Tooltip, message } from 'antd';
+import { Button, Divider, Input, Modal, Popover, Space, Tag, Tooltip, message } from 'antd';
 import { CopyOutlined, DownloadOutlined, EyeOutlined, QrcodeOutlined, ReloadOutlined } from '@ant-design/icons';
 
 import { ClipboardManager, HttpUtil, IntlUtil, SizeFormatter } from '@/utils';
@@ -68,6 +68,8 @@ interface ClientDeviceRow {
   hwid: string;
   ip?: string;
   userAgent?: string;
+  banned?: boolean;
+  banReason?: string;
   createdAt?: number;
   lastSeenAt?: number;
 }
@@ -154,6 +156,9 @@ export default function ClientInfoModal({
   const [devicesLoading, setDevicesLoading] = useState(false);
   const [devicesModalOpen, setDevicesModalOpen] = useState(false);
   const [deviceRemoving, setDeviceRemoving] = useState('');
+  const [deviceBusy, setDeviceBusy] = useState('');
+  const [banTarget, setBanTarget] = useState<string>('');
+  const [banReason, setBanReason] = useState<string>('');
 
   useEffect(() => {
     if (!open) {
@@ -415,6 +420,59 @@ export default function ClientInfoModal({
       }
     } finally {
       setDeviceRemoving('');
+    }
+  }
+
+  async function banDevice(hwid: string, reason: string) {
+    if (!client?.email || !hwid) return;
+    setDeviceBusy(hwid);
+    try {
+      const msg = await HttpUtil.post(
+        `/panel/api/clients/devices/${encodeURIComponent(client.email)}/ban`,
+        { hwid, reason },
+      ) as ApiMsg;
+      if (msg?.success) {
+        setClientDevices((rows) => rows.map((d) => (d.hwid === hwid ? { ...d, banned: true, banReason: reason } : d)));
+        setBanTarget('');
+        setBanReason('');
+        messageApi.success('Device banned');
+      }
+    } finally {
+      setDeviceBusy('');
+    }
+  }
+
+  async function unbanDevice(hwid: string) {
+    if (!client?.email || !hwid) return;
+    setDeviceBusy(hwid);
+    try {
+      const msg = await HttpUtil.post(
+        `/panel/api/clients/devices/${encodeURIComponent(client.email)}/unban`,
+        { hwid },
+      ) as ApiMsg;
+      if (msg?.success) {
+        setClientDevices((rows) => rows.map((d) => (d.hwid === hwid ? { ...d, banned: false, banReason: '' } : d)));
+        messageApi.success('Device unbanned');
+      }
+    } finally {
+      setDeviceBusy('');
+    }
+  }
+
+  async function resetDevices() {
+    if (!client?.email) return;
+    setDeviceBusy('__reset__');
+    try {
+      const msg = await HttpUtil.post(
+        `/panel/api/clients/devices/${encodeURIComponent(client.email)}/reset`,
+        {},
+      ) as ApiMsg;
+      if (msg?.success) {
+        setClientDevices([]);
+        messageApi.success('All devices reset');
+      }
+    } finally {
+      setDeviceBusy('');
     }
   }
 
@@ -997,6 +1055,9 @@ export default function ClientInfoModal({
         width={520}
         onCancel={() => setDevicesModalOpen(false)}
         footer={[
+          <Button key="reset" danger disabled={clientDevices.length === 0} loading={deviceBusy === '__reset__'} onClick={() => void resetDevices()}>
+            Reset All
+          </Button>,
           <Button key="refresh" icon={<ReloadOutlined />} loading={devicesLoading} onClick={loadDevices}>
             {t('refresh')}
           </Button>,
@@ -1033,24 +1094,58 @@ export default function ClientInfoModal({
                   >
                     {d.hwid}
                   </Tag>
+                  {d.banned && <Tag color="red">Banned{d.banReason ? `: ${d.banReason}` : ''}</Tag>}
                   <span className="hint">
                     {[d.ip, d.userAgent, d.lastSeenAt ? dateLabel(d.lastSeenAt) : ''].filter(Boolean).join(' · ')}
                   </span>
                 </div>
-                <Button
-                  size="small"
-                  danger
-                  loading={deviceRemoving === d.hwid}
-                  onClick={() => removeDevice(d.hwid)}
-                >
-                  {t('delete')}
-                </Button>
+                <Space size={4}>
+                  {d.banned ? (
+                    <Button
+                      size="small"
+                      loading={deviceBusy === d.hwid}
+                      onClick={() => void unbanDevice(d.hwid)}
+                    >
+                      Unban
+                    </Button>
+                  ) : (
+                    <Button
+                      size="small"
+                      loading={deviceBusy === d.hwid}
+                      onClick={() => { setBanTarget(d.hwid); setBanReason(''); }}
+                    >
+                      Ban
+                    </Button>
+                  )}
+                  <Button
+                    size="small"
+                    danger
+                    loading={deviceRemoving === d.hwid}
+                    onClick={() => removeDevice(d.hwid)}
+                  >
+                    {t('delete')}
+                  </Button>
+                </Space>
               </div>
             ))}
           </div>
         ) : (
           <Tag>{t('pages.clients.noDevices')}</Tag>
         )}
+      </Modal>
+
+      <Modal
+        open={banTarget !== ''}
+        title="Ban Device (HWID)"
+        onCancel={() => { setBanTarget(''); setBanReason(''); }}
+        onOk={() => void banDevice(banTarget, banReason)}
+        confirmLoading={deviceBusy === banTarget}
+      >
+        <Input
+          placeholder="Optional reason (e.g. shared subscription)"
+          value={banReason}
+          onChange={(e) => setBanReason(e.target.value)}
+        />
       </Modal>
     </>
   );

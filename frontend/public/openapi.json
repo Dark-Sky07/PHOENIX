@@ -21370,6 +21370,43 @@
           }
         }
       }
+    },
+    "/panel/api/server/isp-stats": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Get privacy-preserving aggregated per-ISP/ASN latency, error rate, and threshold alerts (no individual IPs or PII).",
+        "operationId": "get_panel_api_server_isp_stats",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "buckets": [],
+                    "alerts": []
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

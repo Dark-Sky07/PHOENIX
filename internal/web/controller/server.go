@@ -77,6 +77,7 @@ func (a *ServerController) initRouter(g *gin.RouterGroup) {
 	g.GET("/getNewmlkem768", a.getNewmlkem768)
 	g.GET("/getNewVlessEnc", a.getNewVlessEnc)
 	g.GET("/clientIps", a.getClientIps)
+	g.GET("/isp-stats", a.getISPStats)
 
 	g.POST("/stopXrayService", a.stopXrayService)
 	g.POST("/restartXrayService", a.restartXrayService)
@@ -615,6 +616,19 @@ func (a *ServerController) getNewmlkem768(c *gin.Context) {
 		return
 	}
 	jsonObj(c, out, nil)
+}
+
+func (a *ServerController) getISPStats(c *gin.Context) {
+	buckets := service.DefaultISPMonitor.Snapshot()
+	alerts := service.DefaultISPMonitor.EvaluateAlerts(service.ISPAlertConfig{
+		MinSamples:      5,
+		MaxErrorRatePct: 20,
+		MaxAvgLatencyMs: 800,
+	})
+	jsonObj(c, gin.H{
+		"buckets": buckets,
+		"alerts":  alerts,
+	}, nil)
 }
 
 func (a *ServerController) getClientIps(c *gin.Context) {

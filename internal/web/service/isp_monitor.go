@@ -56,6 +56,9 @@ type ISPMonitor struct {
 }
 
 // NewISPMonitor creates a bounded, thread-safe per-ISP aggregate monitor.
+// DefaultISPMonitor is the shared process-wide privacy-preserving ISP aggregate monitor.
+var DefaultISPMonitor = NewISPMonitor(defaultMaxISPBuckets)
+
 func NewISPMonitor(maxBuckets int) *ISPMonitor {
 	if maxBuckets <= 0 {
 		maxBuckets = defaultMaxISPBuckets

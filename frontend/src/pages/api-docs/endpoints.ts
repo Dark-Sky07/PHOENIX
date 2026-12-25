@@ -418,6 +418,12 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/server/isp-stats',
+        summary: 'Get privacy-preserving aggregated per-ISP/ASN latency, error rate, and threshold alerts (no individual IPs or PII).',
+        response: '{\n  "success": true,\n  "obj": { "buckets": [], "alerts": [] }\n}',
+      },
+      {
+        method: 'GET',
         path: '/panel/api/server/optimizer/status',
         summary: 'Read the Linux VPS Optimizer capability snapshot: MemAvailable and optional memory PSI pressure, panel database-pool occupancy, swap use, vm.swappiness, PHOENIX-managed swap state, supported package manager, and which fixed actions are available. No host change occurs.',
       },

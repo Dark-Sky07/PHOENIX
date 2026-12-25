@@ -32,10 +32,13 @@ This is the canonical automatic installer. It resolves the newest PHOENIX releas
 
 ---
 
-## :sparkles: PHOENIX Architecture & Capabilities (`v5.9.97-phoenix` release baseline)
+## :sparkles: PHOENIX Architecture & Capabilities (`v6.4.0-phoenix` release baseline)
 
 | Category | Capability |
 | --- | --- |
+| 🛒 **Reseller Sales Bot (Telegram & Bale)** | Multi-tenant sales bot with AES-256-GCM encrypted tokens, free trials, atomic wallet ledger, discount codes, referral rewards, scheduled broadcasts, pluggable payment gateways (Zarinpal v4, Telegram Stars `XTR`, NOWPayments/crypto HMAC-SHA512/256), Bale mirror (`tapi.bale.ai`), and React/AntD `/salesbot` management UI. |
+| 🛡️ **HWID, Finalmask & Smart Subs** | HWID device limits, bans (with reason), unbans & resets directly in the Clients modal; `Finalmask` (`udphop`/`xDNS`/`xICMP`) + safe Lua; smart `User-Agent` subscriptions with opt-in Fragment/Noise; and privacy-preserving per-ISP health monitoring (`GET /panel/api/server/isp-stats` + `ISPHealthCard`) with Bale alerts. |
+| 🌐 **Iran-Ready Install & Update** | Universal install/update resilience with restricted-network mirror fallbacks, IPv4 fallback, and `fail-fast: false` multi-arch Linux/Windows release builds (26 assets per release). |
 | 🔥 **PHOENIX Identity & Theme** | **Solar Flame & Obsidian Ash Design System** — Three custom themes (**Solar Dawn** Light, **Obsidian Ash** Dark, **Eternal Ember** Ultra-Dark OLED), custom PHOENIX golden-flame crest & armored emblem, interactive two-column Login Showcase with animated rising embers, installable **PWA**, and **`Ctrl+K` / `⌘K` Command Palette**. |
 | 💻 **`phoenix` CLI Menu** | **`phoenix` Management Command** (`phoenix`, `phoenix status`, `phoenix settings`, `phoenix update`, `phoenix log`, `phoenix restart`) installed to `/usr/bin/phoenix` alongside backward-compatible `/usr/bin/x-ui`, with automatic startup self-healing (`ensurePhoenixCLI`). |
 | 📊 **Operational Dashboard & Accounting Safety** | **Live host, service and managed-native observability** — a responsive, customizable Overview combines resource/network telemetry, update state, service controls and contextual fail-closed accounting notices. Its read-only **Managed Native Protocols** card verifies the local sing-box statistics API before it reports a listener as running; pending, unsupported and error states are never presented as healthy. |
