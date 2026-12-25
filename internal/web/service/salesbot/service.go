@@ -15,6 +15,7 @@ const (
 	OrderTypeRenewal     = "renewal"
 	OrderTypeWalletTopup = "wallet_topup"
 	OrderTypeTrial       = "trial"
+	OrderTypeExtraTopup  = "extra_topup"
 
 	OrderStatusPendingPayment = "pending_payment"
 	OrderStatusPendingReview  = "pending_review"
@@ -43,6 +44,9 @@ var (
 	ErrPaymentDisabled     = errors.New("payment gateway is disabled")
 	ErrInvalidSignature    = errors.New("invalid payment webhook signature")
 	ErrDuplicateWebhook    = errors.New("payment webhook event already processed")
+	ErrChannelJoinRequired = errors.New("channel membership required")
+	ErrTicketEmpty         = errors.New("support ticket message cannot be empty")
+	ErrSupportDisabled     = errors.New("support tickets are disabled")
 )
 
 // SalesStats summarizes tenant-scoped sales metrics.
@@ -56,28 +60,59 @@ type SalesStats struct {
 
 // SaveConfigInput holds writable tenant bot configuration fields.
 type SaveConfigInput struct {
-	Enabled             bool   `json:"enabled"`
-	BotToken            string `json:"botToken"`
-	AdminChatID         int64  `json:"adminChatId"`
-	SupportUsername     string `json:"supportUsername"`
-	WelcomeMessage      string `json:"welcomeMessage"`
-	CardPaymentInfo     string `json:"cardPaymentInfo"`
-	TargetInboundID     int    `json:"targetInboundId"`
-	FreeTrialEnabled    bool   `json:"freeTrialEnabled"`
-	TrialTrafficGB      int    `json:"trialTrafficGb"`
-	TrialDurationHours  int    `json:"trialDurationHours"`
-	TrialDeviceLimit    int    `json:"trialDeviceLimit"`
-	ReferralBonusAmount int64  `json:"referralBonusAmount"`
-	BaleEnabled         bool   `json:"baleEnabled"`
-	BaleBotToken        string `json:"baleBotToken"`
-	BaleAdminChatID     int64  `json:"baleAdminChatId"`
-	PaymentEnabled      bool   `json:"paymentEnabled"`
-	PaymentProvider     string `json:"paymentProvider"`
+	Enabled                bool   `json:"enabled"`
+	BotToken               string `json:"botToken"`
+	AdminChatID            int64  `json:"adminChatId"`
+	SupportUsername        string `json:"supportUsername"`
+	WelcomeMessage         string `json:"welcomeMessage"`
+	RulesMessage           string `json:"rulesMessage"`
+	FooterMessage          string `json:"footerMessage"`
+	CardPaymentInfo        string `json:"cardPaymentInfo"`
+	CardNumber             string `json:"cardNumber"`
+	CardHolderName         string `json:"cardHolderName"`
+	CardPaymentNote        string `json:"cardPaymentNote"`
+	TargetInboundID        int    `json:"targetInboundId"`
+	FreeTrialEnabled       bool   `json:"freeTrialEnabled"`
+	TrialTrafficGB         int    `json:"trialTrafficGb"`
+	TrialDurationHours     int    `json:"trialDurationHours"`
+	TrialDeviceLimit       int    `json:"trialDeviceLimit"`
+	ReferralBonusAmount    int64  `json:"referralBonusAmount"`
+	ExpiryWarnHours        int    `json:"expiryWarnHours"`
+	TrafficWarnPct         int    `json:"trafficWarnPct"`
+	AutoRenewEnabled       bool   `json:"autoRenewEnabled"`
+	ExtraTrafficPricePerGB int64  `json:"extraTrafficPricePerGb"`
+	ExtraDayPrice          int64  `json:"extraDayPrice"`
+	ForceJoinEnabled       bool   `json:"forceJoinEnabled"`
+	ForceJoinChannel       string `json:"forceJoinChannel"`
+	SupportEnabled         bool   `json:"supportEnabled"`
+	BaleEnabled            bool   `json:"baleEnabled"`
+	BaleBotToken           string `json:"baleBotToken"`
+	BaleAdminChatID        int64  `json:"baleAdminChatId"`
+	PaymentEnabled         bool   `json:"paymentEnabled"`
+	PaymentProvider        string `json:"paymentProvider"`
+	ZarinpalEnabled        bool   `json:"zarinpalEnabled"`
+	ZarinpalMerchantID     string `json:"zarinpalMerchantId"`
+	ZarinpalSandbox        bool   `json:"zarinpalSandbox"`
+	StarsEnabled           bool   `json:"starsEnabled"`
+	CryptoEnabled          bool   `json:"cryptoEnabled"`
+	CryptoAPIKey           string `json:"cryptoApiKey"`
+	CryptoIPNSecret        string `json:"cryptoIpnSecret"`
 }
 
 // SalesBotService provides strictly tenant-isolated sales bot operations.
 type SalesBotService struct {
 	KeyOverride string
+}
+
+func hydrateConfigFlags(cfg *model.ResellerBotConfig) {
+	if cfg == nil {
+		return
+	}
+	cfg.BotTokenSet = cfg.BotTokenEncrypted != ""
+	cfg.BaleBotTokenSet = cfg.BaleBotTokenEncrypted != ""
+	cfg.ZarinpalMerchantIDSet = cfg.ZarinpalMerchantIDEnc != ""
+	cfg.CryptoAPIKeySet = cfg.CryptoAPIKeyEnc != ""
+	cfg.CryptoIPNSecretSet = cfg.CryptoIPNSecretEnc != ""
 }
 
 func (s *SalesBotService) GetConfig(resellerID int) (*model.ResellerBotConfig, error) {
@@ -89,18 +124,20 @@ func (s *SalesBotService) GetConfig(resellerID int) (*model.ResellerBotConfig, e
 			TrialTrafficGB:     1,
 			TrialDurationHours: 24,
 			TrialDeviceLimit:   1,
+			ExpiryWarnHours:    48,
+			TrafficWarnPct:     80,
+			SupportEnabled:     true,
 		}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	cfg.BotTokenSet = cfg.BotTokenEncrypted != ""
-	cfg.BaleBotTokenSet = cfg.BaleBotTokenEncrypted != ""
+	hydrateConfigFlags(&cfg)
 	return &cfg, nil
 }
 
 func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model.ResellerBotConfig, error) {
-	if in.ReferralBonusAmount < 0 {
+	if in.ReferralBonusAmount < 0 || in.ExtraTrafficPricePerGB < 0 || in.ExtraDayPrice < 0 {
 		return nil, ErrInvalidAmount
 	}
 	db := database.GetDB()
@@ -115,14 +152,29 @@ func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model
 	cfg.AdminChatID = in.AdminChatID
 	cfg.SupportUsername = strings.TrimSpace(in.SupportUsername)
 	cfg.WelcomeMessage = strings.TrimSpace(in.WelcomeMessage)
+	cfg.RulesMessage = strings.TrimSpace(in.RulesMessage)
+	cfg.FooterMessage = strings.TrimSpace(in.FooterMessage)
 	cfg.CardPaymentInfo = strings.TrimSpace(in.CardPaymentInfo)
+	cfg.CardNumber = strings.TrimSpace(in.CardNumber)
+	cfg.CardHolderName = strings.TrimSpace(in.CardHolderName)
+	cfg.CardPaymentNote = strings.TrimSpace(in.CardPaymentNote)
 	cfg.TargetInboundID = in.TargetInboundID
 	cfg.FreeTrialEnabled = in.FreeTrialEnabled
 	cfg.ReferralBonusAmount = in.ReferralBonusAmount
+	cfg.AutoRenewEnabled = in.AutoRenewEnabled
+	cfg.ExtraTrafficPricePerGB = in.ExtraTrafficPricePerGB
+	cfg.ExtraDayPrice = in.ExtraDayPrice
+	cfg.ForceJoinEnabled = in.ForceJoinEnabled
+	cfg.ForceJoinChannel = strings.TrimSpace(in.ForceJoinChannel)
+	cfg.SupportEnabled = in.SupportEnabled
 	cfg.BaleEnabled = in.BaleEnabled
 	cfg.BaleAdminChatID = in.BaleAdminChatID
 	cfg.PaymentEnabled = in.PaymentEnabled
 	cfg.PaymentProvider = strings.TrimSpace(in.PaymentProvider)
+	cfg.ZarinpalEnabled = in.ZarinpalEnabled
+	cfg.ZarinpalSandbox = in.ZarinpalSandbox
+	cfg.StarsEnabled = in.StarsEnabled
+	cfg.CryptoEnabled = in.CryptoEnabled
 	if in.TrialTrafficGB > 0 {
 		cfg.TrialTrafficGB = in.TrialTrafficGB
 	} else if cfg.TrialTrafficGB <= 0 {
@@ -138,19 +190,30 @@ func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model
 	} else if cfg.TrialDeviceLimit <= 0 {
 		cfg.TrialDeviceLimit = 1
 	}
-	if tok := strings.TrimSpace(in.BotToken); tok != "" {
-		enc, err := EncryptBotToken(tok, s.KeyOverride)
-		if err != nil {
-			return nil, err
-		}
-		cfg.BotTokenEncrypted = enc
+	if in.ExpiryWarnHours > 0 {
+		cfg.ExpiryWarnHours = in.ExpiryWarnHours
+	} else if cfg.ExpiryWarnHours <= 0 {
+		cfg.ExpiryWarnHours = 48
 	}
-	if baleTok := strings.TrimSpace(in.BaleBotToken); baleTok != "" {
-		enc, err := EncryptBotToken(baleTok, s.KeyOverride)
-		if err != nil {
-			return nil, err
-		}
-		cfg.BaleBotTokenEncrypted = enc
+	if in.TrafficWarnPct > 0 && in.TrafficWarnPct <= 100 {
+		cfg.TrafficWarnPct = in.TrafficWarnPct
+	} else if cfg.TrafficWarnPct <= 0 {
+		cfg.TrafficWarnPct = 80
+	}
+	if err := s.encryptIfSet(in.BotToken, &cfg.BotTokenEncrypted); err != nil {
+		return nil, err
+	}
+	if err := s.encryptIfSet(in.BaleBotToken, &cfg.BaleBotTokenEncrypted); err != nil {
+		return nil, err
+	}
+	if err := s.encryptIfSet(in.ZarinpalMerchantID, &cfg.ZarinpalMerchantIDEnc); err != nil {
+		return nil, err
+	}
+	if err := s.encryptIfSet(in.CryptoAPIKey, &cfg.CryptoAPIKeyEnc); err != nil {
+		return nil, err
+	}
+	if err := s.encryptIfSet(in.CryptoIPNSecret, &cfg.CryptoIPNSecretEnc); err != nil {
+		return nil, err
 	}
 	if isNew {
 		err = db.Create(&cfg).Error
@@ -160,9 +223,21 @@ func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model
 	if err != nil {
 		return nil, err
 	}
-	cfg.BotTokenSet = cfg.BotTokenEncrypted != ""
-	cfg.BaleBotTokenSet = cfg.BaleBotTokenEncrypted != ""
+	hydrateConfigFlags(&cfg)
 	return &cfg, nil
+}
+
+func (s *SalesBotService) encryptIfSet(raw string, dst *string) error {
+	tok := strings.TrimSpace(raw)
+	if tok == "" {
+		return nil
+	}
+	enc, err := EncryptBotToken(tok, s.KeyOverride)
+	if err != nil {
+		return err
+	}
+	*dst = enc
+	return nil
 }
 
 func (s *SalesBotService) ListPlans(resellerID int, enabledOnly bool) ([]model.SalesPlan, error) {

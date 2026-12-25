@@ -2801,6 +2801,92 @@ export const sections: readonly Section[] = [
         body: '{\n  "payload": "{}",\n  "signature": "abc...",\n  "secret": "webhook-secret"\n}',
         response: '{\n  "success": true,\n  "obj": { "valid": false }\n}',
       },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/my-services',
+        summary: 'List a buyer services with subscription URL and QR payload for the My Services bot menu.',
+        params: [
+          { name: 'customerId', in: 'query', type: 'integer', desc: 'Customer ID.' },
+          { name: 'subBaseUrl', in: 'query', type: 'string', desc: 'Optional subscription base URL.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": []\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/orders/renew',
+        summary: 'Create a one-click renewal order (optionally paid atomically from the customer wallet).',
+        body: '{\n  "customerId": 1,\n  "planId": 1,\n  "clientEmail": "user1",\n  "payFromWallet": true\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "status": "approved" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/orders/topup',
+        summary: 'Create an extra traffic/time top-up order priced from tenant settings.',
+        body: '{\n  "customerId": 1,\n  "clientEmail": "user1",\n  "extraGb": 10,\n  "extraDays": 7,\n  "payFromWallet": true\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "type": "extra_topup" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/orders/:id/receipt',
+        summary: 'Submit a card-to-card receipt reference for manual admin approval.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Order ID.' },
+        ],
+        body: '{\n  "receiptRef": "TX-123456"\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "status": "pending_review" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/payments/webhook/:provider',
+        summary: 'Receive and idempotently settle a signed payment provider webhook.',
+        params: [
+          { name: 'provider', in: 'path', type: 'string', desc: 'Payment provider name (zarinpal, telegram_stars, crypto).' },
+        ],
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "status": "approved" }\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/tickets',
+        summary: 'List support tickets owned by the authenticated tenant.',
+        params: [
+          { name: 'status', in: 'query', type: 'string', desc: 'Optional ticket status filter.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": []\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/tickets',
+        summary: 'Create a lightweight in-bot support ticket for a tenant customer.',
+        body: '{\n  "customerId": 1,\n  "subject": "Connection help",\n  "message": "Need assistance"\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "status": "open" }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/salesbot/tickets/:id/reply',
+        summary: 'Reply to (and optionally close) a support ticket owned by the authenticated tenant.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Ticket ID.' },
+        ],
+        body: '{\n  "reply": "Please refresh your subscription link.",\n  "close": false\n}',
+        response: '{\n  "success": true,\n  "obj": { "id": 1, "status": "answered" }\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/reports/financial',
+        summary: 'Get daily, monthly, total, and per-plan financial summary for the authenticated tenant.',
+        response: '{\n  "success": true,\n  "obj": { "dailyOrders": 0, "dailyRevenue": 0, "monthlyOrders": 0, "monthlyRevenue": 0, "totalOrders": 0, "totalRevenue": 0, "byPlan": [] }\n}',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/salesbot/wallet/ledger',
+        summary: 'Get paginated append-only wallet transaction ledger for the authenticated tenant.',
+        params: [
+          { name: 'customerId', in: 'query', type: 'integer', desc: 'Optional customer ID filter.' },
+          { name: 'page', in: 'query', type: 'integer', desc: 'Page number (1-based).' },
+          { name: 'pageSize', in: 'query', type: 'integer', desc: 'Items per page (1-100).' },
+        ],
+        response: '{\n  "success": true,\n  "obj": { "items": [], "total": 0, "page": 1, "pageSize": 20 }\n}',
+      },
     ],
   },
 ];

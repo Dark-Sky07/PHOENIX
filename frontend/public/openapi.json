@@ -21407,6 +21407,543 @@
           }
         }
       }
+    },
+    "/panel/api/salesbot/my-services": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "List a buyer services with subscription URL and QR payload for the My Services bot menu.",
+        "operationId": "get_panel_api_salesbot_my_services",
+        "parameters": [
+          {
+            "name": "customerId",
+            "in": "query",
+            "required": true,
+            "description": "Customer ID.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "subBaseUrl",
+            "in": "query",
+            "required": true,
+            "description": "Optional subscription base URL.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": []
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/orders/renew": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Create a one-click renewal order (optionally paid atomically from the customer wallet).",
+        "operationId": "post_panel_api_salesbot_orders_renew",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "customerId": 1,
+                "planId": 1,
+                "clientEmail": "user1",
+                "payFromWallet": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "approved"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/orders/topup": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Create an extra traffic/time top-up order priced from tenant settings.",
+        "operationId": "post_panel_api_salesbot_orders_topup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "customerId": 1,
+                "clientEmail": "user1",
+                "extraGb": 10,
+                "extraDays": 7,
+                "payFromWallet": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "type": "extra_topup"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/orders/{id}/receipt": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Submit a card-to-card receipt reference for manual admin approval.",
+        "operationId": "post_panel_api_salesbot_orders_id_receipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Order ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "receiptRef": "TX-123456"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "pending_review"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/payments/webhook/{provider}": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Receive and idempotently settle a signed payment provider webhook.",
+        "operationId": "post_panel_api_salesbot_payments_webhook_provider",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "description": "Payment provider name (zarinpal, telegram_stars, crypto).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "approved"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/tickets": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "List support tickets owned by the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_tickets",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": true,
+            "description": "Optional ticket status filter.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Create a lightweight in-bot support ticket for a tenant customer.",
+        "operationId": "post_panel_api_salesbot_tickets",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "customerId": 1,
+                "subject": "Connection help",
+                "message": "Need assistance"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "open"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/tickets/{id}/reply": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Reply to (and optionally close) a support ticket owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_tickets_id_reply",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Ticket ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "reply": "Please refresh your subscription link.",
+                "close": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "answered"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/reports/financial": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Get daily, monthly, total, and per-plan financial summary for the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_reports_financial",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "dailyOrders": 0,
+                    "dailyRevenue": 0,
+                    "monthlyOrders": 0,
+                    "monthlyRevenue": 0,
+                    "totalOrders": 0,
+                    "totalRevenue": 0,
+                    "byPlan": []
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/wallet/ledger": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Get paginated append-only wallet transaction ledger for the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_wallet_ledger",
+        "parameters": [
+          {
+            "name": "customerId",
+            "in": "query",
+            "required": true,
+            "description": "Optional customer ID filter.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": true,
+            "description": "Page number (1-based).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": true,
+            "description": "Items per page (1-100).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "items": [],
+                    "total": 0,
+                    "page": 1,
+                    "pageSize": 20
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -32,7 +32,7 @@ This is the canonical automatic installer. It resolves the newest PHOENIX releas
 
 ---
 
-## :sparkles: PHOENIX Architecture & Capabilities (`v6.4.0-phoenix` release baseline)
+## :sparkles: PHOENIX Architecture & Capabilities (`v6.5.0-phoenix` release baseline)
 
 | Category | Capability |
 | --- | --- |

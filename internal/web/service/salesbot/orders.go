@@ -13,7 +13,7 @@ import (
 
 func validOrderType(t string) bool {
 	switch t {
-	case OrderTypePurchase, OrderTypeRenewal, OrderTypeWalletTopup, OrderTypeTrial:
+	case OrderTypePurchase, OrderTypeRenewal, OrderTypeWalletTopup, OrderTypeTrial, OrderTypeExtraTopup:
 		return true
 	default:
 		return false

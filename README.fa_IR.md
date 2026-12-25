@@ -32,7 +32,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Dark-Sky07/PHOENIX/main/inst
 
 ---
 
-## :sparkles: معماری و قابلیت‌های PHOENIX (مبنای انتشار `v6.4.0-phoenix`)
+## :sparkles: معماری و قابلیت‌های PHOENIX (مبنای انتشار `v6.5.0-phoenix`)
 
 | دسته‌بندی | قابلیت‌ها |
 | --- | --- |

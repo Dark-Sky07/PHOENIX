@@ -2,31 +2,54 @@ package model
 
 // ResellerBotConfig holds per-tenant Telegram and optional Bale sales bot settings.
 // ResellerID 0 represents the primary panel administrator; >0 maps to a Reseller.Id.
-// BotTokenEncrypted and BaleBotTokenEncrypted are never serialized into JSON responses.
+// All encrypted token/secret fields are never serialized into JSON responses.
 type ResellerBotConfig struct {
-	Id                    int    `json:"id" gorm:"primaryKey;autoIncrement"`
-	ResellerID            int    `json:"resellerId" gorm:"uniqueIndex;not null;default:0"`
-	Enabled               bool   `json:"enabled" gorm:"default:false;not null"`
-	BotTokenEncrypted     string `json:"-" gorm:"column:bot_token_encrypted;size:1024;default:''"`
-	BotTokenSet           bool   `json:"botTokenSet" gorm:"-"`
-	AdminChatID           int64  `json:"adminChatId" gorm:"column:admin_chat_id;default:0"`
-	SupportUsername       string `json:"supportUsername" gorm:"column:support_username;size:64;default:''"`
-	WelcomeMessage        string `json:"welcomeMessage" gorm:"column:welcome_message;size:1024;default:''"`
-	CardPaymentInfo       string `json:"cardPaymentInfo" gorm:"column:card_payment_info;size:1024;default:''"`
-	TargetInboundID       int    `json:"targetInboundId" gorm:"column:target_inbound_id;default:0"`
-	FreeTrialEnabled      bool   `json:"freeTrialEnabled" gorm:"column:free_trial_enabled;default:false;not null"`
-	TrialTrafficGB        int    `json:"trialTrafficGb" gorm:"column:trial_traffic_gb;default:1;not null"`
-	TrialDurationHours    int    `json:"trialDurationHours" gorm:"column:trial_duration_hours;default:24;not null"`
-	TrialDeviceLimit      int    `json:"trialDeviceLimit" gorm:"column:trial_device_limit;default:1;not null"`
-	ReferralBonusAmount   int64  `json:"referralBonusAmount" gorm:"column:referral_bonus_amount;default:0;not null"`
-	BaleEnabled           bool   `json:"baleEnabled" gorm:"column:bale_enabled;default:false;not null"`
-	BaleBotTokenEncrypted string `json:"-" gorm:"column:bale_bot_token_encrypted;size:1024;default:''"`
-	BaleBotTokenSet       bool   `json:"baleBotTokenSet" gorm:"-"`
-	BaleAdminChatID       int64  `json:"baleAdminChatId" gorm:"column:bale_admin_chat_id;default:0"`
-	PaymentEnabled        bool   `json:"paymentEnabled" gorm:"column:payment_enabled;default:false;not null"`
-	PaymentProvider       string `json:"paymentProvider" gorm:"column:payment_provider;size:64;default:''"`
-	CreatedAt             int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt             int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	Id                     int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	ResellerID             int    `json:"resellerId" gorm:"uniqueIndex;not null;default:0"`
+	Enabled                bool   `json:"enabled" gorm:"default:false;not null"`
+	BotTokenEncrypted      string `json:"-" gorm:"column:bot_token_encrypted;size:1024;default:''"`
+	BotTokenSet            bool   `json:"botTokenSet" gorm:"-"`
+	AdminChatID            int64  `json:"adminChatId" gorm:"column:admin_chat_id;default:0"`
+	SupportUsername        string `json:"supportUsername" gorm:"column:support_username;size:64;default:''"`
+	WelcomeMessage         string `json:"welcomeMessage" gorm:"column:welcome_message;size:1024;default:''"`
+	RulesMessage           string `json:"rulesMessage" gorm:"column:rules_message;size:2048;default:''"`
+	FooterMessage          string `json:"footerMessage" gorm:"column:footer_message;size:512;default:''"`
+	CardPaymentInfo        string `json:"cardPaymentInfo" gorm:"column:card_payment_info;size:1024;default:''"`
+	CardNumber             string `json:"cardNumber" gorm:"column:card_number;size:32;default:''"`
+	CardHolderName         string `json:"cardHolderName" gorm:"column:card_holder_name;size:128;default:''"`
+	CardPaymentNote        string `json:"cardPaymentNote" gorm:"column:card_payment_note;size:512;default:''"`
+	TargetInboundID        int    `json:"targetInboundId" gorm:"column:target_inbound_id;default:0"`
+	FreeTrialEnabled       bool   `json:"freeTrialEnabled" gorm:"column:free_trial_enabled;default:false;not null"`
+	TrialTrafficGB         int    `json:"trialTrafficGb" gorm:"column:trial_traffic_gb;default:1;not null"`
+	TrialDurationHours     int    `json:"trialDurationHours" gorm:"column:trial_duration_hours;default:24;not null"`
+	TrialDeviceLimit       int    `json:"trialDeviceLimit" gorm:"column:trial_device_limit;default:1;not null"`
+	ReferralBonusAmount    int64  `json:"referralBonusAmount" gorm:"column:referral_bonus_amount;default:0;not null"`
+	ExpiryWarnHours        int    `json:"expiryWarnHours" gorm:"column:expiry_warn_hours;default:48;not null"`
+	TrafficWarnPct         int    `json:"trafficWarnPct" gorm:"column:traffic_warn_pct;default:80;not null"`
+	AutoRenewEnabled       bool   `json:"autoRenewEnabled" gorm:"column:auto_renew_enabled;default:false;not null"`
+	ExtraTrafficPricePerGB int64  `json:"extraTrafficPricePerGb" gorm:"column:extra_traffic_price_per_gb;default:0;not null"`
+	ExtraDayPrice          int64  `json:"extraDayPrice" gorm:"column:extra_day_price;default:0;not null"`
+	ForceJoinEnabled       bool   `json:"forceJoinEnabled" gorm:"column:force_join_enabled;default:false;not null"`
+	ForceJoinChannel       string `json:"forceJoinChannel" gorm:"column:force_join_channel;size:128;default:''"`
+	SupportEnabled         bool   `json:"supportEnabled" gorm:"column:support_enabled;default:true;not null"`
+	BaleEnabled            bool   `json:"baleEnabled" gorm:"column:bale_enabled;default:false;not null"`
+	BaleBotTokenEncrypted  string `json:"-" gorm:"column:bale_bot_token_encrypted;size:1024;default:''"`
+	BaleBotTokenSet        bool   `json:"baleBotTokenSet" gorm:"-"`
+	BaleAdminChatID        int64  `json:"baleAdminChatId" gorm:"column:bale_admin_chat_id;default:0"`
+	PaymentEnabled         bool   `json:"paymentEnabled" gorm:"column:payment_enabled;default:false;not null"`
+	PaymentProvider        string `json:"paymentProvider" gorm:"column:payment_provider;size:64;default:''"`
+	ZarinpalEnabled        bool   `json:"zarinpalEnabled" gorm:"column:zarinpal_enabled;default:false;not null"`
+	ZarinpalMerchantIDEnc  string `json:"-" gorm:"column:zarinpal_merchant_id_enc;size:1024;default:''"`
+	ZarinpalMerchantIDSet  bool   `json:"zarinpalMerchantIdSet" gorm:"-"`
+	ZarinpalSandbox        bool   `json:"zarinpalSandbox" gorm:"column:zarinpal_sandbox;default:false;not null"`
+	StarsEnabled           bool   `json:"starsEnabled" gorm:"column:stars_enabled;default:false;not null"`
+	CryptoEnabled          bool   `json:"cryptoEnabled" gorm:"column:crypto_enabled;default:false;not null"`
+	CryptoAPIKeyEnc        string `json:"-" gorm:"column:crypto_api_key_enc;size:1024;default:''"`
+	CryptoAPIKeySet        bool   `json:"cryptoApiKeySet" gorm:"-"`
+	CryptoIPNSecretEnc     string `json:"-" gorm:"column:crypto_ipn_secret_enc;size:1024;default:''"`
+	CryptoIPNSecretSet     bool   `json:"cryptoIpnSecretSet" gorm:"-"`
+	CreatedAt              int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt              int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }
 
 func (ResellerBotConfig) TableName() string { return "reseller_bot_configs" }
@@ -149,3 +172,31 @@ type PaymentWebhookEvent struct {
 }
 
 func (PaymentWebhookEvent) TableName() string { return "payment_webhook_events" }
+
+// SalesNotificationLog deduplicates expiry and traffic warnings per customer/client.
+type SalesNotificationLog struct {
+	Id           int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	ResellerID   int    `json:"resellerId" gorm:"uniqueIndex:idx_sales_notif_dedup;not null;default:0"`
+	CustomerID   int    `json:"customerId" gorm:"column:customer_id;uniqueIndex:idx_sales_notif_dedup;not null"`
+	ClientEmail  string `json:"clientEmail" gorm:"column:client_email;uniqueIndex:idx_sales_notif_dedup;size:191;not null"`
+	Kind         string `json:"kind" gorm:"uniqueIndex:idx_sales_notif_dedup;size:32;not null"`
+	ThresholdKey string `json:"thresholdKey" gorm:"column:threshold_key;uniqueIndex:idx_sales_notif_dedup;size:64;not null"`
+	CreatedAt    int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+}
+
+func (SalesNotificationLog) TableName() string { return "sales_notification_logs" }
+
+// SalesSupportTicket stores a lightweight in-bot support conversation per reseller tenant.
+type SalesSupportTicket struct {
+	Id         int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	ResellerID int    `json:"resellerId" gorm:"index;not null;default:0"`
+	CustomerID int    `json:"customerId" gorm:"column:customer_id;index;not null"`
+	Subject    string `json:"subject" gorm:"size:128;default:''"`
+	Message    string `json:"message" gorm:"size:2048;not null"`
+	AdminReply string `json:"adminReply" gorm:"column:admin_reply;size:2048;default:''"`
+	Status     string `json:"status" gorm:"size:24;index;not null;default:'open'"`
+	CreatedAt  int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt  int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+}
+
+func (SalesSupportTicket) TableName() string { return "sales_support_tickets" }
