@@ -3042,6 +3042,10 @@
     {
       "name": "WebSocket",
       "description": "Real-time status updates via WebSocket. Connect once at <code>ws://<panel>/ws</code> to receive a stream of JSON messages without polling. Requires an authenticated session cookie (Bearer token auth is not supported). Each message has a <code>type</code> field that identifies the payload shape."
+    },
+    {
+      "name": "Reseller Sales Bot",
+      "description": ""
     }
   ],
   "paths": {
@@ -20288,6 +20292,618 @@
                 "example": {
                   "type": "invalidate",
                   "resource": "inbounds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/config": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Get the authenticated tenant (reseller or primary admin) sales bot configuration. Never returns the plaintext bot token.",
+        "operationId": "get_panel_api_salesbot_config",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "resellerId": 1,
+                    "enabled": false,
+                    "botTokenSet": false,
+                    "freeTrialEnabled": false,
+                    "trialTrafficGb": 1,
+                    "trialDurationHours": 24,
+                    "trialDeviceLimit": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Save the authenticated tenant sales bot configuration. Non-empty botToken is encrypted with AES-256-GCM before storage.",
+        "operationId": "post_panel_api_salesbot_config",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "enabled": true,
+                "botToken": "123456:ABC...",
+                "adminChatId": 123456789,
+                "supportUsername": "@support",
+                "freeTrialEnabled": true,
+                "trialTrafficGb": 2,
+                "trialDurationHours": 24,
+                "trialDeviceLimit": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "resellerId": 1,
+                    "enabled": true,
+                    "botTokenSet": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/plans": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "List sales plans belonging to the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_plans",
+        "parameters": [
+          {
+            "name": "enabledOnly",
+            "in": "query",
+            "required": true,
+            "description": "Filter to enabled plans only.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Create a new sales plan owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_plans",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "name": "Monthly 50GB",
+                "price": 150000,
+                "durationDays": 30,
+                "trafficGb": 50,
+                "deviceLimit": 2,
+                "enabled": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "name": "Monthly 50GB"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/plans/{id}": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Update an existing sales plan owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_plans_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Plan ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "name": "Monthly 60GB",
+                "price": 180000,
+                "durationDays": 30,
+                "trafficGb": 60,
+                "deviceLimit": 2,
+                "enabled": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "name": "Monthly 60GB"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/plans/{id}/del": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Delete a sales plan owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_plans_id_del",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Plan ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/orders": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "List orders belonging to the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_orders",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": true,
+            "description": "Optional order status filter.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": []
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/orders/{id}/approve": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Atomically approve a pending sales order (credits wallet on wallet_topup orders). Prevents double approval.",
+        "operationId": "post_panel_api_salesbot_orders_id_approve",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Order ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "note": "verified receipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "approved"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/orders/{id}/reject": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Reject a pending sales order.",
+        "operationId": "post_panel_api_salesbot_orders_id_reject",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Order ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "note": "invalid receipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "rejected"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/customers": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "List Telegram customers belonging to the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_customers",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": []
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/customers/{id}/wallet": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Atomically credit or debit a tenant customer wallet and append a SalesWalletTx ledger entry.",
+        "operationId": "post_panel_api_salesbot_customers_id_wallet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Customer ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "delta": 100000,
+                "reason": "manual adjustment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "customer": {},
+                    "tx": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/stats": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Get aggregated sales statistics for the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_stats",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "totalOrders": 0,
+                    "approvedOrders": 0,
+                    "approvedRevenue": 0,
+                    "activeCustomers": 0,
+                    "trialCount": 0
+                  }
                 }
               }
             }

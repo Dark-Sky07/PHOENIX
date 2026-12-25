@@ -133,6 +133,7 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	// the reseller's own endpoints under /panel/api/reseller/*.
 	a.resellerController = NewResellerController(api.Group("/resellers"))
 	a.resellerSelfController = NewResellerSelfController(api.Group("/reseller"))
+	NewSalesBotController(api.Group("/salesbot"))
 	a.authController = NewAuthController(api.Group("/auth"), a.userService)
 	NewDashboardController(api)
 
