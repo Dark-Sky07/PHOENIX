@@ -44,6 +44,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { useStatusQuery } from '@/api/queries/useStatusQuery';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import AppSidebar from '@/layouts/AppSidebar';
+import ISPHealthCard from '@/components/ISPHealthCard';
 import { LazyMount } from '@/components/utility';
 import { setMessageInstance } from '@/utils/messageBus';
 import { usePanelUpdateInfo } from '@/api/queries/usePanelUpdateInfo';
@@ -648,6 +649,7 @@ export default function IndexPage() {
                 </div>
               )}
             </Spin>
+            <ISPHealthCard />
           </Layout.Content>
         </Layout>
 

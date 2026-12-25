@@ -4,6 +4,30 @@ All notable changes to **PHOENIX** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+## [v6.4.0-phoenix] - 2026-12-25
+### Added
+- **Payment Gateway Adapters:** Opt-in Zarinpal v4 (`payment_zarinpal.go`, sandbox support), Telegram Stars `XTR` (`payment_stars.go`, invoice builder + pre-checkout/successful payment verifiers), NOWPayments / generic crypto webhook (`payment_crypto.go`, constant-time HMAC-SHA512/256), and thread-safe `PaymentProviderRegistry` with `httptest` unit tests.
+- **ISP Health Monitor API & Widget:** Added read-only `GET /panel/api/server/isp-stats` backed by `service.DefaultISPMonitor` (synced in `endpoints.ts` and `openapi.json`) and a privacy-preserving `ISPHealthCard` dashboard widget (latency, error rate, alert badges — zero PII/IPs).
+- **HWID Device Manager UI:** Added Ban (with optional reason), Unban, and Reset All actions directly inside `ClientInfoModal` wired to `/panel/api/clients/devices/:email/{ban,unban,reset}`.
+- **Docs Sync:** Updated `README.md`, `README.fa_IR.md`, and `CHANGELOG.md` to reflect `v6.0.0-phoenix` through `v6.4.0-phoenix`.
+
+## [v6.3.0-phoenix] - 2026-12-25
+### Added
+- **Reseller Sales Bot Phase 2:** Added reseller-scoped `SalesDiscountCode` (atomic transactional redemption), Referral System (self-referral rejection & idempotent first-paid-order reward), `SalesBroadcast` (cancellable rate-limited sender), pluggable `PaymentProvider` interface with HMAC-SHA256 verification and `PaymentWebhookEvent` dedup, Bale sales bot mirror (`BaleSalesAdapter`), React/AntD `SalesBotPage` at `/salesbot`, 22/22 OpenAPI parity, and `phase2_test.go`.
+
+## [v6.2.0-phoenix] - 2026-12-25
+### Added
+- **Reseller Sales Bot Phase 1:** Added 5 additive DB models (`ResellerBotConfig`, `SalesPlan`, `SalesCustomer`, `SalesOrder`, `SalesWalletTx`), AES-256-GCM bot token encryption (`PHOENIX_SALESBOT_KEY`), strict tenant isolation, atomic wallet ledger, free trial claim guard, per-reseller `BotManager`, and 12 `/panel/api/salesbot/*` REST routes.
+
+## [v6.1.0-phoenix] - 2026-12-24
+### Added
+- HWID device bans, unbans, fingerprints, and reset endpoints; `Finalmask` (`udphop`/`xDNS`/`xICMP`) + safe Lua; privacy-preserving ISP health monitor & Bale alerts; smart `User-Agent` subscriptions with opt-in Fragment/Noise; `fail-fast: false` on release Linux build matrix.
+
+## [v6.0.0-phoenix] - 2026-12-24
+### Added
+- Universal install/update resilience (Iran/restricted-network friendly mirrors, IPv4 fallback), security hardening, and clean `PHOENIX` identity baseline.
+
 ### Security
 - Add opt-in backward-compatible `PHXB\x01` AES-256-GCM encryption for cloud backups via `PHOENIX_CLOUD_BACKUP_KEY` while preserving legacy unencrypted backup readability, and log prune errors instead of discarding them.
 - Add goroutine-free per-IP token-bucket `RateLimitMiddleware` (default 60 req/s, burst 120) returning HTTP 429 with `Retry-After` and amortized stale-bucket cleanup.
