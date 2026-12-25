@@ -28,7 +28,11 @@ body,
 .fleet-page,
 .resellers-page,
 .api-docs-page,
-.salesbot-page {
+.salesbot-page,
+.commercial-page,
+.portal-page,
+.checkout-page,
+.sub-page {
   --bg-page: transparent;
   --bg-card: var(--phoenix-surface);
   min-height: 100vh;
@@ -82,7 +86,9 @@ body,
 .fleet-page .content-area,
 .groups-page .content-area,
 .resellers-page .content-area,
-.salesbot-page .content-area {
+.salesbot-page .content-area,
+.commercial-page .content-area,
+.portal-page .content-area {
   width: 100%;
   max-width: 1520px;
   margin: 0 auto;

@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v7.0.0-phoenix] - 2026-12-25
+### Added
+- **Unified Ember Telemetry Ant Design v6 Design System (`theme.css`, `useTheme.tsx`, `page-shell.css`, `page-cards.css`):** Extended cohesive Obsidian OLED (`ultra-dark`, `#040406`), Ember Graphite (`dark`, `#14151b`), and Ivory Daylight (`light`, `#f6f1e9`) glass tokens, hairline table dividers, uppercase table headers, `tabular-nums`, gradient primary buttons with ember glow, frosted modals/drawers, crisp alerts, segmented controls, and pill pagination across all 17 page directories (including Commercial, Portal, Checkout, and Sub).
+- **Zero-Duplication Overview Architecture (`IndexPage.tsx`, `IndexPage.css`):** Consolidated system telemetry so CPU, Memory, Upload/s, Download/s, TCP/UDP, Uptime, Swap, and Storage each appear **once** on Overview. Removed duplicate CPU/RAM `ResourceTile` cards, removed redundant `NetworkPanel` (keeping System History via Quick Actions / waveform header), and collapsed the 5 stacked `InfoCard` blocks into one balanced 4-column Bento grid (**Swap & Storage**, **Services Control**, **Quick Actions 2×3**, and **Host & Panel Info**) with `cpuDetails` tucked into a hover `<Tooltip>`.
+- **Slim Floating Icon Dock Default (`AppSidebar.tsx`, `AppSidebar.css`):** Defaulted desktop sidebar to the compact floating icon dock (`collapsed: true` when no saved preference exists, `24px` radius) with the expand toggle preserved for full labels.
+- **Clients Card View Clarity (`ClientsPage.css`):** Removed nested box chrome behind the centered `116px` SVG traffic ring and upgraded avatars to `40px` amber-ringed badges with ember-glow active/hover borders.
+- **Sales Bot, Commercial & Remaining Pages Parity (`SalesBotPage.css`, `CommercialPage.tsx`, `InboundList.css`, `SettingsPage.css`, `LoginPage.css`, `ResellersPage.css`, `GroupsPage.css`, `NodeList.css`, `XrayPage.css`, `VPSOptimizerPage.css`, `ApiDocsPage.css`):** Converted Sales Bot tabs to clean wrapped pill tabs (no `...` overflow at `1280px`), replaced deprecated AntD v6 `bodyStyle` with `styles={{ body: ... }}` in `CommercialPage.tsx`, and added Ember `tabular-nums` parity across remaining admin pages.
+- **i18n & Safety:** Symmetric `heroLiveLabel`, `quickActions`, and `hostInfo` keys across `en-US.json`, `fa-IR.json`, and `ckb-IQ.json`. All routes, menus, tabs, modals, APIs, RTL/LTR BiDi `.phoenix-ltr` isolation, and `XRAY_VMESS_AEAD_FORCED=false` remain completely intact.
+
 ## [v6.8.0-phoenix] - 2026-12-25
 ### Added
 - **Floating Top Pill Bar (`IndexPage.tsx`, `IndexPage.css`):** Added a translucent top command bar matching the Ember Telemetry dashboard mockup with the `PHOENIX` identity, live `Operational` status pill, centered `Search or Ctrl+K...` command trigger (`⌘K`), and version/Xray badges.

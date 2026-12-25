@@ -367,7 +367,10 @@
       "nativeStatusUnknown": "Awaiting verification",
       "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes.",
       "heroPulse": "چاودێریی زیندوو",
-      "heroThroughput": "توانای تێپەڕبوونی باند"
+      "heroThroughput": "توانای تێپەڕبوونی باند",
+      "heroLiveLabel": "پالسی زیندووی ققنوس",
+      "quickActions": "کردارە خێراکان",
+      "hostInfo": "میواندار و پانێڵ"
     },
     "inbounds": {
       "title": "Inbounds",

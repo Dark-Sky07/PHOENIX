@@ -424,3 +424,9 @@
 .login-form .ant-input-affix-wrapper {
   transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
 }
+
+/* v7.0.0 Ember Telemetry parity */
+.ant-card,
+.ant-table-wrapper {
+  font-variant-numeric: tabular-nums;
+}

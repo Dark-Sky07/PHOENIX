@@ -48,3 +48,9 @@
     padding: calc(64px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
 }
+
+/* v7.0.0 Ember Telemetry parity */
+.ant-card,
+.ant-table-wrapper {
+  font-variant-numeric: tabular-nums;
+}

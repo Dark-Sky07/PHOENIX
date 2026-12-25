@@ -56,7 +56,6 @@ import AccountingSafetyPanel from './AccountingSafetyPanel';
 import ResourceTile from './ResourceTile';
 import ServicePanel from './ServicePanel';
 import NativeProtocolsPanel from './NativeProtocolsPanel';
-import NetworkPanel from './NetworkPanel';
 const JsonEditor = lazy(() => import('@/components/form/JsonEditor'));
 const PanelUpdateModal = lazy(() => import('./PanelUpdateModal'));
 const LogModal = lazy(() => import('./LogModal'));
@@ -450,18 +449,14 @@ export default function IndexPage() {
                     <div className="dash-hero-main">
                       <div className="dash-hero-copy">
                         <span className="phoenix-eyebrow">
-                          <span className="phoenix-kicker">PHOENIX</span>
-                          {displayVersion && <span className="dash-hero-version phoenix-ltr" dir="ltr">v{displayVersion}</span>}
-                          <span className="dash-hero-pulse-label">{t('pages.index.heroPulse', 'Ember Telemetry')}</span>
+                          <span className="phoenix-kicker">{t('pages.index.heroLiveLabel', 'PHOENIX LIVE PULSE')}</span>
                         </span>
                         <h1 className="phoenix-page-title">{t('pages.index.title')}</h1>
-                        <p className="phoenix-page-subtitle">{t('pages.index.heroSubtitle', 'Live health of this server and every tunnel it runs.')}</p>
                         <div className="dash-hero-pills">
-                          {services.map((svc) => (
+                          {services.filter((svc) => svc.key !== 'xray').map((svc) => (
                             <span key={svc.key} className={`phoenix-pill is-${stateKind(svc.state)}`}>
                               <span className="phoenix-dot" />
                               {svc.name}
-                              {svc.key === 'xray' && xrayVersionLabel && <em className="phoenix-ltr" dir="ltr">{xrayVersionLabel}</em>}
                             </span>
                           ))}
                         </div>
@@ -494,16 +489,16 @@ export default function IndexPage() {
                       <div className="dash-hero-wave" aria-hidden="true">
                         <div className="dash-hero-wave-head">
                           <span className="dash-hero-wave-label">{t('pages.index.heroThroughput', 'BANDWIDTH THROUGHPUT')}</span>
-                          <span className="dash-hero-wave-rate phoenix-tabular-mono" dir="ltr">
-                            ↑ {SizeFormatter.sizeFormat(status.netIO.up)}/s · ↓ {SizeFormatter.sizeFormat(status.netIO.down)}/s
-                          </span>
+                          <button type="button" className="dash-wave-history-btn" onClick={() => setSysHistoryOpen(true)}>
+                            <AreaChartOutlined /> {t('pages.index.charts')}
+                          </button>
                         </div>
                         <Sparkline
                           data={netHistory.up}
                           data2={netHistory.down}
                           stroke="#fb923c"
                           stroke2="#ff6a1a"
-                          height={156}
+                          height={176}
                           strokeWidth={2.5}
                           showGrid={false}
                           showMarker
@@ -519,7 +514,12 @@ export default function IndexPage() {
                       </div>
                       <div className="dash-hero-rows">
                         <div className="dash-hero-row">
-                          <span className="dash-hero-row-label"><ThunderboltOutlined /> {t('pages.index.cpu')}</span>
+                          <Tooltip title={cpuDetails}>
+                            <span className="dash-hero-row-label">
+                              <ThunderboltOutlined /> {t('pages.index.cpu')}
+                              <em className="dash-hero-sub phoenix-ltr" dir="ltr">{CPUFormatter.cpuCoreFormat(status.cpuCores)} · {CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz)}</em>
+                            </span>
+                          </Tooltip>
                           <div className="dash-hero-row-right">
                             <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">{Math.round(status.cpu.percent)}%</span>
                             <span className="dash-cpu-segments" dir="ltr" aria-hidden="true">
@@ -552,7 +552,9 @@ export default function IndexPage() {
                         </div>
                         <div className="dash-hero-row">
                           <span className="dash-hero-row-label"><DesktopOutlined /> {t('pages.index.operationHours')}</span>
-                          <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">{TimeFormatter.formatSecond(status.appStats.uptime)}</span>
+                          <span className="dash-hero-row-value phoenix-tabular-mono" dir="ltr">
+                            Xray {TimeFormatter.formatSecond(status.appStats.uptime)} · OS {TimeFormatter.formatSecond(status.uptime)}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -623,129 +625,116 @@ export default function IndexPage() {
                     </div>
                   )}
 
-                  {!widgetHidden('resources') && <section className="dash-resources phoenix-rise phoenix-rise-1" style={{ order: widgetOrder('resources') }} aria-label={t('pages.index.resources', 'Resources')}>
-                    <ResourceTile
-                      label={t('pages.index.cpu')}
-                      icon={<ThunderboltOutlined />}
-                      percent={status.cpu.percent}
-                      value={CPUFormatter.cpuCoreFormat(status.cpuCores)}
-                      caption={<>{t('pages.index.frequency')}: <span className="phoenix-ltr" dir="ltr">{CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz)}</span></> }
-                      details={cpuDetails}
-                      size={isMobile ? 'compact' : 'default'}
-                    />
-                    <ResourceTile
-                      label={t('pages.index.memory')}
-                      icon={<DatabaseOutlined />}
-                      percent={status.mem.percent}
-                      value={SizeFormatter.sizeFormat(status.mem.current)}
-                      caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.mem.total)}</span>}
-                      size={isMobile ? 'compact' : 'default'}
-                    />
-                    <ResourceTile
-                      label={t('pages.index.swap')}
-                      icon={<SwapOutlined />}
-                      percent={status.swap.percent}
-                      value={SizeFormatter.sizeFormat(status.swap.current)}
-                      caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.swap.total)}</span>}
-                      size={isMobile ? 'compact' : 'default'}
-                    />
-                    <ResourceTile
-                      label={t('pages.index.storage')}
-                      icon={<HddOutlined />}
-                      percent={status.disk.percent}
-                      value={SizeFormatter.sizeFormat(status.disk.current)}
-                      caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.disk.total)}</span>}
-                      size={isMobile ? 'compact' : 'default'}
-                    />
-                  </section>}
-
-                  {!widgetHidden('native') && <section className="dash-native phoenix-rise phoenix-rise-2" style={{ order: widgetOrder('native') }} aria-label={t('pages.index.nativeProtocolsTitle')}>
+                  {!widgetHidden('native') && <section className="dash-native phoenix-rise phoenix-rise-1" style={{ order: widgetOrder('native') }} aria-label={t('pages.index.nativeProtocolsTitle')}>
                     <NativeProtocolsPanel
                       status={status.nativeSidecar}
                       onOpenInbounds={() => navigate('/inbounds')}
                     />
                   </section>}
 
-                  {(!widgetHidden('services') || !widgetHidden('network')) && <section className="dash-main phoenix-rise phoenix-rise-2" style={{ order: Math.min(widgetOrder('services'), widgetOrder('network')) }}>
-                    {!widgetHidden('services') && <ServicePanel
-                      status={status}
-                      accessLogEnable={accessLogEnable}
-                      onStopXray={stopXray}
-                      onRestartXray={restartXray}
-                      onOpenXrayLogs={() => setXrayLogsOpen(true)}
-                      onOpenAmneziaWGLogs={() => setAmneziaWGLogsOpen(true)}
-                      onOpenVersionSwitch={() => setVersionOpen(true)}
-                      onOpenLogs={() => setLogsOpen(true)}
-                      openvpn={openvpnHandlers}
-                      l2tp={l2tpHandlers}
-                      pppvpn={pppvpnHandlers}
-                    />}
-                    {!widgetHidden('network') && <NetworkPanel
-                      status={status}
-                      upHistory={netHistory.up}
-                      downHistory={netHistory.down}
-                      onOpenHistory={() => setSysHistoryOpen(true)}
-                    />}
-                  </section>}
-
-                  {!widgetHidden('info') && <section className="dash-info phoenix-rise phoenix-rise-3" style={{ order: widgetOrder('info') }}>
-                    <Card className="info-card" title={<span className="phoenix-eyebrow">{t('pages.index.operationHours')}</span>}>
-                      <div className="info-grid">
-                        <InfoTile icon={<ThunderboltOutlined />} label="Xray" value={TimeFormatter.formatSecond(status.appStats.uptime)} />
-                        <InfoTile icon={<DesktopOutlined />} label="OS" value={TimeFormatter.formatSecond(status.uptime)} />
-                      </div>
-                    </Card>
-
-                    <Card className="info-card" title={<span className="phoenix-eyebrow">{t('pages.index.panelProcess', 'Panel process')}</span>}>
-                      <div className="info-grid">
-                        <InfoTile icon={<DatabaseOutlined />} label={t('pages.index.memory')} value={<span className="phoenix-ltr" dir="ltr">{SizeFormatter.sizeFormat(status.appStats.mem)}</span>} />
-                        <InfoTile icon={<ForkOutlined />} label={t('pages.index.threads')} value={status.appStats.threads} />
-                      </div>
-                    </Card>
-
-                    <Card
-                      className="info-card"
-                      title={<span className="phoenix-eyebrow">{t('pages.index.ipAddresses')}</span>}
-                      extra={(
-                        <Tooltip title={t('pages.index.toggleIpVisibility')} placement={isMobile ? 'topRight' : 'top'}>
-                          <button
-                            type="button"
-                            className="phoenix-icon-btn ip-toggle-btn"
-                            aria-label={t('pages.index.toggleIpVisibility')}
-                            aria-pressed={showIp}
-                            onClick={() => setShowIp((v) => !v)}
-                          >
-                            {showIp ? <EyeOutlined className="ip-toggle-icon" /> : <EyeInvisibleOutlined className="ip-toggle-icon" />}
-                          </button>
-                        </Tooltip>
-                      )}
-                    >
-                      <div className={`info-grid ${showIp ? 'ip-visible' : 'ip-hidden'}`}>
-                        <InfoTile icon={<GlobalOutlined />} label="IPv4" value={<span className="ip-value phoenix-ltr" dir="ltr">{status.publicIP.ipv4 || '—'}</span>} />
-                        <InfoTile icon={<GlobalOutlined />} label="IPv6" value={<span className="ip-value phoenix-ltr" dir="ltr">{status.publicIP.ipv6 || '—'}</span>} />
-                      </div>
-                    </Card>
-
-                    <Card className="info-card" title={<span className="phoenix-eyebrow">{t('pages.index.charts')}</span>}>
-                      <div className="info-grid">
-                        <InfoTile icon={<AreaChartOutlined />} label={t('pages.index.charts')} value={t('pages.index.systemHistoryTitle')} onClick={() => setSysHistoryOpen(true)} />
-                        <InfoTile icon={<AreaChartOutlined />} label="Xray" value={t('pages.index.xrayMetricsTitle')} onClick={() => setXrayMetricsOpen(true)} />
-                      </div>
-                    </Card>
-
-                    <Card className="info-card" title={<span className="phoenix-eyebrow">PHOENIX</span>}>
-                      <div className="info-grid">
-                        <InfoTile
-                          icon={<CloudDownloadOutlined />}
-                          label={panelUpdateInfo.updateAvailable ? t('update') : t('pages.index.upToDate')}
-                          value={<span className="phoenix-ltr" dir="ltr">{panelUpdateInfo.updateAvailable ? `v${panelUpdateInfo.latestVersion}` : `v${displayVersion}`}</span>}
-                          onClick={openPanelVersion}
-                          className={panelUpdateInfo.updateAvailable ? 'is-update' : ''}
+                  <section className="dash-bento-4 phoenix-rise phoenix-rise-2" style={{ order: widgetOrder('resources') }}>
+                    {!widgetHidden('resources') && (
+                      <div className="dash-bento-dual">
+                        <ResourceTile
+                          label={t('pages.index.swap')}
+                          icon={<SwapOutlined />}
+                          percent={status.swap.percent}
+                          value={SizeFormatter.sizeFormat(status.swap.current)}
+                          caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.swap.total)}</span>}
+                          size="compact"
                         />
-                        <InfoTile icon={<GithubOutlined />} label="GitHub" value={<span className="phoenix-ltr" dir="ltr">Dark-Sky07</span>} onClick={openGithub} />
+                        <ResourceTile
+                          label={t('pages.index.storage')}
+                          icon={<HddOutlined />}
+                          percent={status.disk.percent}
+                          value={SizeFormatter.sizeFormat(status.disk.current)}
+                          caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.disk.total)}</span>}
+                          size="compact"
+                        />
+                      </div>
+                    )}
+
+                    {!widgetHidden('services') && (
+                      <ServicePanel
+                        status={status}
+                        accessLogEnable={accessLogEnable}
+                        onStopXray={stopXray}
+                        onRestartXray={restartXray}
+                        onOpenXrayLogs={() => setXrayLogsOpen(true)}
+                        onOpenAmneziaWGLogs={() => setAmneziaWGLogsOpen(true)}
+                        onOpenVersionSwitch={() => setVersionOpen(true)}
+                        onOpenLogs={() => setLogsOpen(true)}
+                        openvpn={openvpnHandlers}
+                        l2tp={l2tpHandlers}
+                        pppvpn={pppvpnHandlers}
+                      />
+                    )}
+
+                    <Card className="info-card dash-quick-actions" title={<span className="phoenix-eyebrow">{t('pages.index.quickActions', 'QUICK ACTIONS')}</span>}>
+                      <div className="dash-qa-grid">
+                        <button type="button" className="dash-qa-btn" onClick={() => setSysHistoryOpen(true)}>
+                          <AreaChartOutlined />
+                          <span>{t('pages.index.systemHistoryTitle')}</span>
+                        </button>
+                        <button type="button" className="dash-qa-btn" onClick={() => setXrayMetricsOpen(true)}>
+                          <ThunderboltOutlined />
+                          <span>{t('pages.index.xrayMetricsTitle')}</span>
+                        </button>
+                        <button type="button" className="dash-qa-btn" onClick={() => setLogsOpen(true)}>
+                          <BarsOutlined />
+                          <span>{t('pages.index.logs')}</span>
+                        </button>
+                        <button type="button" className="dash-qa-btn" onClick={openConfig}>
+                          <ControlOutlined />
+                          <span>{t('pages.index.config')}</span>
+                        </button>
+                        <button type="button" className="dash-qa-btn" onClick={() => setBackupOpen(true)}>
+                          <CloudServerOutlined />
+                          <span>{t('pages.index.backupTitle')}</span>
+                        </button>
+                        <button type="button" className="dash-qa-btn" onClick={() => setDashboardCustomizeOpen(true)}>
+                          <SettingOutlined />
+                          <span>{t('pages.index.dashboardCustomize')}</span>
+                        </button>
                       </div>
                     </Card>
-                  </section>}
+
+                    {!widgetHidden('info') && (
+                      <Card
+                        className="info-card"
+                        title={<span className="phoenix-eyebrow">{t('pages.index.hostInfo', 'HOST & PANEL')}</span>}
+                        extra={(
+                          <Tooltip title={t('pages.index.toggleIpVisibility')} placement={isMobile ? 'topRight' : 'top'}>
+                            <button
+                              type="button"
+                              className="phoenix-icon-btn ip-toggle-btn"
+                              aria-label={t('pages.index.toggleIpVisibility')}
+                              aria-pressed={showIp}
+                              onClick={() => setShowIp((v) => !v)}
+                            >
+                              {showIp ? <EyeOutlined className="ip-toggle-icon" /> : <EyeInvisibleOutlined className="ip-toggle-icon" />}
+                            </button>
+                          </Tooltip>
+                        )}
+                      >
+                        <div className="info-grid">
+                          <div className={showIp ? 'ip-visible' : 'ip-hidden'}>
+                            <InfoTile icon={<GlobalOutlined />} label="IPv4" value={<span className="ip-value phoenix-ltr" dir="ltr">{status.publicIP.ipv4 || '—'}</span>} />
+                            <InfoTile icon={<GlobalOutlined />} label="IPv6" value={<span className="ip-value phoenix-ltr" dir="ltr">{status.publicIP.ipv6 || '—'}</span>} />
+                          </div>
+                          <InfoTile icon={<ForkOutlined />} label={t('pages.index.panelProcess', 'Panel process')} value={<span className="phoenix-ltr" dir="ltr">{SizeFormatter.sizeFormat(status.appStats.mem)} · {status.appStats.threads}T</span>} />
+                          <InfoTile
+                            icon={<CloudDownloadOutlined />}
+                            label={panelUpdateInfo.updateAvailable ? t('update') : t('pages.index.upToDate')}
+                            value={<span className="phoenix-ltr" dir="ltr">{panelUpdateInfo.updateAvailable ? `v${panelUpdateInfo.latestVersion}` : `v${displayVersion}`}</span>}
+                            onClick={openPanelVersion}
+                            className={panelUpdateInfo.updateAvailable ? 'is-update' : ''}
+                          />
+                          <InfoTile icon={<GithubOutlined />} label="GitHub" value={<span className="phoenix-ltr" dir="ltr">Dark-Sky07</span>} onClick={openGithub} />
+                        </div>
+                      </Card>
+                    )}
+                  </section>
                 </div>
               )}
             </Spin>

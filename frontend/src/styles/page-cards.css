@@ -25,7 +25,10 @@
 .fleet-page .ant-card,
 .resellers-page .ant-card,
 .api-docs-page .ant-card,
-.salesbot-page .ant-card {
+.salesbot-page .ant-card,
+.commercial-page .ant-card,
+.portal-page .ant-card,
+.checkout-page .ant-card {
   border: 1px solid var(--phoenix-border) !important;
   background: var(--phoenix-surface) !important;
 }
@@ -41,7 +44,10 @@
 .fleet-page .ant-card:hover,
 .resellers-page .ant-card:hover,
 .api-docs-page .ant-card:hover,
-.salesbot-page .ant-card:hover {
+.salesbot-page .ant-card:hover,
+.commercial-page .ant-card:hover,
+.portal-page .ant-card:hover,
+.checkout-page .ant-card:hover {
   border-color: color-mix(in srgb, var(--phoenix-card-hover-edge) 55%, var(--phoenix-border)) !important;
 }
 
