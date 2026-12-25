@@ -105,12 +105,17 @@ type SalesBotService struct {
 	KeyOverride string
 }
 
-// NormalizeBotLanguage returns "en" for English locales and "fa" otherwise (default).
+// NormalizeBotLanguage returns "en" for English, "ckb" for Sorani Kurdish, and "fa" otherwise (default).
 func NormalizeBotLanguage(lang string) string {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "en") {
+	norm := strings.ToLower(strings.TrimSpace(lang))
+	switch {
+	case strings.HasPrefix(norm, "en"):
 		return "en"
+	case strings.HasPrefix(norm, "ckb") || strings.HasPrefix(norm, "ku"):
+		return "ckb"
+	default:
+		return "fa"
 	}
-	return "fa"
 }
 
 func hydrateConfigFlags(cfg *model.ResellerBotConfig) {

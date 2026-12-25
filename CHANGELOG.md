@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v6.6.0-phoenix] - 2026-12-25
+### Added
+- **Sorani Kurdish (`ckb-IQ`, RTL) Full Localization:** Added `internal/web/translation/ckb-IQ.json` with exact key and `{placeholder}` parity against `en-US.json` (2,904 leaf keys), registered `ckb-IQ` (`کوردی سۆرانی`) in `LanguageManager.supportedLanguages` (with `ckb`/`ku` browser-language detection), and confirmed `RTL_PREFIXES` support in `frontend/src/i18n/react.ts`.
+- **Sorani Kurdish Sales Bot Support:** Added `'ckb'` to `NormalizeBotLanguage`, localized `BuildMainMenuKeyboardForLang`, `BuildAdminOrderKeyboardForLang`, and `RenderTemplate` Sorani defaults (`DefaultWelcomeTemplateCKB`, `DefaultRulesTemplateCKB`, `DefaultFooterTemplateCKB`), added the `ckb` option to `SalesBotPage.tsx` (with `salesbot.connection.langCkb` in `en-US.json`, `fa-IR.json`, and `ckb-IQ.json`), and extended `TestBotLanguageSelectionAndTemplates` to cover `'ckb'`. Default `botLanguage` remains `'fa'` and `XRAY_VMESS_AEAD_FORCED=false` is unchanged.
+
 ## [v6.5.3-phoenix] - 2026-12-25
 ### Added
 - **Sales Bot & ISP Health i18n (`en-US` & `fa-IR`):** Added symmetric `salesbot` (182 keys) and `ispHealth` (9 keys) namespaces to `internal/web/translation/en-US.json` and `fa-IR.json`, and replaced all hardcoded strings in `SalesBotPage.tsx` and `ISPHealthCard.tsx` with `t(...)` lookups.

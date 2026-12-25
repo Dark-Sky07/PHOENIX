@@ -43,7 +43,7 @@ import { HttpUtil } from '@/utils';
 interface BotConfig {
   resellerId: number;
   enabled: boolean;
-  botLanguage?: 'fa' | 'en';
+  botLanguage?: 'fa' | 'en' | 'ckb';
   botTokenSet: boolean;
   adminChatId: number;
   supportUsername: string;
@@ -517,6 +517,7 @@ export default function SalesBotPage() {
                                 <Select
                                   options={[
                                     { value: 'fa', label: t('salesbot.connection.langFa') },
+                                    { value: 'ckb', label: t('salesbot.connection.langCkb') },
                                     { value: 'en', label: t('salesbot.connection.langEn') },
                                   ]}
                                 />

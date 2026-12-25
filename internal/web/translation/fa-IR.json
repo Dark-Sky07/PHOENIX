@@ -2841,7 +2841,8 @@
       "baleAdminChatIdExtra": "در صورت فعال بودن بله، اعلان‌ها به این چت ارسال می‌شوند.",
       "baleAdminChatIdPlaceholder": "مثال: 987654321",
       "supportUsername": "آیدی پشتیبانی",
-      "supportUsernameExtra": "نام کاربری اکانت پشتیبانی که به خریدار نمایش داده می‌شود."
+      "supportUsernameExtra": "نام کاربری اکانت پشتیبانی که به خریدار نمایش داده می‌شود.",
+      "langCkb": "کوردی سورانی (Sorani Kurdish)"
     },
     "payments": {
       "zarinpalDivider": "درگاه زرین‌پال (Zarinpal v4)",

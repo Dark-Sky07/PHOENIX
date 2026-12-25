@@ -90,9 +90,10 @@ func BuildMainMenuKeyboard(freeTrialEnabled bool) [][]MenuButton {
 	return BuildMainMenuKeyboardForLang(freeTrialEnabled, "fa")
 }
 
-// BuildMainMenuKeyboardForLang returns inline menu rows localized for "en" or "fa".
+// BuildMainMenuKeyboardForLang returns inline menu rows localized for "en", "ckb", or "fa".
 func BuildMainMenuKeyboardForLang(freeTrialEnabled bool, lang string) [][]MenuButton {
-	if NormalizeBotLanguage(lang) == "en" {
+	switch NormalizeBotLanguage(lang) {
+	case "en":
 		rows := [][]MenuButton{
 			{
 				{Text: "Buy Service", CallbackData: "sales:buy"},
@@ -111,6 +112,27 @@ func BuildMainMenuKeyboardForLang(freeTrialEnabled bool, lang string) [][]MenuBu
 		rows = append(rows, []MenuButton{
 			{Text: "Connection Guide", CallbackData: "sales:guide"},
 			{Text: "Support", CallbackData: "sales:support"},
+		})
+		return rows
+	case "ckb":
+		rows := [][]MenuButton{
+			{
+				{Text: "کڕینی خزمەتگوزاری", CallbackData: "sales:buy"},
+				{Text: "خزمەتگوزارییەکانم", CallbackData: "sales:services"},
+			},
+			{
+				{Text: "نوێکردنەوە", CallbackData: "sales:renew"},
+				{Text: "جزدانی پارە و پڕکردنەوە", CallbackData: "sales:wallet"},
+			},
+		}
+		if freeTrialEnabled {
+			rows = append(rows, []MenuButton{
+				{Text: "وەرگرتنی تاقیکردنەوەی بێبەرامبەر", CallbackData: "sales:trial"},
+			})
+		}
+		rows = append(rows, []MenuButton{
+			{Text: "ڕێنمایی پەیوەندی", CallbackData: "sales:guide"},
+			{Text: "پشتگیری", CallbackData: "sales:support"},
 		})
 		return rows
 	}
@@ -141,13 +163,21 @@ func BuildAdminOrderKeyboard(orderID int) [][]MenuButton {
 	return BuildAdminOrderKeyboardForLang(orderID, "fa")
 }
 
-// BuildAdminOrderKeyboardForLang returns approve/reject buttons localized for "en" or "fa".
+// BuildAdminOrderKeyboardForLang returns approve/reject buttons localized for "en", "ckb", or "fa".
 func BuildAdminOrderKeyboardForLang(orderID int, lang string) [][]MenuButton {
-	if NormalizeBotLanguage(lang) == "en" {
+	switch NormalizeBotLanguage(lang) {
+	case "en":
 		return [][]MenuButton{
 			{
 				{Text: "Approve Payment", CallbackData: fmt.Sprintf("sales:admin:approve:%d", orderID)},
 				{Text: "Reject Payment", CallbackData: fmt.Sprintf("sales:admin:reject:%d", orderID)},
+			},
+		}
+	case "ckb":
+		return [][]MenuButton{
+			{
+				{Text: "پەسەندکردنی پارەدان", CallbackData: fmt.Sprintf("sales:admin:approve:%d", orderID)},
+				{Text: "ڕەتکردنەوەی پارەدان", CallbackData: fmt.Sprintf("sales:admin:reject:%d", orderID)},
 			},
 		}
 	}
