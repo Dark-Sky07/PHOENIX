@@ -550,7 +550,7 @@ export default function SalesBotPage() {
                       label: 'روش‌های پرداخت',
                       children: (
                         <>
-                          <Divider orientation="left">درگاه زرین‌پال (Zarinpal v4)</Divider>
+                          <Divider titlePlacement="start">درگاه زرین‌پال (Zarinpal v4)</Divider>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
                               <Form.Item name="zarinpalEnabled" label="فعال‌سازی زرین‌پال" valuePropName="checked" extra="پرداخت آنلاین ریالی با لینک مستقیم.">
@@ -582,7 +582,7 @@ export default function SalesBotPage() {
                             </Col>
                           </Row>
 
-                          <Divider orientation="left">استارز تلگرام و ارز دیجیتال (Crypto)</Divider>
+                          <Divider titlePlacement="start">استارز تلگرام و ارز دیجیتال (Crypto)</Divider>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
                               <Form.Item name="starsEnabled" label="پرداخت با Telegram Stars (XTR)" valuePropName="checked" extra="پرداخت سریع داخل خود تلگرام بدون نیاز به درگاه بانکی.">
@@ -623,7 +623,7 @@ export default function SalesBotPage() {
                             </Col>
                           </Row>
 
-                          <Divider orientation="left">کارت‌به‌کارت (تایید دستی با رسید)</Divider>
+                          <Divider titlePlacement="start">کارت‌به‌کارت (تایید دستی با رسید)</Divider>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
                               <Form.Item name="cardNumber" label="شماره کارت بانکی" extra="شماره کارت ۱۶ رقمی که به خریدار نمایش داده می‌شود.">
@@ -787,15 +787,15 @@ export default function SalesBotPage() {
                       label: `پشتیبانی و گزارش مالی (${tickets.length})`,
                       children: (
                         <>
-                          <Divider orientation="left">گزارش مالی</Divider>
+                          <Divider titlePlacement="start">گزارش مالی</Divider>
                           <Typography.Paragraph>
                             فروش ۲۴ ساعت اخیر: {(report?.dailyRevenue ?? 0).toLocaleString()} ({report?.dailyOrders ?? 0} سفارش) ·
                             فروش ۳۰ روز اخیر: {(report?.monthlyRevenue ?? 0).toLocaleString()} ({report?.monthlyOrders ?? 0} سفارش) ·
                             کل فروش تاییدشده: {(report?.totalRevenue ?? 0).toLocaleString()}
                           </Typography.Paragraph>
-                          <Divider orientation="left">تیکت‌های پشتیبانی</Divider>
+                          <Divider titlePlacement="start">تیکت‌های پشتیبانی</Divider>
                           <Table rowKey="id" columns={ticketCols} dataSource={tickets} pagination={{ pageSize: 5 }} />
-                          <Divider orientation="left">تاریخچه کیف پول (۲۰ تراکنش اخیر)</Divider>
+                          <Divider titlePlacement="start">تاریخچه کیف پول (۲۰ تراکنش اخیر)</Divider>
                           <Table rowKey="id" columns={ledgerCols} dataSource={ledger} pagination={{ pageSize: 10 }} />
                         </>
                       ),
