@@ -22,6 +22,7 @@ var resellerAllowedPrefixes = []string{
 	"/panel/api/inbounds/",
 	"/panel/api/clients/",
 	"/panel/api/reseller/", // singular: the reseller's own endpoints
+	"/panel/api/salesbot/",
 	"/panel/api/auth/",
 }
 
