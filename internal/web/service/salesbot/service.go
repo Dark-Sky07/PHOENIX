@@ -32,6 +32,17 @@ var (
 	ErrTrialAlreadyClaimed = errors.New("free trial already claimed")
 	ErrInvalidAmount       = errors.New("invalid amount or quota value")
 	ErrInvalidOrderType    = errors.New("invalid order type")
+	ErrDiscountInvalid     = errors.New("discount code is invalid or inactive")
+	ErrDiscountExpired     = errors.New("discount code has expired")
+	ErrDiscountMaxUses     = errors.New("discount code usage limit reached")
+	ErrDiscountMinOrder    = errors.New("order amount is below discount minimum")
+	ErrSelfReferral        = errors.New("self-referral is not allowed")
+	ErrReferralAlreadySet  = errors.New("customer already has a referrer")
+	ErrBroadcastEmpty      = errors.New("broadcast message cannot be empty")
+	ErrBroadcastState      = errors.New("invalid broadcast state transition")
+	ErrPaymentDisabled     = errors.New("payment gateway is disabled")
+	ErrInvalidSignature    = errors.New("invalid payment webhook signature")
+	ErrDuplicateWebhook    = errors.New("payment webhook event already processed")
 )
 
 // SalesStats summarizes tenant-scoped sales metrics.
@@ -45,17 +56,23 @@ type SalesStats struct {
 
 // SaveConfigInput holds writable tenant bot configuration fields.
 type SaveConfigInput struct {
-	Enabled            bool   `json:"enabled"`
-	BotToken           string `json:"botToken"`
-	AdminChatID        int64  `json:"adminChatId"`
-	SupportUsername    string `json:"supportUsername"`
-	WelcomeMessage     string `json:"welcomeMessage"`
-	CardPaymentInfo    string `json:"cardPaymentInfo"`
-	TargetInboundID    int    `json:"targetInboundId"`
-	FreeTrialEnabled   bool   `json:"freeTrialEnabled"`
-	TrialTrafficGB     int    `json:"trialTrafficGb"`
-	TrialDurationHours int    `json:"trialDurationHours"`
-	TrialDeviceLimit   int    `json:"trialDeviceLimit"`
+	Enabled             bool   `json:"enabled"`
+	BotToken            string `json:"botToken"`
+	AdminChatID         int64  `json:"adminChatId"`
+	SupportUsername     string `json:"supportUsername"`
+	WelcomeMessage      string `json:"welcomeMessage"`
+	CardPaymentInfo     string `json:"cardPaymentInfo"`
+	TargetInboundID     int    `json:"targetInboundId"`
+	FreeTrialEnabled    bool   `json:"freeTrialEnabled"`
+	TrialTrafficGB      int    `json:"trialTrafficGb"`
+	TrialDurationHours  int    `json:"trialDurationHours"`
+	TrialDeviceLimit    int    `json:"trialDeviceLimit"`
+	ReferralBonusAmount int64  `json:"referralBonusAmount"`
+	BaleEnabled         bool   `json:"baleEnabled"`
+	BaleBotToken        string `json:"baleBotToken"`
+	BaleAdminChatID     int64  `json:"baleAdminChatId"`
+	PaymentEnabled      bool   `json:"paymentEnabled"`
+	PaymentProvider     string `json:"paymentProvider"`
 }
 
 // SalesBotService provides strictly tenant-isolated sales bot operations.
@@ -78,10 +95,14 @@ func (s *SalesBotService) GetConfig(resellerID int) (*model.ResellerBotConfig, e
 		return nil, err
 	}
 	cfg.BotTokenSet = cfg.BotTokenEncrypted != ""
+	cfg.BaleBotTokenSet = cfg.BaleBotTokenEncrypted != ""
 	return &cfg, nil
 }
 
 func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model.ResellerBotConfig, error) {
+	if in.ReferralBonusAmount < 0 {
+		return nil, ErrInvalidAmount
+	}
 	db := database.GetDB()
 	var cfg model.ResellerBotConfig
 	err := db.Where("reseller_id = ?", resellerID).First(&cfg).Error
@@ -97,6 +118,11 @@ func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model
 	cfg.CardPaymentInfo = strings.TrimSpace(in.CardPaymentInfo)
 	cfg.TargetInboundID = in.TargetInboundID
 	cfg.FreeTrialEnabled = in.FreeTrialEnabled
+	cfg.ReferralBonusAmount = in.ReferralBonusAmount
+	cfg.BaleEnabled = in.BaleEnabled
+	cfg.BaleAdminChatID = in.BaleAdminChatID
+	cfg.PaymentEnabled = in.PaymentEnabled
+	cfg.PaymentProvider = strings.TrimSpace(in.PaymentProvider)
 	if in.TrialTrafficGB > 0 {
 		cfg.TrialTrafficGB = in.TrialTrafficGB
 	} else if cfg.TrialTrafficGB <= 0 {
@@ -119,6 +145,13 @@ func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model
 		}
 		cfg.BotTokenEncrypted = enc
 	}
+	if baleTok := strings.TrimSpace(in.BaleBotToken); baleTok != "" {
+		enc, err := EncryptBotToken(baleTok, s.KeyOverride)
+		if err != nil {
+			return nil, err
+		}
+		cfg.BaleBotTokenEncrypted = enc
+	}
 	if isNew {
 		err = db.Create(&cfg).Error
 	} else {
@@ -128,6 +161,7 @@ func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model
 		return nil, err
 	}
 	cfg.BotTokenSet = cfg.BotTokenEncrypted != ""
+	cfg.BaleBotTokenSet = cfg.BaleBotTokenEncrypted != ""
 	return &cfg, nil
 }
 
@@ -198,12 +232,22 @@ func (s *SalesBotService) GetOrCreateCustomer(resellerID int, tgUserID int64, us
 			_ = db.Model(&cust).Update("username", u).Error
 			cust.Username = u
 		}
+		if cust.ReferralCode == "" {
+			if code, err := s.EnsureReferralCode(resellerID, cust.Id); err == nil {
+				cust.ReferralCode = code
+			}
+		}
 		return &cust, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	cust = model.SalesCustomer{ResellerID: resellerID, TelegramUserID: tgUserID, Username: strings.TrimSpace(username)}
+	cust = model.SalesCustomer{
+		ResellerID:     resellerID,
+		TelegramUserID: tgUserID,
+		Username:       strings.TrimSpace(username),
+		ReferralCode:   generateReferralCode(resellerID, tgUserID),
+	}
 	return &cust, db.Create(&cust).Error
 }
 

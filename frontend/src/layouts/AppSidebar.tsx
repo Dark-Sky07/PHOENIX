@@ -249,6 +249,7 @@ export default function AppSidebar() {
         { key: '/reseller/renewals', icon: 'team', title: t('resellers.renewalCenter') },
         { key: '/inbounds', icon: 'inbound', title: t('menu.inbounds') },
         { key: '/clients', icon: 'team', title: t('menu.clients') },
+        { key: '/salesbot', icon: 'commercial', title: t('menu.salesBot', 'Sales Bot') },
         { key: '/reseller/profile', icon: 'profile', title: t('menu.profile') },
         { key: LOGOUT_KEY, icon: 'logout', title: t('logout') },
       ];
@@ -260,6 +261,7 @@ export default function AppSidebar() {
       { key: '/groups', icon: 'groups', title: t('menu.groups'), group: 'manage' },
       { key: '/resellers', icon: 'reseller', title: t('menu.resellers'), group: 'manage' },
       { key: '/commercial', icon: 'commercial', title: t('Commercial', 'Commercial'), group: 'manage' },
+      { key: '/salesbot', icon: 'commercial', title: t('menu.salesBot', 'Sales Bot'), group: 'manage' },
       { key: '/resellers/reconciliation', icon: 'tool', title: t('resellers.reconciliationTitle', 'Traffic reconciliation'), group: 'manage' },
       { key: '/nodes', icon: 'cluster', title: t('menu.nodes'), group: 'manage' },
       { key: '/fleet', icon: 'fleet', title: t('menu.fleet', 'Fleet'), group: 'manage' },

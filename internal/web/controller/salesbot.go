@@ -38,6 +38,16 @@ func (a *SalesBotController) initRouter(g *gin.RouterGroup) {
 	g.GET("/customers", a.listCustomers)
 	g.POST("/customers/:id/wallet", a.adjustCustomerWallet)
 	g.GET("/stats", a.getStats)
+	g.GET("/discounts", a.listDiscounts)
+	g.POST("/discounts", a.createDiscount)
+	g.POST("/discounts/:id", a.updateDiscount)
+	g.POST("/discounts/:id/del", a.deleteDiscount)
+	g.GET("/referrals", a.getReferrals)
+	g.GET("/broadcasts", a.listBroadcasts)
+	g.POST("/broadcasts", a.createBroadcast)
+	g.POST("/broadcasts/:id/cancel", a.cancelBroadcast)
+	g.GET("/payments/status", a.getPaymentStatus)
+	g.POST("/payments/verify", a.verifyPaymentWebhook)
 }
 
 func salesbotTenantID(c *gin.Context) int {
@@ -63,8 +73,20 @@ func handleSalesbotErr(c *gin.Context, err error) {
 	case errors.Is(err, salesbot.ErrInvalidTransition),
 		errors.Is(err, salesbot.ErrInsufficientBalance),
 		errors.Is(err, salesbot.ErrInvalidAmount),
-		errors.Is(err, salesbot.ErrInvalidOrderType):
+		errors.Is(err, salesbot.ErrInvalidOrderType),
+		errors.Is(err, salesbot.ErrDiscountInvalid),
+		errors.Is(err, salesbot.ErrDiscountExpired),
+		errors.Is(err, salesbot.ErrDiscountMaxUses),
+		errors.Is(err, salesbot.ErrDiscountMinOrder),
+		errors.Is(err, salesbot.ErrSelfReferral),
+		errors.Is(err, salesbot.ErrReferralAlreadySet),
+		errors.Is(err, salesbot.ErrBroadcastEmpty),
+		errors.Is(err, salesbot.ErrBroadcastState),
+		errors.Is(err, salesbot.ErrPaymentDisabled),
+		errors.Is(err, salesbot.ErrInvalidSignature):
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "msg": err.Error()})
+	case errors.Is(err, salesbot.ErrDuplicateWebhook):
+		c.JSON(http.StatusConflict, gin.H{"success": false, "msg": err.Error()})
 	default:
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 	}
@@ -227,4 +249,128 @@ func (a *SalesBotController) getStats(c *gin.Context) {
 		return
 	}
 	jsonObj(c, stats, nil)
+}
+
+func (a *SalesBotController) listDiscounts(c *gin.Context) {
+	items, err := a.svc.ListDiscounts(salesbotTenantID(c))
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, items, nil)
+}
+
+func (a *SalesBotController) createDiscount(c *gin.Context) {
+	var req model.SalesDiscountCode
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	item, err := a.svc.CreateDiscount(salesbotTenantID(c), req)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, item, nil)
+}
+
+func (a *SalesBotController) updateDiscount(c *gin.Context) {
+	id, ok := parseSalesbotID(c)
+	if !ok {
+		return
+	}
+	var req model.SalesDiscountCode
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	item, err := a.svc.UpdateDiscount(salesbotTenantID(c), id, req)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, item, nil)
+}
+
+func (a *SalesBotController) deleteDiscount(c *gin.Context) {
+	id, ok := parseSalesbotID(c)
+	if !ok {
+		return
+	}
+	if err := a.svc.DeleteDiscount(salesbotTenantID(c), id); err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, gin.H{"deleted": true}, nil)
+}
+
+func (a *SalesBotController) getReferrals(c *gin.Context) {
+	summary, err := a.svc.GetReferralSummary(salesbotTenantID(c))
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, summary, nil)
+}
+
+func (a *SalesBotController) listBroadcasts(c *gin.Context) {
+	items, err := a.svc.ListBroadcasts(salesbotTenantID(c))
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, items, nil)
+}
+
+func (a *SalesBotController) createBroadcast(c *gin.Context) {
+	var req struct {
+		Message     string `json:"message"`
+		ScheduledAt int64  `json:"scheduledAt"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	item, err := a.svc.CreateBroadcast(salesbotTenantID(c), req.Message, req.ScheduledAt)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, item, nil)
+}
+
+func (a *SalesBotController) cancelBroadcast(c *gin.Context) {
+	id, ok := parseSalesbotID(c)
+	if !ok {
+		return
+	}
+	item, err := a.svc.CancelBroadcast(salesbotTenantID(c), id)
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, item, nil)
+}
+
+func (a *SalesBotController) getPaymentStatus(c *gin.Context) {
+	status, err := a.svc.GetPaymentStatus(salesbotTenantID(c))
+	if err != nil {
+		handleSalesbotErr(c, err)
+		return
+	}
+	jsonObj(c, status, nil)
+}
+
+func (a *SalesBotController) verifyPaymentWebhook(c *gin.Context) {
+	var req struct {
+		Payload   string `json:"payload"`
+		Signature string `json:"signature"`
+		Secret    string `json:"secret"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	valid := salesbot.VerifyHMACSignature([]byte(req.Payload), req.Signature, req.Secret)
+	jsonObj(c, gin.H{"valid": valid}, nil)
 }

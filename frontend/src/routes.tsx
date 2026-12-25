@@ -24,6 +24,7 @@ const ResellerSignupPage = lazy(() => import('@/pages/checkout/ResellerSignupPag
 const ResellerDepositPage = lazy(() => import('@/pages/checkout/ResellerDepositPage'));
 const CustomerPortalPage = lazy(() => import('@/pages/portal/CustomerPortalPage'));
 const CommercialPage = lazy(() => import('@/pages/commercial/CommercialPage'));
+const SalesBotPage = lazy(() => import('@/pages/salesbot/SalesBotPage'));
 
 function withSuspense(node: React.ReactNode) {
   return <Suspense fallback={null}>{node}</Suspense>;
@@ -67,6 +68,7 @@ export const appRoutes: RouteObject[] = [
       // reseller owns, so both roles may open these pages.
       { path: 'inbounds', element: withSuspense(<InboundsPage />) },
       { path: 'clients', element: withSuspense(<ClientsPage />) },
+      { path: 'salesbot', element: withSuspense(<SalesBotPage />) },
       {
         path: 'groups',
         element: <AdminOnly>{withSuspense(<GroupsPage />)}</AdminOnly>,

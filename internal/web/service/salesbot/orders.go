@@ -76,37 +76,49 @@ func (s *SalesBotService) ListOrders(resellerID int, status string) ([]model.Sal
 	return orders, q.Order("id DESC").Find(&orders).Error
 }
 
-func (s *SalesBotService) ApproveOrder(resellerID int, orderID int, note string) (*model.SalesOrder, error) {
+func approveOrderTx(tx *gorm.DB, resellerID int, orderID int, note string) (*model.SalesOrder, error) {
 	var order model.SalesOrder
+	if err := tx.Where("id = ? AND reseller_id = ?", orderID, resellerID).First(&order).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	updates := map[string]any{"status": OrderStatusApproved}
+	if trimmed := strings.TrimSpace(note); trimmed != "" {
+		updates["note"] = trimmed
+	}
+	res := tx.Model(&model.SalesOrder{}).
+		Where("id = ? AND reseller_id = ? AND status IN ?", orderID, resellerID, []string{OrderStatusPendingPayment, OrderStatusPendingReview}).
+		Updates(updates)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return nil, ErrInvalidTransition
+	}
+	if order.Type == OrderTypeWalletTopup && order.Amount > 0 {
+		if _, _, err := adjustWalletTx(tx, resellerID, order.CustomerID, order.Amount, "wallet top-up approved", order.Id); err != nil {
+			return nil, err
+		}
+	}
+	if order.Type != OrderTypeTrial && order.Amount > 0 {
+		if err := creditReferralBonusIfFirstPaidOrderTx(tx, resellerID, order.CustomerID, order.Id); err != nil {
+			return nil, err
+		}
+	}
+	order.Status = OrderStatusApproved
+	return &order, nil
+}
+
+func (s *SalesBotService) ApproveOrder(resellerID int, orderID int, note string) (*model.SalesOrder, error) {
+	var order *model.SalesOrder
 	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND reseller_id = ?", orderID, resellerID).First(&order).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
-			return err
-		}
-		updates := map[string]any{"status": OrderStatusApproved}
-		if trimmed := strings.TrimSpace(note); trimmed != "" {
-			updates["note"] = trimmed
-		}
-		res := tx.Model(&model.SalesOrder{}).
-			Where("id = ? AND reseller_id = ? AND status IN ?", orderID, resellerID, []string{OrderStatusPendingPayment, OrderStatusPendingReview}).
-			Updates(updates)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			return ErrInvalidTransition
-		}
-		if order.Type == OrderTypeWalletTopup && order.Amount > 0 {
-			if _, _, err := adjustWalletTx(tx, resellerID, order.CustomerID, order.Amount, "wallet top-up approved", order.Id); err != nil {
-				return err
-			}
-		}
-		order.Status = OrderStatusApproved
-		return nil
+		var txErr error
+		order, txErr = approveOrderTx(tx, resellerID, orderID, note)
+		return txErr
 	})
-	return &order, err
+	return order, err
 }
 
 func (s *SalesBotService) RejectOrder(resellerID int, orderID int, note string) (*model.SalesOrder, error) {
@@ -142,7 +154,12 @@ func (s *SalesBotService) ClaimFreeTrial(resellerID int, tgUserID int64, usernam
 		}
 		err := tx.Where("reseller_id = ? AND telegram_user_id = ?", resellerID, tgUserID).First(&cust).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			cust = model.SalesCustomer{ResellerID: resellerID, TelegramUserID: tgUserID, Username: strings.TrimSpace(username)}
+			cust = model.SalesCustomer{
+				ResellerID:     resellerID,
+				TelegramUserID: tgUserID,
+				Username:       strings.TrimSpace(username),
+				ReferralCode:   generateReferralCode(resellerID, tgUserID),
+			}
 			if err := tx.Create(&cust).Error; err != nil {
 				return err
 			}
