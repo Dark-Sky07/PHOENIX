@@ -288,11 +288,9 @@ func FormatISPAlertMessage(alerts []ISPAlert) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("PHOENIX ISP Health Alert
-")
+	b.WriteString("PHOENIX ISP Health Alert\n")
 	for _, a := range alerts {
-		fmt.Fprintf(&b, "- %s (%s): req=%d err=%.1f%% avg=%.0fms
-",
+		fmt.Fprintf(&b, "- %s (%s): req=%d err=%.1f%% avg=%.0fms\n",
 			a.ISP, a.Reason, a.Requests, a.ErrorRatePct, a.AvgLatencyMs)
 	}
 	return strings.TrimSpace(b.String())
