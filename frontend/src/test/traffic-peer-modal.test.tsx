@@ -1,7 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import TrafficPeerModal from '@/pages/nodes/TrafficPeerModal';
 import { HttpUtil, Msg } from '@/utils';
+
+afterEach(async () => {
+  cleanup();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+});
 
 describe('verified traffic peer setup', () => {
   it('requires explicit reconciliation before registering a receiver', async () => {

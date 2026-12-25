@@ -13,7 +13,7 @@ import '@/styles/page-cards.css';
 
 import { setupAxios } from '@/api/axios-init';
 import { isRtlLanguage, readyI18n } from '@/i18n/react';
-import { ThemeProvider } from '@/hooks/useTheme';
+import { ThemeProvider, useTheme } from '@/hooks/useTheme';
 import { QueryProvider } from '@/api/QueryProvider';
 import { registerPwaServiceWorker } from '@/hooks/usePwaInstall';
 import { router } from '@/routes';
@@ -31,8 +31,9 @@ readyI18n().then(() => {
   if (root) {
     function DirectionProvider({ children }: { children: React.ReactNode }) {
       const { i18n } = useTranslation();
+      const { antdThemeConfig } = useTheme();
       const dir = isRtlLanguage(i18n.resolvedLanguage || i18n.language) ? 'rtl' : 'ltr';
-      return <ConfigProvider direction={dir}>{children}</ConfigProvider>;
+      return <ConfigProvider direction={dir} theme={antdThemeConfig}>{children}</ConfigProvider>;
     }
 
     createRoot(root).render(

@@ -171,7 +171,7 @@ function StatusTag({ ok, label }: { ok?: boolean; label?: string }) {
 }
 
 export default function SalesBotPage() {
-  const { antdThemeConfig, isDark } = useTheme();
+  const { antdThemeConfig, isDark, isUltra } = useTheme();
   const [messageApi, contextHolder] = message.useMessage();
   const [loading, setLoading] = useState(false);
 
@@ -470,7 +470,7 @@ export default function SalesBotPage() {
   return (
     <ConfigProvider theme={antdThemeConfig}>
       {contextHolder}
-      <Layout className={`salesbot-page${isDark ? ' dark' : ''}`}>
+      <Layout className={`salesbot-page${isDark ? ' is-dark' : ''}${isUltra ? ' is-ultra' : ''}`}>
         <AppSidebar />
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
