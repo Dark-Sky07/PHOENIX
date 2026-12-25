@@ -81,7 +81,7 @@
 }
 
 .brand-mark-glyph {
-  font-family: 'Inter Variable', system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 24px;
   font-weight: 800;
   line-height: 1;

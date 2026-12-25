@@ -23,22 +23,20 @@ import {
 } from '@ant-design/icons';
 
 import { HttpUtil, LanguageManager } from '@/utils';
-import { antdRule } from '@/utils/zodForm';
 import { setMessageInstance } from '@/utils/messageBus';
 import { pauseAnimationsUntilLeave, useTheme } from '@/hooks/useTheme';
-import { LoginFormSchema, type LoginFormValues } from '@/schemas/login';
+import type { LoginFormValues } from '@/schemas/login';
 import phoenixCrest from '@/assets/phoenix-crest.png';
 import phoenixEmblem from '@/assets/phoenix-emblem.jpg';
 import './LoginPage.css';
 
-const HEADLINE_INTERVAL_MS = 2000;
 
 type LoginForm = LoginFormValues;
 
 const basePath = window.X_UI_BASE_PATH || '';
 
 export default function LoginPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { isDark, isUltra, toggleTheme, toggleUltra, antdThemeConfig } = useTheme();
   const [messageApi, messageContextHolder] = message.useMessage();
 
@@ -50,20 +48,12 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [twoFactorEnable, setTwoFactorEnable] = useState(false);
   const [oidcEnabled, setOidcEnabled] = useState(false);
-  const [headlineIndex, setHeadlineIndex] = useState(0);
   const [lang, setLang] = useState<string>(() => LanguageManager.getLanguage());
 
   const headlineWords = useMemo(
     () => [t('pages.login.hello'), t('pages.login.title')],
     [t],
   );
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setHeadlineIndex((i) => (i + 1) % headlineWords.length);
-    }, HEADLINE_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [headlineWords.length]);
 
   useEffect(() => {
     let cancelled = false;
@@ -134,10 +124,11 @@ export default function LoginPage() {
     [],
   );
 
+  const isRtl = (i18n.resolvedLanguage || i18n.language || '').toLowerCase().startsWith('fa') || (i18n.resolvedLanguage || i18n.language || '').toLowerCase().startsWith('ar');
   const themeIcon = !isDark ? <SunOutlined /> : !isUltra ? <MoonOutlined /> : <MoonFilled />;
 
   return (
-    <ConfigProvider theme={antdThemeConfig}>
+    <ConfigProvider theme={antdThemeConfig} direction={isRtl ? 'rtl' : 'ltr'}>
       {messageContextHolder}
       <Layout className={pageClass}>
         <Layout.Content className="login-content">
@@ -223,7 +214,7 @@ export default function LoginPage() {
                     <span className="brand-accent" aria-hidden="true" />
                   </div>
                   <h2 className="welcome">
-                    <b key={headlineIndex}>{headlineWords[headlineIndex]}</b>
+                    <b>{headlineWords[0]}</b>
                   </h2>
 
                   <Form
@@ -235,11 +226,12 @@ export default function LoginPage() {
                     <Form.Item
                       label={t('username')}
                       name="username"
-                      rules={[antdRule(LoginFormSchema.shape.username, t)]}
+                      rules={[{ required: true, message: isRtl ? 'وارد کردن نام کاربری الزامی است.' : 'Username is required.' }]}
                     >
                       <Input
                         prefix={<UserOutlined />}
                         autoComplete="username"
+                        dir="ltr"
                         size="large"
                         placeholder={t('username')}
                         autoFocus
@@ -249,11 +241,12 @@ export default function LoginPage() {
                     <Form.Item
                       label={t('password')}
                       name="password"
-                      rules={[antdRule(LoginFormSchema.shape.password, t)]}
+                      rules={[{ required: true, message: isRtl ? 'وارد کردن رمز عبور الزامی است.' : 'Password is required.' }]}
                     >
                       <Input.Password
                         prefix={<LockOutlined />}
                         autoComplete="current-password"
+                        dir="ltr"
                         size="large"
                         placeholder={t('password')}
                       />

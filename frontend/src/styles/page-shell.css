@@ -27,7 +27,8 @@ body,
 .groups-page,
 .fleet-page,
 .resellers-page,
-.api-docs-page {
+.api-docs-page,
+.salesbot-page {
   --bg-page: transparent;
   --bg-card: var(--phoenix-surface);
   min-height: 100vh;
@@ -54,6 +55,8 @@ body,
 .groups-page .ant-layout-content,
 .api-docs-page .ant-layout,
 .api-docs-page .ant-layout-content,
+.salesbot-page .ant-layout,
+.salesbot-page .ant-layout-content,
 .index-page .content-shell,
 .clients-page .content-shell,
 .inbounds-page .content-shell,
@@ -64,7 +67,8 @@ body,
 .fleet-page .content-shell,
 .groups-page .content-shell,
 .resellers-page .content-shell,
-.api-docs-page .content-shell {
+.api-docs-page .content-shell,
+.salesbot-page .content-shell {
   background: transparent;
 }
 

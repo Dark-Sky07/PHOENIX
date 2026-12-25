@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v6.5.1-phoenix] - 2026-12-25
+### Fixed
+- **RTL/LTR & AntD Direction:** Automatically sync `document.documentElement.dir` (`rtl` for `fa`/`ar`/`he`/`ur`/`ckb` locales, `ltr` otherwise) with `i18next.language` and pass `direction` to Ant Design's root `ConfigProvider`.
+- **Login UX Polish:** Added clear required-field validation messages for empty username/password, kept credential inputs `dir="ltr"`, stabilized the greeting headline, and eliminated the mid-transition contrast flash during Light/Dark theme toggles.
+- **Sidebar Typography:** Switched `AppSidebar.css` to `var(--font-sans)` so Persian sidebar items render in `Vazirmatn Variable`.
+- **SalesBot & ISP Health Mobile Polish:** Added `.salesbot-page` to `page-shell.css` and `page-cards.css`, added `dir="ltr"` + monospace font to webhook URLs, added `scroll={{ x: 'max-content' }}` to `SalesBotPage` and `ISPHealthCard` tables, and switched `ISPHealthCard` badge colors to `var(--phoenix-error)` / `var(--phoenix-success)`.
+
+
 ## [v6.5.0-phoenix] - 2026-12-25
 ### Added
 - **Renewal, Retention & My Services:** Added deduplicated expiry/traffic warning logs (`SalesNotificationLog`), one-click renewal (`POST /panel/api/salesbot/orders/renew`), extra traffic/day top-ups (`POST /panel/api/salesbot/orders/topup`), and `GET /panel/api/salesbot/my-services`.

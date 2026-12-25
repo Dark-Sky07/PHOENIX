@@ -8,6 +8,7 @@
 .nodes-page .ant-card .ant-card-actions,
 .vps-optimizer-page .ant-card .ant-card-actions,
 .groups-page .ant-card .ant-card-actions,
-.api-docs-page .ant-card .ant-card-actions {
+.api-docs-page .ant-card .ant-card-actions,
+.salesbot-page .ant-card .ant-card-actions {
   background: transparent;
 }

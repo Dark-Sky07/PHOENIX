@@ -20,16 +20,23 @@ if (active !== FALLBACK && !Object.prototype.hasOwnProperty.call(lazyModules, mo
   active = FALLBACK;
 }
 
+const RTL_PREFIXES = ['fa', 'ar', 'he', 'ur', 'ckb'];
+
+export function isRtlLanguage(code?: string): boolean {
+  if (!code) return false;
+  const lower = code.toLowerCase();
+  return RTL_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(`${prefix}-`) || lower.startsWith(`${prefix}_`));
+}
+
 function applyDocumentLanguage(code: string) {
   if (typeof document === 'undefined') return;
-  // Lets the stylesheet pick the right font stack (Vazirmatn-first for
-  // Persian/Arabic) and keeps assistive tech informed. Direction is left
-  // untouched on purpose: the panel's layouts are LTR-only today.
   document.documentElement.setAttribute('lang', code);
+  document.documentElement.setAttribute('dir', isRtlLanguage(code) ? 'rtl' : 'ltr');
 }
 
 export async function readyI18n() {
   applyDocumentLanguage(active);
+  i18next.on('languageChanged', applyDocumentLanguage);
   await i18next.use(initReactI18next).init({
     lng: active,
     fallbackLng: FALLBACK,
