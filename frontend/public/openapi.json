@@ -5846,7 +5846,7 @@
         "tags": [
           "Server"
         ],
-        "summary": "Get privacy-preserving aggregated per-ISP/ASN latency, error rate, and threshold alerts (no individual IPs or PII).",
+        "summary": "Get privacy-preserving aggregated per-ISP/ASN latency, error rate, threshold alerts, and active ISP Health settings (no individual IPs or PII).",
         "operationId": "get_panel_api_server_isp_stats",
         "responses": {
           "200": {
@@ -5869,7 +5869,93 @@
                   "success": true,
                   "obj": {
                     "buckets": [],
-                    "alerts": []
+                    "alerts": [],
+                    "config": {
+                      "enabled": true,
+                      "minSamples": 5,
+                      "maxErrorRatePct": 20,
+                      "maxAvgLatencyMs": 800,
+                      "alertCooldownMin": 30,
+                      "notifyEnabled": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/server/isp-config": {
+      "post": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Persist ISP Health sampling and alert threshold settings into the panel settings store.",
+        "operationId": "post_panel_api_server_isp_config",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "enabled": true,
+                "minSamples": 5,
+                "maxErrorRatePct": 20,
+                "maxAvgLatencyMs": 800,
+                "alertCooldownMin": 30,
+                "notifyEnabled": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/server/isp-stats/reset": {
+      "post": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Clear in-memory ISP Health buckets and alert cooldown state.",
+        "operationId": "post_panel_api_server_isp_stats_reset",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
                   }
                 }
               }
