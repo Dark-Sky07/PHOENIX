@@ -2620,6 +2620,7 @@ export const sections: readonly Section[] = [
     ],
   },
   {
+    id: 'salesbot',
     title: 'Reseller Sales Bot',
     endpoints: [
       {

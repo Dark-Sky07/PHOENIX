@@ -3042,6 +3042,10 @@
     {
       "name": "WebSocket",
       "description": "Real-time status updates via WebSocket. Connect once at <code>ws://<panel>/ws</code> to receive a stream of JSON messages without polling. Requires an authenticated session cookie (Bearer token auth is not supported). Each message has a <code>type</code> field that identifies the payload shape."
+    },
+    {
+      "name": "Reseller Sales Bot",
+      "description": ""
     }
   ],
   "paths": {
@@ -20404,7 +20408,7 @@
           {
             "name": "enabledOnly",
             "in": "query",
-            "required": false,
+            "required": true,
             "description": "Filter to enabled plans only.",
             "schema": {
               "type": "boolean"
@@ -20615,7 +20619,7 @@
           {
             "name": "status",
             "in": "query",
-            "required": false,
+            "required": true,
             "description": "Optional order status filter.",
             "schema": {
               "type": "string"
