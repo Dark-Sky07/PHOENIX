@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v7.2.0-phoenix] - 2026-12-25
+### Fixed
+- **Client Transfer Traffic Preservation (`client_transfer.go`, `ClientTransferModal.tsx`, `clientTransfer.ts`):** Added `ClientTransferTraffic` (`up`, `down`, `lastOnline`, `reset`, `expiryTime`, `total`) to `ClientTransferEntry` so `ExportClients` includes consumed traffic counters from `client_traffics` for every exported client by default, and `ImportClients` restores them automatically after create/update/attach/detach for both newly created and existing clients (with full rollback coverage).
+- **Backward Compatibility & Docs (`endpoints.ts`, `openapi.json`, `client_transfer_traffic_test.go`):** Older transfer JSON files without `traffic` continue to import cleanly without modifying destination traffic counters. Updated the import modal notice, API docs, OpenAPI summary, and added unit tests covering export, new-client restore, existing-client restore, and legacy compatibility. `XRAY_VMESS_AEAD_FORCED=false` remains unchanged.
+
 ## [v7.1.0-phoenix] - 2026-12-25
 ### Added
 - **Live ISP Health Sampling (`web.go`, `isp_monitor.go`):** Added a lightweight, privacy-preserving Gin middleware that measures real HTTP latency and 5xx/error rates and calls `DefaultISPMonitor.RecordSample(...)` using non-PII bucket labels (`X-ISP`, `CF-IPCountry`, or route group), skipping `/isp-stats` itself to prevent feedback skew.

@@ -110,7 +110,7 @@ export default function ClientTransferModal({ open, onOpenChange, onImported }: 
         <Alert
           type="info"
           showIcon
-          title="The file is validated before any client or inbound is changed. Existing traffic usage is not imported."
+          title="The file is validated before any client or inbound is changed. Consumed traffic counters included in the export are restored automatically."
         />
         <Checkbox checked={replaceAttachments} onChange={(event) => setReplaceAttachments(event.target.checked)}>
           Replace existing client-to-inbound attachments not listed in the file
@@ -134,7 +134,7 @@ export default function ClientTransferModal({ open, onOpenChange, onImported }: 
         >
           <p className="ant-upload-drag-icon"><InboxOutlined /></p>
           <p className="ant-upload-text">Click or drag a PHOENIX JSON export here</p>
-          <p className="ant-upload-hint">Only client configuration and authorized inbound attachments are transferred.</p>
+          <p className="ant-upload-hint">Client configuration, authorized inbound attachments, and consumed traffic counters are transferred. Older exports without traffic remain compatible.</p>
         </Dragger>
         {parseError && <Alert type="error" showIcon title={parseError} />}
         {report && (
