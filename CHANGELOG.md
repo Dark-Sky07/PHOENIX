@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v6.5.2-phoenix] - 2026-12-25
+### Fixed
+- **Theme Switching Reliability:** Replaced split `isDark`/`isUltra` state mutations in `useTheme.tsx` with an atomic `ThemeMode` (`light` | `dark` | `ultra`), enforced `data-theme="ultra-dark"` only when `isDark && isUltra`, switched `document.body` and `#message` updates to `classList.toggle`, added cross-tab `storage` event syncing, and added a 600ms safety timeout with `{ once: true }` listeners in `pauseAnimationsUntilLeave`.
+- **Root ConfigProvider Theme:** Hoisted `theme={antdThemeConfig}` into `main.tsx`'s root `ConfigProvider` so portals, messages, and pages without a page-level provider (e.g., `CheckoutPage`) track theme changes consistently.
+- **Theme Call Sites & SalesBot Classes:** Updated `CommandPalette.tsx`, `AppSidebar.tsx`, and `LoginPage.tsx` to use the atomic `setThemeMode`/`cycleTheme` helpers, and aligned `SalesBotPage.tsx` root classes to `is-dark` / `is-ultra`.
+- **Flaky Frontend Test Teardown:** Added `afterEach` `cleanup()` + `act` flush in `traffic-peer-modal.test.tsx` to prevent `ReferenceError: window is not defined` after `jsdom` teardown.
+
 ## [v6.5.1-phoenix] - 2026-12-25
 ### Fixed
 - **RTL/LTR & AntD Direction:** Automatically sync `document.documentElement.dir` (`rtl` for `fa`/`ar`/`he`/`ur`/`ckb` locales, `ltr` otherwise) with `i18next.language` and pass `direction` to Ant Design's root `ConfigProvider`.

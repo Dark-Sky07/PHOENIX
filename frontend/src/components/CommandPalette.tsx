@@ -74,7 +74,7 @@ export default function CommandPalette() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { toggleTheme, isDark } = useTheme();
+  const { setThemeMode, isDark } = useTheme();
   const { isReseller, loading: sessionLoading } = useSession();
   const [open, setOpen] = useState(false);
   // The palette is mounted globally with the panel layout. Inbound shortcuts
@@ -313,7 +313,7 @@ export default function CommandPalette() {
         badge: isDark ? 'Dark' : 'Light',
         keywords: 'theme dark light mode appearance',
         onSelect: () => {
-          toggleTheme();
+          setThemeMode(isDark ? 'light' : 'dark');
           close();
         },
       },
@@ -331,7 +331,7 @@ export default function CommandPalette() {
     ];
 
     return [...pages, ...inboundItems, ...actions];
-  }, [isReseller, t, go, inboundOptions, isDark, toggleTheme, close]);
+  }, [isReseller, t, go, inboundOptions, isDark, setThemeMode, close]);
 
   const clientItems = useMemo<PaletteItem[]>(() => {
     return clientHits.map((c, idx) => ({

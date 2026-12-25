@@ -30,20 +30,28 @@ function readBool(key: string, fallback: boolean): boolean {
   return raw === 'true';
 }
 
+export type ThemeMode = 'light' | 'dark' | 'ultra';
+
 function applyDom(isDark: boolean, isUltra: boolean) {
-  document.body.setAttribute('class', isDark ? 'dark' : 'light');
-  if (isUltra) {
+  const effectiveUltra = isDark && isUltra;
+  document.body.classList.toggle('dark', isDark);
+  document.body.classList.toggle('light', !isDark);
+  if (effectiveUltra) {
     document.documentElement.setAttribute('data-theme', 'ultra-dark');
   } else {
     document.documentElement.removeAttribute('data-theme');
   }
   const msg = document.getElementById('message');
-  if (msg) msg.className = isDark ? 'dark' : 'light';
+  if (msg) {
+    msg.classList.toggle('dark', isDark);
+    msg.classList.toggle('light', !isDark);
+  }
 }
 
 // module load so the document is in the right theme before React mounts.
 const initialDark = readBool(STORAGE_DARK, true);
-const initialUltra = readBool(STORAGE_ULTRA, false);
+const initialUltra = initialDark && readBool(STORAGE_ULTRA, false);
+const initialMode: ThemeMode = !initialDark ? 'light' : initialUltra ? 'ultra' : 'dark';
 applyDom(initialDark, initialUltra);
 
 // ---------------------------------------------------------------------------
@@ -326,22 +334,36 @@ export function buildAntdThemeConfig(isDark: boolean, isUltra: boolean, brandPri
   };
 }
 
+let pauseTimer: number | undefined;
+
 export function pauseAnimationsUntilLeave(elementId: string): void {
   document.documentElement.setAttribute('data-theme-animations', 'off');
+  if (pauseTimer !== undefined) {
+    window.clearTimeout(pauseTimer);
+  }
   const el = document.getElementById(elementId);
-  if (!el) return;
   const restore = () => {
     document.documentElement.removeAttribute('data-theme-animations');
-    el.removeEventListener('mouseleave', restore);
-    el.removeEventListener('touchend', restore);
+    if (pauseTimer !== undefined) {
+      window.clearTimeout(pauseTimer);
+      pauseTimer = undefined;
+    }
+    el?.removeEventListener('mouseleave', restore);
+    el?.removeEventListener('touchend', restore);
   };
-  el.addEventListener('mouseleave', restore);
-  el.addEventListener('touchend', restore);
+  pauseTimer = window.setTimeout(restore, 600);
+  if (el) {
+    el.addEventListener('mouseleave', restore, { once: true });
+    el.addEventListener('touchend', restore, { once: true });
+  }
 }
 
 interface ThemeContextValue {
+  mode: ThemeMode;
   isDark: boolean;
   isUltra: boolean;
+  setThemeMode: (mode: ThemeMode) => void;
+  cycleTheme: () => void;
   toggleTheme: () => void;
   toggleUltra: () => void;
   antdThemeConfig: ThemeConfig;
@@ -350,10 +372,12 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [isDark, setIsDark] = useState<boolean>(initialDark);
-  const [isUltra, setIsUltra] = useState<boolean>(initialUltra);
+  const [mode, setMode] = useState<ThemeMode>(initialMode);
   const [brandTheme, setBrandTheme] = useState('default');
   const [brandColor, setBrandColor] = useState('');
+
+  const isDark = mode !== 'light';
+  const isUltra = mode === 'ultra';
 
   useEffect(() => {
     const onBrandingChange = (event: Event) => {
@@ -368,20 +392,42 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_DARK && event.key !== STORAGE_ULTRA) return;
+      const nextDark = readBool(STORAGE_DARK, true);
+      const nextUltra = nextDark && readBool(STORAGE_ULTRA, false);
+      setMode(!nextDark ? 'light' : nextUltra ? 'ultra' : 'dark');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
     applyDom(isDark, isUltra);
     localStorage.setItem(STORAGE_DARK, String(isDark));
     localStorage.setItem(STORAGE_ULTRA, String(isUltra));
   }, [isDark, isUltra]);
 
-  const toggleTheme = useCallback(() => setIsDark((v) => !v), []);
-  const toggleUltra = useCallback(() => setIsUltra((v) => !v), []);
+  const setThemeMode = useCallback((next: ThemeMode) => setMode(next), []);
+  const cycleTheme = useCallback(
+    () => setMode((curr) => (curr === 'light' ? 'dark' : curr === 'dark' ? 'ultra' : 'light')),
+    [],
+  );
+  const toggleTheme = useCallback(
+    () => setMode((curr) => (curr === 'light' ? 'dark' : 'light')),
+    [],
+  );
+  const toggleUltra = useCallback(
+    () => setMode((curr) => (curr === 'ultra' ? 'dark' : 'ultra')),
+    [],
+  );
 
   const brandPrimary = brandColor || BRAND_ACCENTS[brandTheme];
   const antdThemeConfig = useMemo(() => buildAntdThemeConfig(isDark, isUltra, brandPrimary), [isDark, isUltra, brandPrimary]);
 
   const value = useMemo<ThemeContextValue>(
-    () => ({ isDark, isUltra, toggleTheme, toggleUltra, antdThemeConfig }),
-    [isDark, isUltra, toggleTheme, toggleUltra, antdThemeConfig],
+    () => ({ mode, isDark, isUltra, setThemeMode, cycleTheme, toggleTheme, toggleUltra, antdThemeConfig }),
+    [mode, isDark, isUltra, setThemeMode, cycleTheme, toggleTheme, toggleUltra, antdThemeConfig],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

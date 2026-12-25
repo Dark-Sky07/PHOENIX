@@ -208,7 +208,7 @@ function LanguageSwitcher({ isDark }: { isDark: boolean }) {
 
 export default function AppSidebar() {
   const { t } = useTranslation();
-  const { isDark, isUltra, toggleTheme, toggleUltra } = useTheme();
+  const { isDark, isUltra, cycleTheme: cycleThemeMode } = useTheme();
   const navigate = useNavigate();
   const { pathname, hash } = useLocation();
   const { allSetting } = useAllSettings();
@@ -378,16 +378,8 @@ export default function AppSidebar() {
 
   const cycleTheme = useCallback((id: string) => {
     pauseAnimationsUntilLeave(id);
-    if (!isDark) {
-      toggleTheme();
-      if (isUltra) toggleUltra();
-    } else if (!isUltra) {
-      toggleUltra();
-    } else {
-      toggleUltra();
-      toggleTheme();
-    }
-  }, [isDark, isUltra, toggleTheme, toggleUltra]);
+    cycleThemeMode();
+  }, [cycleThemeMode]);
 
   const collapseLabel = collapsed ? t('menu.expand', 'Expand sidebar') : t('menu.collapse', 'Collapse sidebar');
 
