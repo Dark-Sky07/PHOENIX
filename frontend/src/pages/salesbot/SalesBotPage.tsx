@@ -348,12 +348,12 @@ export default function SalesBotPage() {
   };
 
   const statItems: StatItem[] = [
-    { key: 'orders', label: t('salesbot.stats.totalOrders'), value: stats?.totalOrders ?? 0 },
-    { key: 'approved', label: t('salesbot.stats.approvedOrders'), value: stats?.approvedOrders ?? 0, tone: 'success' },
+    { key: 'orders', label: t('salesbot.stats.totalOrders'), value: (stats?.totalOrders ?? 0).toLocaleString() },
+    { key: 'approved', label: t('salesbot.stats.approvedOrders'), value: (stats?.approvedOrders ?? 0).toLocaleString(), tone: 'success' },
     { key: 'revenue', label: t('salesbot.stats.revenue'), value: (stats?.approvedRevenue ?? 0).toLocaleString() },
     { key: 'daily', label: t('salesbot.stats.dailyRevenue'), value: (report?.dailyRevenue ?? 0).toLocaleString(), tone: 'primary' },
-    { key: 'customers', label: t('salesbot.stats.customers'), value: stats?.activeCustomers ?? 0 },
-    { key: 'trials', label: t('salesbot.stats.trials'), value: stats?.trialCount ?? 0 },
+    { key: 'customers', label: t('salesbot.stats.customers'), value: (stats?.activeCustomers ?? 0).toLocaleString() },
+    { key: 'trials', label: t('salesbot.stats.trials'), value: (stats?.trialCount ?? 0).toLocaleString() },
   ];
 
   const planCols: TableColumnsType<SalesPlan> = [
@@ -541,7 +541,7 @@ export default function SalesBotPage() {
                                 label={<Space><span>{t('salesbot.connection.botToken')}</span><StatusTag ok={config?.botTokenSet} /></Space>}
                                 extra={t('salesbot.connection.botTokenExtra')}
                               >
-                                <Input.Password dir="ltr" placeholder={t('salesbot.connection.botTokenPlaceholder')} />
+                                <Input.Password className="phoenix-ltr" dir="ltr" placeholder={t('salesbot.connection.botTokenPlaceholder')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>

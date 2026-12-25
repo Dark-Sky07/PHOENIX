@@ -99,29 +99,32 @@ function TrafficArc({ up, down, total }: { up?: number; down?: number; total?: n
   const used = Math.max(0, (up || 0) + (down || 0));
   const limit = Math.max(0, total || 0);
   const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
-  const r = 20;
+  const r = 46;
   const c = 2 * Math.PI * r;
   const dashOffset = c * (1 - (limit > 0 ? ratio : 0));
   const strokeColor = limit > 0 && ratio >= 0.9 ? 'var(--phoenix-error)' : limit > 0 && ratio >= 0.7 ? 'var(--phoenix-warning)' : 'var(--phoenix-primary)';
   return (
     <div className="client-arc-wrap" dir="ltr">
-      <svg className="client-arc-svg" viewBox="0 0 50 50" width="50" height="50" aria-hidden="true">
-        <circle className="client-arc-track" cx="25" cy="25" r={r} fill="none" strokeWidth="4" />
+      <svg className="client-arc-svg" viewBox="0 0 116 116" width="116" height="116" aria-hidden="true">
+        <circle className="client-arc-track" cx="58" cy="58" r={r} fill="none" strokeWidth="8.5" />
         <circle
           className="client-arc-fill"
-          cx="25"
-          cy="25"
+          cx="58"
+          cy="58"
           r={r}
           fill="none"
           stroke={strokeColor}
-          strokeWidth="4"
+          strokeWidth="8.5"
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={dashOffset}
-          transform="rotate(-90 25 25)"
+          transform="rotate(-90 58 58)"
         />
       </svg>
-      <span className="client-arc-pct phoenix-tabular-mono">{limit > 0 ? `${Math.round(ratio * 100)}%` : '∞'}</span>
+      <div className="client-arc-center">
+        <span className="client-arc-used phoenix-tabular-mono">{SizeFormatter.sizeFormat(used)}</span>
+        <span className="client-arc-total phoenix-tabular-mono">{limit > 0 ? SizeFormatter.sizeFormat(limit) : '∞'}</span>
+      </div>
     </div>
   );
 }
@@ -1122,6 +1125,32 @@ export default function ClientsPage() {
                           )}
                         </div>
                       <div className="phoenix-table-body clients-filters">
+                      <div className="clients-quick-pills" role="group" aria-label={t('filter')}>
+                        {[
+                          { key: 'all', dot: 'dot-orange', label: t('all', 'All') },
+                          { key: 'active', dot: 'dot-green', label: t('active', 'Active') },
+                          { key: 'expiring', dot: 'dot-orange', label: t('depletingSoon', 'Expiring') },
+                          { key: 'depleted', dot: 'dot-red', label: t('depleted', 'Depleted') },
+                          { key: 'disabled', dot: 'dot-gray', label: t('disabled', 'Disabled') },
+                        ].map((pill) => {
+                          const isAll = pill.key === 'all';
+                          const selected = isAll ? filters.buckets.length === 0 : filters.buckets.includes(pill.key);
+                          return (
+                            <button
+                              key={pill.key}
+                              type="button"
+                              className={`clients-pill${selected ? ' is-active' : ''}`}
+                              onClick={() => setFilters({
+                                ...filters,
+                                buckets: isAll ? [] : selected ? filters.buckets.filter((b) => b !== pill.key) : [pill.key],
+                              })}
+                            >
+                              <span className={`dot ${pill.dot}`} />
+                              <span>{pill.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                       <div className={isMobile ? 'filter-bar mobile' : 'filter-bar'}>
                         <Input
                           value={searchKey}
@@ -1332,8 +1361,6 @@ export default function ClientsPage() {
                               const firstProtocol = firstInboundId !== undefined ? inboundsById[firstInboundId]?.protocol : undefined;
                               const protocolKey = firstProtocol ? String(firstProtocol).toLowerCase() : '';
                               const initial = (row.email || '?').trim().slice(0, 1).toUpperCase();
-                              const usedBytes = Math.max(0, (row.traffic?.up || 0) + (row.traffic?.down || 0));
-                              const totalBytes = Math.max(0, row.totalGB || 0);
                               return (
                                 <div key={row.email} className={`client-card${selectedRowKeys.includes(row.email) ? ' is-selected' : ''}${row.enable ? '' : ' is-disabled'}`}>
                                   <div className="card-head">
@@ -1369,19 +1396,15 @@ export default function ClientsPage() {
 
                                   <div className="client-card-metrics">
                                     <TrafficArc up={row.traffic?.up} down={row.traffic?.down} total={row.totalGB} />
-                                    <div className="client-card-meta">
-                                      <div className="client-card-usage phoenix-tabular-mono" dir="ltr">
-                                        {SizeFormatter.sizeFormat(usedBytes)} / {totalBytes > 0 ? SizeFormatter.sizeFormat(totalBytes) : '∞'}
-                                      </div>
-                                      <div className="client-card-expiry">
-                                        <Tag color={expiryColor(row)} className="status-tag">
-                                          <ClockCircleOutlined /> {expiryLabel(row)}{expiryRelative(row) ? ` · ${expiryRelative(row)}` : ''}
-                                        </Tag>
-                                      </div>
-                                    </div>
                                   </div>
 
                                   <div className="client-card-footer" onClick={(e) => e.stopPropagation()}>
+                                    <div className="client-card-expiry">
+                                      <Tag color={expiryColor(row)} className="status-tag">
+                                        <ClockCircleOutlined /> {expiryLabel(row)}{expiryRelative(row) ? ` · ${expiryRelative(row)}` : ''}
+                                      </Tag>
+                                    </div>
+                                    <div className="client-card-footer-spacer" />
                                     <Tooltip title={t('pages.clients.qrCode')}>
                                       <Button size="small" type="text" icon={<QrcodeOutlined />} onClick={() => onShowQr(row)} />
                                     </Tooltip>
@@ -1391,7 +1414,6 @@ export default function ClientsPage() {
                                     <Tooltip title={t('pages.clients.clientInfo')}>
                                       <Button size="small" type="text" icon={<InfoCircleOutlined />} onClick={() => onShowInfo(row)} />
                                     </Tooltip>
-                                    <div className="client-card-footer-spacer" />
                                     <Dropdown
                                         trigger={['click']}
                                         placement="bottomRight"

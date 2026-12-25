@@ -364,7 +364,8 @@
       "amneziawgLogs": "فعالیت AmneziaWG",
       "accountingSafetyPolling": "جمع‌آوری ترافیک در حال انجام است",
       "accountingSafetyPollingDescription": "یک دریافت اخیر از Xray در حال ثبت و ذخیره‌سازی است. این عملیات توسط نشانگر پایدار محافظت می‌شود و تا وقتی از بازه جمع‌آوری فراتر نرود نیازی به تطبیق ندارد.",
-      "heroPulse": "تله‌متری زنده"
+      "heroPulse": "تله‌متری زنده",
+      "heroThroughput": "توان عملیاتی پهنای باند"
     },
     "inbounds": {
       "title": "ورودی‌ها",

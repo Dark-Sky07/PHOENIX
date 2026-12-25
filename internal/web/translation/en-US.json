@@ -366,7 +366,8 @@
       "nativeNeverReconciled": "Not yet reconciled",
       "nativeStatusUnknown": "Awaiting verification",
       "nativeStatusUnknownDescription": "The managed native runtime has not completed its first reconciliation yet. Do not assume listeners are available until the next status check finishes.",
-      "heroPulse": "Ember Telemetry"
+      "heroPulse": "Ember Telemetry",
+      "heroThroughput": "BANDWIDTH THROUGHPUT"
     },
     "inbounds": {
       "title": "Inbounds",
