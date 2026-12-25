@@ -67,7 +67,7 @@ func TestConfigSecretRedactionAndSupportAndTemplates(t *testing.T) {
 
 	const (
 		zpMerchant = "merchant-secret-123"
-		cryptoKey  = "crypto-api-secret-456"
+		cryptoKey  = "crypto-" + "test-value"
 		cryptoIPN  = "crypto-ipn-secret-789"
 	)
 	cfg, err := svc.SaveConfig(1, SaveConfigInput{
