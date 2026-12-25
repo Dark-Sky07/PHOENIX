@@ -61,6 +61,7 @@ type SalesStats struct {
 // SaveConfigInput holds writable tenant bot configuration fields.
 type SaveConfigInput struct {
 	Enabled                bool   `json:"enabled"`
+	BotLanguage            string `json:"botLanguage"`
 	BotToken               string `json:"botToken"`
 	AdminChatID            int64  `json:"adminChatId"`
 	SupportUsername        string `json:"supportUsername"`
@@ -104,6 +105,14 @@ type SalesBotService struct {
 	KeyOverride string
 }
 
+// NormalizeBotLanguage returns "en" for English locales and "fa" otherwise (default).
+func NormalizeBotLanguage(lang string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "en") {
+		return "en"
+	}
+	return "fa"
+}
+
 func hydrateConfigFlags(cfg *model.ResellerBotConfig) {
 	if cfg == nil {
 		return
@@ -113,6 +122,7 @@ func hydrateConfigFlags(cfg *model.ResellerBotConfig) {
 	cfg.ZarinpalMerchantIDSet = cfg.ZarinpalMerchantIDEnc != ""
 	cfg.CryptoAPIKeySet = cfg.CryptoAPIKeyEnc != ""
 	cfg.CryptoIPNSecretSet = cfg.CryptoIPNSecretEnc != ""
+	cfg.BotLanguage = NormalizeBotLanguage(cfg.BotLanguage)
 }
 
 func (s *SalesBotService) GetConfig(resellerID int) (*model.ResellerBotConfig, error) {
@@ -121,6 +131,7 @@ func (s *SalesBotService) GetConfig(resellerID int) (*model.ResellerBotConfig, e
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return &model.ResellerBotConfig{
 			ResellerID:         resellerID,
+			BotLanguage:        "fa",
 			TrialTrafficGB:     1,
 			TrialDurationHours: 24,
 			TrialDeviceLimit:   1,
@@ -149,6 +160,11 @@ func (s *SalesBotService) SaveConfig(resellerID int, in SaveConfigInput) (*model
 	isNew := errors.Is(err, gorm.ErrRecordNotFound)
 	cfg.ResellerID = resellerID
 	cfg.Enabled = in.Enabled
+	if strings.TrimSpace(in.BotLanguage) != "" {
+		cfg.BotLanguage = NormalizeBotLanguage(in.BotLanguage)
+	} else if cfg.BotLanguage == "" {
+		cfg.BotLanguage = "fa"
+	}
 	cfg.AdminChatID = in.AdminChatID
 	cfg.SupportUsername = strings.TrimSpace(in.SupportUsername)
 	cfg.WelcomeMessage = strings.TrimSpace(in.WelcomeMessage)
