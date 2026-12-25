@@ -573,10 +573,10 @@ export default function InboundsPage() {
       tone: 'accent',
       label: t('pages.inbounds.totalDownUp'),
       value: (
-        <span className="inbounds-updown">
-          <ArrowUpOutlined /> {SizeFormatter.sizeFormat(totals.up)}
-          <span className="phoenix-sep"> / </span>
-          <ArrowDownOutlined /> {SizeFormatter.sizeFormat(totals.down)}
+        <span className="inbounds-updown phoenix-ltr" dir="ltr">
+          <span className="inbounds-updown-item"><ArrowUpOutlined /> {SizeFormatter.sizeFormat(totals.up)}</span>
+          <span className="phoenix-sep">/</span>
+          <span className="inbounds-updown-item"><ArrowDownOutlined /> {SizeFormatter.sizeFormat(totals.down)}</span>
         </span>
       ),
     },
@@ -585,7 +585,7 @@ export default function InboundsPage() {
       icon: <PieChartOutlined />,
       tone: 'primary',
       label: t('pages.inbounds.totalUsage'),
-      value: SizeFormatter.sizeFormat(totals.up + totals.down),
+      value: <span className="phoenix-ltr" dir="ltr">{SizeFormatter.sizeFormat(totals.up + totals.down)}</span>,
     },
     {
       key: 'count',

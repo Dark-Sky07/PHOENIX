@@ -20,6 +20,7 @@
   flex-direction: column;
   height: 100%;
   padding-bottom: 4px;
+  overflow: hidden;
 }
 
 /* brand ------------------------------------------------------------------ */
@@ -28,12 +29,17 @@
   display: flex;
   align-items: center;
   padding: 18px 18px 14px;
+  overflow: hidden;
   user-select: none;
 }
 
 .sider-brand-collapsed {
   justify-content: center;
   padding: 18px 0 14px;
+}
+
+.sider-brand-collapsed .brand-block {
+  gap: 0;
 }
 
 .brand-block {
@@ -110,6 +116,8 @@
   flex-direction: column;
   min-width: 0;
   line-height: 1.1;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .brand-text {
@@ -133,6 +141,10 @@
 
 .brand-block.is-compact .brand-copy {
   display: none;
+  opacity: 0;
+  visibility: hidden;
+  width: 0;
+  overflow: hidden;
 }
 
 .sidebar-language-option {
@@ -148,7 +160,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   min-height: 0;
-  padding: 4px 0 8px;
+  padding: 6px 0 14px;
   background: transparent !important;
   border-inline-end: none !important;
 }
@@ -167,10 +179,12 @@
 }
 
 .sider-nav.ant-menu-inline-collapsed .ant-menu-item-group-title {
-  height: 10px;
+  height: 1px;
+  line-height: 0;
   padding: 0;
-  margin: 4px 16px;
+  margin: 8px 16px;
   overflow: hidden;
+  font-size: 0;
   color: transparent;
   border-top: 1px solid var(--phoenix-border);
 }

@@ -703,7 +703,7 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.actions'),
       key: 'actions',
-      width: 232,
+      width: 196,
       render: (_v, record) => (
         <Space size={4}>
           <Tooltip title={t('pages.clients.qrCode')}>
@@ -730,7 +730,7 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.enabled'),
       key: 'enable',
-      width: 80,
+      width: 64,
       render: (_v, record) => (
         <Switch
           checked={!!record.enable}
@@ -743,7 +743,7 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.online'),
       key: 'online',
-      width: 90,
+      width: 88,
       render: (_v, record) => {
         const bucket = clientBucket(record);
         const lastOnline = record.traffic?.lastOnline ?? 0;
@@ -768,7 +768,7 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.client'),
       key: 'email',
-      width: 220,
+      width: 175,
       render: (_v, record) => {
         const owner = ownerOf(record.email, record.inboundIds);
         return (
@@ -793,7 +793,7 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.group'),
       key: 'group',
-      width: 130,
+      width: 104,
       hidden: allGroups.length === 0,
       render: (_v, record) => {
         if (!record.group) return <span className="phoenix-muted">—</span>;
@@ -801,6 +801,7 @@ export default function ClientsPage() {
         return (
           <Tag
             color="geekblue"
+            className="client-group-tag"
             style={{ margin: 0, cursor: 'pointer', opacity: isActive ? 0.6 : 1 }}
             onClick={(e) => {
               e.stopPropagation();
@@ -817,7 +818,7 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.attachedInbounds'),
       key: 'inboundIds',
-      width: 170,
+      width: 130,
       render: (_v, record) => {
         const ids = record.inboundIds || [];
         if (ids.length === 0) return <span className="phoenix-muted">—</span>;
@@ -861,7 +862,7 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.traffic'),
       key: 'traffic',
-      width: 300,
+      width: 225,
       render: (_v, record) => (
         <ClientTrafficCell
           up={record.traffic?.up}
@@ -875,16 +876,16 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.remaining'),
       key: 'remaining',
-      width: 130,
-      render: (_v, record) => <Tag color={remainingColor(record)}>{remainingLabel(record)}</Tag>,
+      width: 92,
+      render: (_v, record) => <Tag color={remainingColor(record)} className="phoenix-ltr" dir="ltr" style={{ whiteSpace: 'nowrap' }}>{remainingLabel(record)}</Tag>,
     },
     {
       title: t('pages.clients.duration'),
       key: 'expiryTime',
-      width: 130,
+      width: 92,
       render: (_v, record) => (
         <Tooltip title={expiryLabel(record)}>
-          <Tag color={expiryColor(record)}>{record.expiryTime ? expiryRelative(record) : '∞'}</Tag>
+          <Tag color={expiryColor(record)} className="phoenix-ltr" dir="ltr" style={{ whiteSpace: 'nowrap' }}>{record.expiryTime ? expiryRelative(record) : '∞'}</Tag>
         </Tooltip>
       ),
     },
@@ -1220,7 +1221,7 @@ export default function ClientsPage() {
                           pagination={tablePagination}
                           rowClassName={(r) => (r.enable ? '' : 'client-row-disabled')}
                           size="middle"
-                          scroll={{ x: 1200 }}
+                          scroll={{ x: 'max-content' }}
                           onChange={onTableChange}
                           locale={{
                             emptyText: (

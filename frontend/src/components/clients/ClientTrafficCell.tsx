@@ -38,14 +38,14 @@ export default function ClientTrafficCell({
       <tbody>
         <tr>
           <td>↑</td>
-          <td>{SizeFormatter.sizeFormat(up)}</td>
+          <td dir="ltr" className="phoenix-ltr">{SizeFormatter.sizeFormat(up)}</td>
           <td>↓</td>
-          <td>{SizeFormatter.sizeFormat(down)}</td>
+          <td dir="ltr" className="phoenix-ltr">{SizeFormatter.sizeFormat(down)}</td>
         </tr>
         {!display.isUnlimited && (
           <tr>
             <td colSpan={2}>{t('remained')}</td>
-            <td colSpan={2}>{SizeFormatter.sizeFormat(display.remaining)}</td>
+            <td colSpan={2} dir="ltr" className="phoenix-ltr">{SizeFormatter.sizeFormat(display.remaining)}</td>
           </tr>
         )}
       </tbody>

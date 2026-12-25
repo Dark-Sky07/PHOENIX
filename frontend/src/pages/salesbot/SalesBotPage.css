@@ -1,0 +1,74 @@
+.salesbot-card > .ant-card-body {
+  padding: 16px 20px 20px;
+}
+
+.salesbot-tabs > .ant-tabs-nav {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+
+.salesbot-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.salesbot-tabs > .ant-tabs-nav .ant-tabs-nav-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+.salesbot-tabs > .ant-tabs-nav .ant-tabs-tab {
+  margin: 0 !important;
+  padding: 10px 12px;
+  white-space: nowrap;
+}
+
+html[dir='rtl'] .salesbot-tabs > .ant-tabs-nav .ant-tabs-ink-bar {
+  transition: width 0.14s ease, right 0.14s ease, left 0.14s ease, transform 0.14s ease;
+}
+
+.salesbot-webhook-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 16px;
+}
+
+.salesbot-webhook-input.ant-input-group-wrapper,
+.salesbot-webhook-input {
+  width: 100%;
+  max-width: 100%;
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: var(--font-mono);
+}
+
+.salesbot-webhook-input .ant-input {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+@media (max-width: 768px) {
+  .salesbot-card > .ant-card-body {
+    padding: 12px 12px 16px;
+  }
+
+  .salesbot-tabs > .ant-tabs-nav {
+    margin-bottom: 14px;
+  }
+
+  .salesbot-tabs > .ant-tabs-nav .ant-tabs-tab {
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+
+  .salesbot-webhook-input .ant-input {
+    font-size: 12px;
+  }
+}

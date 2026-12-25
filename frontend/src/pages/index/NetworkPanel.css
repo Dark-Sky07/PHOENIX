@@ -50,14 +50,15 @@
 }
 
 .net-speed-value {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 800;
+  line-height: 1.15;
   letter-spacing: -0.03em;
   color: var(--phoenix-text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .net-speed-value small {
@@ -113,13 +114,15 @@
 }
 
 .net-stat-value {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
+  line-height: 1.25;
   color: var(--phoenix-text);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .network-history-btn {
@@ -128,16 +131,18 @@
   border-radius: 10px;
 }
 
+@media (max-width: 1360px) {
+  .net-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 768px) {
   .network-panel .ant-card-body {
     padding: 14px 14px 12px;
   }
 
-  .net-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .net-speed-value {
-    font-size: 17px;
+    font-size: 16px;
   }
 }

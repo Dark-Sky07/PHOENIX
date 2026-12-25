@@ -386,8 +386,8 @@ export default function IndexPage() {
   const cpuDetails = (
     <>
       <div><b>{t('pages.index.logicalProcessors')}:</b> {status.logicalPro}</div>
-      <div><b>{t('pages.index.frequency')}:</b> {CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz)}</div>
-      <div><b>Load:</b> {status.loads.join(' / ')}</div>
+      <div><b>{t('pages.index.frequency')}:</b> <span className="phoenix-ltr" dir="ltr">{CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz)}</span></div>
+      <div><b>Load:</b> <span className="phoenix-ltr" dir="ltr">{status.loads.join(' / ')}</span></div>
     </>
   );
 
@@ -529,7 +529,7 @@ export default function IndexPage() {
                       icon={<ThunderboltOutlined />}
                       percent={status.cpu.percent}
                       value={CPUFormatter.cpuCoreFormat(status.cpuCores)}
-                      caption={`${t('pages.index.frequency')}: ${CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz)}`}
+                      caption={<>{t('pages.index.frequency')}: <span className="phoenix-ltr" dir="ltr">{CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz)}</span></> }
                       details={cpuDetails}
                       size={isMobile ? 'compact' : 'default'}
                     />
@@ -538,7 +538,7 @@ export default function IndexPage() {
                       icon={<DatabaseOutlined />}
                       percent={status.mem.percent}
                       value={SizeFormatter.sizeFormat(status.mem.current)}
-                      caption={`/ ${SizeFormatter.sizeFormat(status.mem.total)}`}
+                      caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.mem.total)}</span>}
                       size={isMobile ? 'compact' : 'default'}
                     />
                     <ResourceTile
@@ -546,7 +546,7 @@ export default function IndexPage() {
                       icon={<SwapOutlined />}
                       percent={status.swap.percent}
                       value={SizeFormatter.sizeFormat(status.swap.current)}
-                      caption={`/ ${SizeFormatter.sizeFormat(status.swap.total)}`}
+                      caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.swap.total)}</span>}
                       size={isMobile ? 'compact' : 'default'}
                     />
                     <ResourceTile
@@ -554,7 +554,7 @@ export default function IndexPage() {
                       icon={<HddOutlined />}
                       percent={status.disk.percent}
                       value={SizeFormatter.sizeFormat(status.disk.current)}
-                      caption={`/ ${SizeFormatter.sizeFormat(status.disk.total)}`}
+                      caption={<span className="phoenix-ltr" dir="ltr">/ {SizeFormatter.sizeFormat(status.disk.total)}</span>}
                       size={isMobile ? 'compact' : 'default'}
                     />
                   </section>}
@@ -598,7 +598,7 @@ export default function IndexPage() {
 
                     <Card className="info-card" title={<span className="phoenix-eyebrow">{t('pages.index.panelProcess', 'Panel process')}</span>}>
                       <div className="info-grid">
-                        <InfoTile icon={<DatabaseOutlined />} label={t('pages.index.memory')} value={SizeFormatter.sizeFormat(status.appStats.mem)} />
+                        <InfoTile icon={<DatabaseOutlined />} label={t('pages.index.memory')} value={<span className="phoenix-ltr" dir="ltr">{SizeFormatter.sizeFormat(status.appStats.mem)}</span>} />
                         <InfoTile icon={<ForkOutlined />} label={t('pages.index.threads')} value={status.appStats.threads} />
                       </div>
                     </Card>
@@ -621,8 +621,8 @@ export default function IndexPage() {
                       )}
                     >
                       <div className={`info-grid ${showIp ? 'ip-visible' : 'ip-hidden'}`}>
-                        <InfoTile icon={<GlobalOutlined />} label="IPv4" value={<span className="ip-value">{status.publicIP.ipv4 || '—'}</span>} />
-                        <InfoTile icon={<GlobalOutlined />} label="IPv6" value={<span className="ip-value">{status.publicIP.ipv6 || '—'}</span>} />
+                        <InfoTile icon={<GlobalOutlined />} label="IPv4" value={<span className="ip-value phoenix-ltr" dir="ltr">{status.publicIP.ipv4 || '—'}</span>} />
+                        <InfoTile icon={<GlobalOutlined />} label="IPv6" value={<span className="ip-value phoenix-ltr" dir="ltr">{status.publicIP.ipv6 || '—'}</span>} />
                       </div>
                     </Card>
 
@@ -638,11 +638,11 @@ export default function IndexPage() {
                         <InfoTile
                           icon={<CloudDownloadOutlined />}
                           label={panelUpdateInfo.updateAvailable ? t('update') : t('pages.index.upToDate')}
-                          value={panelUpdateInfo.updateAvailable ? `v${panelUpdateInfo.latestVersion}` : `v${displayVersion}`}
+                          value={<span className="phoenix-ltr" dir="ltr">{panelUpdateInfo.updateAvailable ? `v${panelUpdateInfo.latestVersion}` : `v${displayVersion}`}</span>}
                           onClick={openPanelVersion}
                           className={panelUpdateInfo.updateAvailable ? 'is-update' : ''}
                         />
-                        <InfoTile icon={<GithubOutlined />} label="GitHub" value="Dark-Sky07" onClick={openGithub} />
+                        <InfoTile icon={<GithubOutlined />} label="GitHub" value={<span className="phoenix-ltr" dir="ltr">Dark-Sky07</span>} onClick={openGithub} />
                       </div>
                     </Card>
                   </section>}

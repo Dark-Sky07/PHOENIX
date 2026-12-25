@@ -10,6 +10,7 @@ import {
   CloudServerOutlined,
   ClusterOutlined,
   CodeOutlined,
+  CreditCardOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   GithubOutlined,
@@ -22,6 +23,7 @@ import {
   MessageOutlined,
   MoonFilled,
   MoonOutlined,
+  RobotOutlined,
   SafetyOutlined,
   SearchOutlined,
   SettingOutlined,
@@ -64,7 +66,8 @@ type IconName =
   | 'optimizer'
   | 'fleet'
   | 'profile'
-  | 'commercial';
+  | 'commercial'
+  | 'salesbot';
 
 const iconByName: Record<IconName, ComponentType> = {
   dashboard: DashboardOutlined,
@@ -81,7 +84,8 @@ const iconByName: Record<IconName, ComponentType> = {
   optimizer: ThunderboltOutlined,
   fleet: CloudServerOutlined,
   profile: IdcardOutlined,
-  commercial: ShopOutlined,
+  commercial: CreditCardOutlined,
+  salesbot: RobotOutlined,
 };
 
 type NavTab = { key: string; icon: IconName; title: string; group?: 'overview' | 'manage' | 'system' };
@@ -249,7 +253,7 @@ export default function AppSidebar() {
         { key: '/reseller/renewals', icon: 'team', title: t('resellers.renewalCenter') },
         { key: '/inbounds', icon: 'inbound', title: t('menu.inbounds') },
         { key: '/clients', icon: 'team', title: t('menu.clients') },
-        { key: '/salesbot', icon: 'commercial', title: t('menu.salesBot', 'Sales Bot') },
+        { key: '/salesbot', icon: 'salesbot', title: t('menu.salesBot', 'Sales Bot') },
         { key: '/reseller/profile', icon: 'profile', title: t('menu.profile') },
         { key: LOGOUT_KEY, icon: 'logout', title: t('logout') },
       ];
@@ -260,8 +264,8 @@ export default function AppSidebar() {
       { key: '/clients', icon: 'team', title: t('menu.clients'), group: 'manage' },
       { key: '/groups', icon: 'groups', title: t('menu.groups'), group: 'manage' },
       { key: '/resellers', icon: 'reseller', title: t('menu.resellers'), group: 'manage' },
-      { key: '/commercial', icon: 'commercial', title: t('Commercial', 'Commercial'), group: 'manage' },
-      { key: '/salesbot', icon: 'commercial', title: t('menu.salesBot', 'Sales Bot'), group: 'manage' },
+      { key: '/commercial', icon: 'commercial', title: t('menu.commercial', 'Commercial'), group: 'manage' },
+      { key: '/salesbot', icon: 'salesbot', title: t('menu.salesBot', 'Sales Bot'), group: 'manage' },
       { key: '/resellers/reconciliation', icon: 'tool', title: t('resellers.reconciliationTitle', 'Traffic reconciliation'), group: 'manage' },
       { key: '/nodes', icon: 'cluster', title: t('menu.nodes'), group: 'manage' },
       { key: '/fleet', icon: 'fleet', title: t('menu.fleet', 'Fleet'), group: 'manage' },

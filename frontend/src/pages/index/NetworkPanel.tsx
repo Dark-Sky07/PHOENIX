@@ -30,7 +30,7 @@ function Speed({ icon, label, value, color }: { icon: React.ReactNode; label: st
       <span className="net-speed-icon">{icon}</span>
       <div className="net-speed-copy">
         <span className="net-speed-label">{label}</span>
-        <span className="net-speed-value">
+        <span className="net-speed-value phoenix-ltr" dir="ltr">
           {SizeFormatter.sizeFormat(value)}
           <small>/s</small>
         </span>
@@ -45,7 +45,7 @@ function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; va
       <span className="net-stat-icon">{icon}</span>
       <div className="net-stat-copy">
         <span className="net-stat-label">{label}</span>
-        <span className="net-stat-value">{value}</span>
+        <span className="net-stat-value phoenix-ltr" dir="ltr">{value}</span>
       </div>
     </div>
   );

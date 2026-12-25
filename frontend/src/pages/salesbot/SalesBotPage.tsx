@@ -39,6 +39,7 @@ import AppSidebar from '@/layouts/AppSidebar';
 import { PageHeader, StatStrip, type StatItem } from '@/components/ui';
 import { useTheme } from '@/hooks/useTheme';
 import { HttpUtil } from '@/utils';
+import './SalesBotPage.css';
 
 interface BotConfig {
   resellerId: number;
@@ -465,6 +466,15 @@ export default function SalesBotPage() {
     { title: t('salesbot.tables.reason'), dataIndex: 'reason', key: 'reason' },
   ];
 
+  const emptyLocale = {
+    emptyText: (
+      <div className="phoenix-empty">
+        <RobotOutlined />
+        <div>{t('salesbot.tables.empty')}</div>
+      </div>
+    ),
+  };
+
   const saveBtn = (
     <Button type="primary" htmlType="submit" icon={<SaveOutlined />} style={{ marginTop: 8 }}>
       {t('salesbot.saveBtn')}
@@ -484,11 +494,13 @@ export default function SalesBotPage() {
               subtitle={t('salesbot.subtitle')}
               actions={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchAll()}>{t('salesbot.refresh')}</Button>}
             />
-            <StatStrip items={statItems} />
-            <Card style={{ marginTop: 16 }}>
+            <StatStrip items={statItems} className="salesbot-stats" />
+            <Card className="salesbot-card" style={{ marginTop: 16 }}>
               <Form form={configForm} layout="vertical" onFinish={(v) => void handleSaveConfig(v)}>
                 <Tabs
-                  tabBarGutter={16}
+                  className="salesbot-tabs"
+                  type="line"
+                  tabBarGutter={8}
                   items={[
                     {
                       key: 'connection',
@@ -553,7 +565,7 @@ export default function SalesBotPage() {
                             </Col>
                             <Col xs={24} md={8}>
                               <Form.Item name="supportUsername" label={t('salesbot.connection.supportUsername')} extra={t('salesbot.connection.supportUsernameExtra')}>
-                                <Input dir="ltr" placeholder="@support" />
+                                <Input dir="ltr" className="phoenix-ltr" placeholder="@support" />
                               </Form.Item>
                             </Col>
                           </Row>
@@ -593,8 +605,16 @@ export default function SalesBotPage() {
                               </Form.Item>
                             </Col>
                             <Col xs={24}>
-                              <Typography.Text type="secondary">{t('salesbot.payments.zarinpalWebhook')}</Typography.Text>
-                              <Input readOnly dir="ltr" value={zarinpalWebhook} style={{ maxWidth: 520, fontFamily: 'var(--font-mono)' }} addonAfter={<CopyOutlined onClick={() => copyText(zarinpalWebhook)} />} />
+                              <div className="salesbot-webhook-field">
+                                <Typography.Text type="secondary">{t('salesbot.payments.zarinpalWebhook')}</Typography.Text>
+                                <Input
+                                  readOnly
+                                  dir="ltr"
+                                  className="salesbot-webhook-input phoenix-ltr"
+                                  value={zarinpalWebhook}
+                                  addonAfter={<CopyOutlined onClick={() => copyText(zarinpalWebhook)} />}
+                                />
+                              </div>
                             </Col>
                           </Row>
 
@@ -634,8 +654,16 @@ export default function SalesBotPage() {
                               </Form.Item>
                             </Col>
                             <Col xs={24}>
-                              <Typography.Text type="secondary">{t('salesbot.payments.cryptoWebhook')}</Typography.Text>
-                              <Input readOnly dir="ltr" value={cryptoWebhook} style={{ maxWidth: 520, fontFamily: 'var(--font-mono)' }} addonAfter={<CopyOutlined onClick={() => copyText(cryptoWebhook)} />} />
+                              <div className="salesbot-webhook-field">
+                                <Typography.Text type="secondary">{t('salesbot.payments.cryptoWebhook')}</Typography.Text>
+                                <Input
+                                  readOnly
+                                  dir="ltr"
+                                  className="salesbot-webhook-input phoenix-ltr"
+                                  value={cryptoWebhook}
+                                  addonAfter={<CopyOutlined onClick={() => copyText(cryptoWebhook)} />}
+                                />
+                              </div>
                             </Col>
                           </Row>
 
@@ -643,7 +671,7 @@ export default function SalesBotPage() {
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
                               <Form.Item name="cardNumber" label={t('salesbot.payments.cardNumber')} extra={t('salesbot.payments.cardNumberExtra')}>
-                                <Input dir="ltr" placeholder="6037-9971-...." />
+                                <Input dir="ltr" className="phoenix-ltr" placeholder="6037-9971-...." />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
@@ -725,7 +753,7 @@ export default function SalesBotPage() {
                             </Col>
                             <Col xs={24} md={8}>
                               <Form.Item name="forceJoinChannel" label={t('salesbot.templates.forceJoinChannel')} extra={t('salesbot.templates.forceJoinChannelExtra')}>
-                                <Input dir="ltr" placeholder="@my_channel" />
+                                <Input dir="ltr" className="phoenix-ltr" placeholder="@my_channel" />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
@@ -764,7 +792,7 @@ export default function SalesBotPage() {
                       children: (
                         <>
                           <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setPlanModalOpen(true)}>{t('salesbot.actions.newPlan')}</Button>
-                          <Table rowKey="id" columns={planCols} dataSource={plans} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={planCols} dataSource={plans} locale={emptyLocale} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
@@ -774,19 +802,19 @@ export default function SalesBotPage() {
                       children: (
                         <>
                           <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setDiscountModalOpen(true)}>{t('salesbot.actions.newDiscount')}</Button>
-                          <Table rowKey="id" columns={discountCols} dataSource={discounts} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={discountCols} dataSource={discounts} locale={emptyLocale} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
                     {
                       key: 'orders',
                       label: t('salesbot.tabs.orders', { count: orders.length }),
-                      children: <Table rowKey="id" columns={orderCols} dataSource={orders} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
+                      children: <Table rowKey="id" columns={orderCols} dataSource={orders} locale={emptyLocale} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
                     },
                     {
                       key: 'customers',
                       label: t('salesbot.tabs.customers', { count: customers.length }),
-                      children: <Table rowKey="id" columns={customerCols} dataSource={customers} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
+                      children: <Table rowKey="id" columns={customerCols} dataSource={customers} locale={emptyLocale} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
                     },
                     {
                       key: 'broadcasts',
@@ -794,7 +822,7 @@ export default function SalesBotPage() {
                       children: (
                         <>
                           <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setBroadcastModalOpen(true)}>{t('salesbot.actions.newBroadcast')}</Button>
-                          <Table rowKey="id" columns={broadcastCols} dataSource={broadcasts} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={broadcastCols} dataSource={broadcasts} locale={emptyLocale} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
@@ -814,9 +842,9 @@ export default function SalesBotPage() {
                             })}
                           </Typography.Paragraph>
                           <Divider titlePlacement="start">{t('salesbot.reports.ticketsDivider')}</Divider>
-                          <Table rowKey="id" columns={ticketCols} dataSource={tickets} scroll={{ x: 'max-content' }} pagination={{ pageSize: 5 }} />
+                          <Table rowKey="id" columns={ticketCols} dataSource={tickets} locale={emptyLocale} scroll={{ x: 'max-content' }} pagination={{ pageSize: 5 }} />
                           <Divider titlePlacement="start">{t('salesbot.reports.ledgerDivider')}</Divider>
-                          <Table rowKey="id" columns={ledgerCols} dataSource={ledger} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
+                          <Table rowKey="id" columns={ledgerCols} dataSource={ledger} locale={emptyLocale} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },

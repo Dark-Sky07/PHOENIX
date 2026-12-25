@@ -232,7 +232,15 @@
 
 @media (max-width: 1400px) {
   .dash-info {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .dash-info > .info-card {
+    grid-column: span 2;
+  }
+
+  .dash-info > .info-card:nth-child(n + 4) {
+    grid-column: span 3;
   }
 }
 
@@ -267,6 +275,11 @@
   .dash-info {
     grid-template-columns: 1fr;
     gap: 10px;
+  }
+
+  .dash-info > .info-card,
+  .dash-info > .info-card:nth-child(n + 4) {
+    grid-column: span 1;
   }
 }
 

@@ -123,7 +123,9 @@
     "groupManage": "مدیریت",
     "groupSystem": "سیستم",
     "collapse": "جمع‌کردن منو",
-    "expand": "بازکردن منو"
+    "expand": "بازکردن منو",
+    "commercial": "بخش تجاری",
+    "salesBot": "ربات فروش"
   },
   "pages": {
     "login": {
@@ -358,7 +360,10 @@
       "nativeLastReconciled": "آخرین تلاش برای تطبیق: {time}",
       "nativeNeverReconciled": "هنوز تطبیق نشده است",
       "nativeStatusUnknown": "در انتظار بررسی",
-      "nativeStatusUnknownDescription": "runtime native مدیریت‌شده هنوز نخستین تطبیق خود را کامل نکرده است. تا پایان بررسی وضعیت بعدی، در دسترس بودن listenerها را فرض نکنید."
+      "nativeStatusUnknownDescription": "runtime native مدیریت‌شده هنوز نخستین تطبیق خود را کامل نکرده است. تا پایان بررسی وضعیت بعدی، در دسترس بودن listenerها را فرض نکنید.",
+      "amneziawgLogs": "فعالیت AmneziaWG",
+      "accountingSafetyPolling": "جمع‌آوری ترافیک در حال انجام است",
+      "accountingSafetyPollingDescription": "یک دریافت اخیر از Xray در حال ثبت و ذخیره‌سازی است. این عملیات توسط نشانگر پایدار محافظت می‌شود و تا وقتی از بازه جمع‌آوری فراتر نرود نیازی به تطبیق ندارد."
     },
     "inbounds": {
       "title": "ورودی‌ها",
@@ -2766,7 +2771,7 @@
     "healthy": "سالم"
   },
   "salesbot": {
-    "eyebrow": "RESELLER SALES BOT",
+    "eyebrow": "ربات فروش نمایندگی",
     "title": "مدیریت ربات فروش",
     "subtitle": "تنظیم ساده ربات تلگرام و بله، روش‌های پرداخت، هشدار تمدید، پیام‌ها، سفارش‌ها و گزارش مالی — همه گزینه‌ها به صورت اختیاری و امن ذخیره می‌شوند.",
     "refresh": "بروزرسانی",
@@ -2956,11 +2961,12 @@
       "adminReply": "پاسخ مدیر",
       "delta": "تغییر مبلغ",
       "balanceAfter": "موجودی بعد",
-      "reason": "توضیح"
+      "reason": "توضیح",
+      "empty": "داده‌ای ثبت نشده است"
     },
     "reports": {
       "financialDivider": "گزارش مالی",
-      "summary": "فروش ۲۴ ساعت اخیر: {dailyRevenue} ({dailyOrders} سفارش) · فروش ۳۰ روز اخیر: {monthlyRevenue} ({monthlyOrders} سفارش) · کل فروش تاییدشده: {totalRevenue}",
+      "summary": "فروش 24 ساعت اخیر: {dailyRevenue} ({dailyOrders} سفارش) · فروش 30 روز اخیر: {monthlyRevenue} ({monthlyOrders} سفارش) · کل فروش تاییدشده: {totalRevenue}",
       "ticketsDivider": "تیکت‌های پشتیبانی",
       "ledgerDivider": "تاریخچه کیف پول (۲۰ تراکنش اخیر)"
     },

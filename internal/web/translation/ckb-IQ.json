@@ -123,7 +123,9 @@
     "groupManage": "Manage",
     "groupSystem": "System",
     "collapse": "داخستنی لایەن",
-    "expand": "کردنەوەی لایەن"
+    "expand": "کردنەوەی لایەن",
+    "commercial": "بازرگانی",
+    "salesBot": "ڕۆبۆتی فرۆشتن"
   },
   "pages": {
     "login": {
@@ -145,8 +147,8 @@
       "accountingSafetyTitle": "Accounting safety",
       "accountingSafetyHealthy": "Accounting protection active",
       "accountingSafetyHealthyDescription": "No database barriers, local evidence, pending traffic captures, or remote nodes are blocking protected operations.",
-      "accountingSafetyPolling": "Accounting poll in progress",
-      "accountingSafetyPollingDescription": "A recent Xray poll is being captured and persisted. It remains protected by its durable marker and needs no reconciliation unless it persists beyond the collection window.",
+      "accountingSafetyPolling": "کۆکردنەوەی ژمێریاری بەردەوامە",
+      "accountingSafetyPollingDescription": "وەرگرتنێکی نوێی Xray خەریکە تۆمار و پاشەکەوت دەکرێت. بە نیشانەیەکی جێگیر پارێزراوە و تا لە ماوەی کۆکردنەوە تێنەپەڕێت پێویستی بە هاوتاکردن نییە.",
       "accountingSafetyReview": "Accounting review required",
       "accountingSafetyReviewDescription": "Traffic totals may be incomplete. Protected changes stay fail-closed until captured evidence and remote-node usage have been reviewed.",
       "accountingSafetyUnavailable": "Accounting status unavailable",
@@ -298,7 +300,7 @@
       "geodataEmpty": "No files configured. Reference files in routing rules as ext:geosite_custom.dat:category.",
       "dontRefresh": "Installation is in progress, please do not refresh this page",
       "logs": "Logs",
-      "amneziawgLogs": "AmneziaWG activity",
+      "amneziawgLogs": "چالاکی AmneziaWG",
       "config": "Config",
       "backup": "Backup",
       "backupTitle": "Backup & Restore",
@@ -2883,7 +2885,7 @@
     "healthy": "تەندروست"
   },
   "salesbot": {
-    "eyebrow": "RESELLER SALES BOT",
+    "eyebrow": "ڕۆبۆتی فرۆشتنی فرۆشیار",
     "title": "بەڕێوەبردنی ڕۆبۆتی فرۆشتن",
     "subtitle": "ڕێکخستنی ئاسانی ڕۆبۆتی تەلەگرام و بەلە، شێوازەکانی پارەدان، ئاگادارکردنەوەی نوێکردنەوە، نامەکان، داواکارییەکان و ڕاپۆرتی دارایی — هەموو بژاردەکان بە شێوەیەکی پارێزراو پاشەکەوت دەکرێن.",
     "refresh": "نوێکردنەوە",
@@ -3073,11 +3075,12 @@
       "adminReply": "وەڵامی بەڕێوەبەر",
       "delta": "گۆڕانی بڕ",
       "balanceAfter": "باڵانسی دواتر",
-      "reason": "ڕوونکردنەوە"
+      "reason": "ڕوونکردنەوە",
+      "empty": "هێشتا هیچ زانیارییەک نییە"
     },
     "reports": {
       "financialDivider": "ڕاپۆرتی دارایی",
-      "summary": "فرۆشی ٢٤ کاتژمێر: {dailyRevenue} ({dailyOrders} داواکاری) · فرۆشی ٣٠ ڕۆژ: {monthlyRevenue} ({monthlyOrders} داواکاری) · کۆی پەسەندکراو: {totalRevenue}",
+      "summary": "فرۆشی 24 کاتژمێر: {dailyRevenue} ({dailyOrders} داواکاری) · فرۆشی 30 ڕۆژ: {monthlyRevenue} ({monthlyOrders} داواکاری) · کۆی پەسەندکراو: {totalRevenue}",
       "ticketsDivider": "تیکتەکانی پشتگیری",
       "ledgerDivider": "مێژووی جزدان (٢٠ مامەڵەی دوایی)"
     },

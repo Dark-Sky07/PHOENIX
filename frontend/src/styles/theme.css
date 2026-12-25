@@ -151,6 +151,14 @@ html[data-theme-animations='off'] body::before {
   transition: none;
 }
 
+html[data-theme-switching='true'],
+html[data-theme-switching='true'] *,
+html[data-theme-switching='true'] *::before,
+html[data-theme-switching='true'] *::after {
+  transition: none !important;
+  animation-duration: 0s !important;
+}
+
 code,
 kbd,
 pre,
@@ -199,6 +207,34 @@ samp,
 
 *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+body.dark * {
+  scrollbar-color: color-mix(in srgb, var(--phoenix-text) 28%, transparent) transparent;
+}
+
+body.dark *::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--phoenix-text) 26%, transparent);
+  background-clip: padding-box;
+}
+
+body.dark *::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--phoenix-text) 42%, transparent);
+  background-clip: padding-box;
+}
+
+html[data-theme='ultra-dark'] body.dark * {
+  scrollbar-color: color-mix(in srgb, var(--phoenix-text) 32%, transparent) transparent;
+}
+
+html[data-theme='ultra-dark'] body.dark *::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--phoenix-text) 30%, transparent);
+  background-clip: padding-box;
+}
+
+html[data-theme='ultra-dark'] body.dark *::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--phoenix-text) 46%, transparent);
+  background-clip: padding-box;
 }
 
 a:focus-visible,

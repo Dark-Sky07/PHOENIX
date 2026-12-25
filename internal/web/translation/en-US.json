@@ -123,7 +123,9 @@
     "groupManage": "Manage",
     "groupSystem": "System",
     "collapse": "Collapse sidebar",
-    "expand": "Expand sidebar"
+    "expand": "Expand sidebar",
+    "commercial": "Commercial",
+    "salesBot": "Sales Bot"
   },
   "pages": {
     "login": {
@@ -3073,7 +3075,8 @@
       "adminReply": "Admin Reply",
       "delta": "Amount Change",
       "balanceAfter": "Balance After",
-      "reason": "Description"
+      "reason": "Description",
+      "empty": "No data yet"
     },
     "reports": {
       "financialDivider": "Financial Report",

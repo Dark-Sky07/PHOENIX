@@ -10,9 +10,10 @@
 
 .service-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px 16px;
   padding: 14px 14px;
   border-radius: var(--phoenix-radius-sm);
   transition: background-color 0.18s ease;
@@ -30,6 +31,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -96,7 +98,9 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .service-action.ant-btn {
