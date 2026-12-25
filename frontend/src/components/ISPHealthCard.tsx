@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Card, Empty, Space, Table, Tag, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -33,6 +34,7 @@ interface ISPStatsPayload {
  * Displays latency, error rate, and alert badges with no individual user IPs or PII.
  */
 export default function ISPHealthCard() {
+  const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [buckets, setBuckets] = useState<ISPSnapshotRow[]>([]);
   const [alerts, setAlerts] = useState<ISPAlertRow[]>([]);
@@ -61,7 +63,7 @@ export default function ISPHealthCard() {
 
   const columns: TableColumnsType<ISPSnapshotRow> = [
     {
-      title: 'ISP / ASN',
+      title: t('ispHealth.colIsp'),
       dataIndex: 'isp',
       key: 'isp',
       render: (isp: string) => {
@@ -69,26 +71,26 @@ export default function ISPHealthCard() {
         return (
           <Space>
             <Typography.Text strong>{isp}</Typography.Text>
-            {alert ? <Tag color="red">{alert.reason}</Tag> : <Tag color="green">Healthy</Tag>}
+            {alert ? <Tag color="red">{alert.reason}</Tag> : <Tag color="green">{t('ispHealth.healthy')}</Tag>}
           </Space>
         );
       },
     },
-    { title: 'Requests', dataIndex: 'requests', key: 'requests' },
+    { title: t('ispHealth.colRequests'), dataIndex: 'requests', key: 'requests' },
     {
-      title: 'Error Rate',
+      title: t('ispHealth.colErrorRate'),
       dataIndex: 'errorRatePct',
       key: 'errorRatePct',
       render: (v: number) => `${v.toFixed(1)}%`,
     },
     {
-      title: 'Avg Latency',
+      title: t('ispHealth.colAvgLatency'),
       dataIndex: 'avgLatencyMs',
       key: 'avgLatencyMs',
       render: (v: number) => `${v.toFixed(0)} ms`,
     },
     {
-      title: 'Max Latency',
+      title: t('ispHealth.colMaxLatency'),
       dataIndex: 'maxLatencyMs',
       key: 'maxLatencyMs',
       render: (v: number) => `${v} ms`,
@@ -101,7 +103,7 @@ export default function ISPHealthCard() {
       style={{ marginTop: 16 }}
       title={
         <Space>
-          <span>ISP Health Monitor</span>
+          <span>{t('ispHealth.title')}</span>
           <Badge
             count={alerts.length}
             showZero={false}
@@ -111,12 +113,12 @@ export default function ISPHealthCard() {
       }
       extra={
         <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchStats()}>
-          Refresh
+          {t('ispHealth.refresh')}
         </Button>
       }
     >
       {buckets.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No aggregated ISP samples yet (no PII stored)" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('ispHealth.empty')} />
       ) : (
         <Table rowKey="isp" size="small" scroll={{ x: 'max-content' }} columns={columns} dataSource={buckets} pagination={{ pageSize: 5 }} />
       )}

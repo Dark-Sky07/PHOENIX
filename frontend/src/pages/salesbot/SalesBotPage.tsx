@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Alert,
   Button,
@@ -42,6 +43,7 @@ import { HttpUtil } from '@/utils';
 interface BotConfig {
   resellerId: number;
   enabled: boolean;
+  botLanguage?: 'fa' | 'en';
   botTokenSet: boolean;
   adminChatId: number;
   supportUsername: string;
@@ -166,11 +168,13 @@ interface WalletTx {
 }
 
 function StatusTag({ ok, label }: { ok?: boolean; label?: string }) {
+  const { t } = useTranslation();
   if (label) return <Tag color="gold">{label}</Tag>;
-  return ok ? <Tag color="green">آماده</Tag> : <Tag color="default">تنظیم نشده</Tag>;
+  return ok ? <Tag color="green">{t('salesbot.status.ready')}</Tag> : <Tag color="default">{t('salesbot.status.notSet')}</Tag>;
 }
 
 export default function SalesBotPage() {
+  const { t } = useTranslation();
   const { antdThemeConfig, isDark, isUltra } = useTheme();
   const [messageApi, contextHolder] = message.useMessage();
   const [loading, setLoading] = useState(false);
@@ -203,7 +207,7 @@ export default function SalesBotPage() {
 
   const copyText = (text: string) => {
     void navigator.clipboard?.writeText(text);
-    messageApi.success('لینک کپی شد');
+    messageApi.success(t('salesbot.toasts.linkCopied'));
   };
 
   const fetchAll = useCallback(async () => {
@@ -223,7 +227,7 @@ export default function SalesBotPage() {
       ]);
       if (cfgRes.success && cfgRes.obj) {
         setConfig(cfgRes.obj);
-        configForm.setFieldsValue(cfgRes.obj);
+        configForm.setFieldsValue({ botLanguage: 'fa', ...cfgRes.obj });
       }
       if (planRes.success && Array.isArray(planRes.obj)) setPlans(planRes.obj);
       if (discRes.success && Array.isArray(discRes.obj)) setDiscounts(discRes.obj);
@@ -255,9 +259,9 @@ export default function SalesBotPage() {
         cryptoApiKey: '',
         cryptoIpnSecret: '',
       });
-      messageApi.success('تنظیمات با موفقیت ذخیره شد');
+      messageApi.success(t('salesbot.toasts.configSaved'));
     } else {
-      messageApi.error(res.msg || 'ذخیره تنظیمات ناموفق بود');
+      messageApi.error(res.msg || t('salesbot.toasts.configSaveFailed'));
     }
   };
 
@@ -266,17 +270,17 @@ export default function SalesBotPage() {
     if (res.success) {
       setPlanModalOpen(false);
       planForm.resetFields();
-      messageApi.success('پلن ایجاد شد');
+      messageApi.success(t('salesbot.toasts.planCreated'));
       void fetchAll();
     } else {
-      messageApi.error(res.msg || 'خطا در ایجاد پلن');
+      messageApi.error(res.msg || t('salesbot.toasts.planCreateFailed'));
     }
   };
 
   const handleDeletePlan = async (id: number) => {
     const res = await HttpUtil.post(`/panel/api/salesbot/plans/${id}/del`, {}, { silent: true });
     if (res.success) {
-      messageApi.success('پلن حذف شد');
+      messageApi.success(t('salesbot.toasts.planDeleted'));
       void fetchAll();
     }
   };
@@ -286,17 +290,17 @@ export default function SalesBotPage() {
     if (res.success) {
       setDiscountModalOpen(false);
       discountForm.resetFields();
-      messageApi.success('کد تخفیف ایجاد شد');
+      messageApi.success(t('salesbot.toasts.discountCreated'));
       void fetchAll();
     } else {
-      messageApi.error(res.msg || 'خطا در ایجاد کد تخفیف');
+      messageApi.error(res.msg || t('salesbot.toasts.discountCreateFailed'));
     }
   };
 
   const handleDeleteDiscount = async (id: number) => {
     const res = await HttpUtil.post(`/panel/api/salesbot/discounts/${id}/del`, {}, { silent: true });
     if (res.success) {
-      messageApi.success('کد تخفیف حذف شد');
+      messageApi.success(t('salesbot.toasts.discountDeleted'));
       void fetchAll();
     }
   };
@@ -304,10 +308,10 @@ export default function SalesBotPage() {
   const handleOrderAction = async (id: number, action: 'approve' | 'reject') => {
     const res = await HttpUtil.post(`/panel/api/salesbot/orders/${id}/${action}`, {}, { silent: true });
     if (res.success) {
-      messageApi.success(action === 'approve' ? 'سفارش تایید شد' : 'سفارش رد شد');
+      messageApi.success(action === 'approve' ? t('salesbot.toasts.orderApproved') : t('salesbot.toasts.orderRejected'));
       void fetchAll();
     } else {
-      messageApi.error(res.msg || 'خطا در تغییر وضعیت سفارش');
+      messageApi.error(res.msg || t('salesbot.toasts.orderActionFailed'));
     }
   };
 
@@ -316,7 +320,7 @@ export default function SalesBotPage() {
     if (res.success) {
       setBroadcastModalOpen(false);
       broadcastForm.resetFields();
-      messageApi.success('پیام همگانی ثبت شد');
+      messageApi.success(t('salesbot.toasts.broadcastCreated'));
       void fetchAll();
     }
   };
@@ -324,7 +328,7 @@ export default function SalesBotPage() {
   const handleCancelBroadcast = async (id: number) => {
     const res = await HttpUtil.post(`/panel/api/salesbot/broadcasts/${id}/cancel`, {}, { silent: true });
     if (res.success) {
-      messageApi.success('پیام همگانی لغو شد');
+      messageApi.success(t('salesbot.toasts.broadcastCancelled'));
       void fetchAll();
     }
   };
@@ -335,39 +339,39 @@ export default function SalesBotPage() {
     if (res.success) {
       setReplyTicketId(0);
       replyForm.resetFields();
-      messageApi.success('پاسخ تیکت ارسال شد');
+      messageApi.success(t('salesbot.toasts.ticketReplied'));
       void fetchAll();
     } else {
-      messageApi.error(res.msg || 'خطا در ارسال پاسخ');
+      messageApi.error(res.msg || t('salesbot.toasts.ticketReplyFailed'));
     }
   };
 
   const statItems: StatItem[] = [
-    { key: 'orders', label: 'کل سفارش‌ها', value: stats?.totalOrders ?? 0 },
-    { key: 'approved', label: 'تایید شده', value: stats?.approvedOrders ?? 0, tone: 'success' },
-    { key: 'revenue', label: 'درآمد کل', value: (stats?.approvedRevenue ?? 0).toLocaleString() },
-    { key: 'daily', label: 'فروش ۲۴ ساعت', value: (report?.dailyRevenue ?? 0).toLocaleString(), tone: 'primary' },
-    { key: 'customers', label: 'مشتریان', value: stats?.activeCustomers ?? 0 },
-    { key: 'trials', label: 'تست رایگان', value: stats?.trialCount ?? 0 },
+    { key: 'orders', label: t('salesbot.stats.totalOrders'), value: stats?.totalOrders ?? 0 },
+    { key: 'approved', label: t('salesbot.stats.approvedOrders'), value: stats?.approvedOrders ?? 0, tone: 'success' },
+    { key: 'revenue', label: t('salesbot.stats.revenue'), value: (stats?.approvedRevenue ?? 0).toLocaleString() },
+    { key: 'daily', label: t('salesbot.stats.dailyRevenue'), value: (report?.dailyRevenue ?? 0).toLocaleString(), tone: 'primary' },
+    { key: 'customers', label: t('salesbot.stats.customers'), value: stats?.activeCustomers ?? 0 },
+    { key: 'trials', label: t('salesbot.stats.trials'), value: stats?.trialCount ?? 0 },
   ];
 
   const planCols: TableColumnsType<SalesPlan> = [
-    { title: 'نام پلن', dataIndex: 'name', key: 'name' },
-    { title: 'قیمت', dataIndex: 'price', key: 'price', render: (v: number) => v.toLocaleString() },
-    { title: 'مدت (روز)', dataIndex: 'durationDays', key: 'durationDays' },
-    { title: 'حجم (GB)', dataIndex: 'trafficGb', key: 'trafficGb' },
-    { title: 'کاربر همزمان', dataIndex: 'deviceLimit', key: 'deviceLimit' },
+    { title: t('salesbot.tables.planName'), dataIndex: 'name', key: 'name' },
+    { title: t('salesbot.tables.price'), dataIndex: 'price', key: 'price', render: (v: number) => v.toLocaleString() },
+    { title: t('salesbot.tables.durationDays'), dataIndex: 'durationDays', key: 'durationDays' },
+    { title: t('salesbot.tables.trafficGb'), dataIndex: 'trafficGb', key: 'trafficGb' },
+    { title: t('salesbot.tables.deviceLimit'), dataIndex: 'deviceLimit', key: 'deviceLimit' },
     {
-      title: 'وضعیت',
+      title: t('salesbot.tables.status'),
       dataIndex: 'enabled',
       key: 'enabled',
-      render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? 'فعال' : 'غیرفعال'}</Tag>,
+      render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? t('salesbot.status.active') : t('salesbot.status.inactive')}</Tag>,
     },
     {
-      title: 'عملیات',
+      title: t('salesbot.tables.actions'),
       key: 'actions',
       render: (_: unknown, row: SalesPlan) => (
-        <Popconfirm title="این پلن حذف شود؟" onConfirm={() => void handleDeletePlan(row.id)}>
+        <Popconfirm title={t('salesbot.confirm.deletePlan')} onConfirm={() => void handleDeletePlan(row.id)}>
           <Button size="small" danger icon={<DeleteOutlined />} />
         </Popconfirm>
       ),
@@ -375,16 +379,16 @@ export default function SalesBotPage() {
   ];
 
   const discountCols: TableColumnsType<DiscountCode> = [
-    { title: 'کد', dataIndex: 'code', key: 'code' },
-    { title: 'نوع', dataIndex: 'discountType', key: 'discountType', render: (v: string) => (v === 'percent' ? 'درصدی' : 'مبلغ ثابت') },
-    { title: 'مقدار', dataIndex: 'value', key: 'value' },
-    { title: 'استفاده', key: 'uses', render: (_: unknown, row: DiscountCode) => `${row.usedCount}${row.maxUses > 0 ? ` / ${row.maxUses}` : ''}` },
-    { title: 'وضعیت', dataIndex: 'enabled', key: 'enabled', render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? 'فعال' : 'غیرفعال'}</Tag> },
+    { title: t('salesbot.tables.code'), dataIndex: 'code', key: 'code' },
+    { title: t('salesbot.tables.type'), dataIndex: 'discountType', key: 'discountType', render: (v: string) => (v === 'percent' ? t('salesbot.tables.percent') : t('salesbot.tables.fixed')) },
+    { title: t('salesbot.tables.value'), dataIndex: 'value', key: 'value' },
+    { title: t('salesbot.tables.uses'), key: 'uses', render: (_: unknown, row: DiscountCode) => `${row.usedCount}${row.maxUses > 0 ? ` / ${row.maxUses}` : ''}` },
+    { title: t('salesbot.tables.status'), dataIndex: 'enabled', key: 'enabled', render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? t('salesbot.status.active') : t('salesbot.status.inactive')}</Tag> },
     {
-      title: 'عملیات',
+      title: t('salesbot.tables.actions'),
       key: 'actions',
       render: (_: unknown, row: DiscountCode) => (
-        <Popconfirm title="این کد تخفیف حذف شود؟" onConfirm={() => void handleDeleteDiscount(row.id)}>
+        <Popconfirm title={t('salesbot.confirm.deleteDiscount')} onConfirm={() => void handleDeleteDiscount(row.id)}>
           <Button size="small" danger icon={<DeleteOutlined />} />
         </Popconfirm>
       ),
@@ -392,78 +396,78 @@ export default function SalesBotPage() {
   ];
 
   const orderCols: TableColumnsType<SalesOrder> = [
-    { title: 'شناسه', dataIndex: 'id', key: 'id' },
-    { title: 'مشتری', dataIndex: 'customerId', key: 'customerId' },
-    { title: 'نوع', dataIndex: 'type', key: 'type' },
-    { title: 'مبلغ', dataIndex: 'amount', key: 'amount', render: (v: number) => v.toLocaleString() },
-    { title: 'وضعیت', dataIndex: 'status', key: 'status', render: (v: string) => <Tag color={v === 'approved' ? 'green' : v === 'rejected' ? 'red' : 'gold'}>{v}</Tag> },
-    { title: 'رسید / ارجاع', dataIndex: 'receiptRef', key: 'receiptRef' },
+    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.customer'), dataIndex: 'customerId', key: 'customerId' },
+    { title: t('salesbot.tables.type'), dataIndex: 'type', key: 'type' },
+    { title: t('salesbot.tables.amount'), dataIndex: 'amount', key: 'amount', render: (v: number) => v.toLocaleString() },
+    { title: t('salesbot.tables.status'), dataIndex: 'status', key: 'status', render: (v: string) => <Tag color={v === 'approved' ? 'green' : v === 'rejected' ? 'red' : 'gold'}>{v}</Tag> },
+    { title: t('salesbot.tables.receiptRef'), dataIndex: 'receiptRef', key: 'receiptRef' },
     {
-      title: 'اقدام',
+      title: t('salesbot.tables.actions'),
       key: 'actions',
       render: (_: unknown, row: SalesOrder) =>
         row.status === 'pending_payment' || row.status === 'pending_review' ? (
           <Space>
-            <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => void handleOrderAction(row.id, 'approve')}>تایید</Button>
-            <Button size="small" danger icon={<CloseOutlined />} onClick={() => void handleOrderAction(row.id, 'reject')}>رد</Button>
+            <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => void handleOrderAction(row.id, 'approve')}>{t('salesbot.actions.approve')}</Button>
+            <Button size="small" danger icon={<CloseOutlined />} onClick={() => void handleOrderAction(row.id, 'reject')}>{t('salesbot.actions.reject')}</Button>
           </Space>
         ) : null,
     },
   ];
 
   const customerCols: TableColumnsType<SalesCustomer> = [
-    { title: 'شناسه', dataIndex: 'id', key: 'id' },
-    { title: 'آیدی تلگرام/بله', dataIndex: 'telegramUserId', key: 'telegramUserId' },
-    { title: 'نام کاربری', dataIndex: 'username', key: 'username' },
-    { title: 'موجودی کیف پول', dataIndex: 'walletBalance', key: 'walletBalance', render: (v: number) => v.toLocaleString() },
-    { title: 'کد معرف', dataIndex: 'referralCode', key: 'referralCode' },
-    { title: 'تست رایگان', dataIndex: 'trialClaimed', key: 'trialClaimed', render: (v: boolean) => <Tag color={v ? 'blue' : 'default'}>{v ? 'دریافت کرده' : 'آزاد'}</Tag> },
+    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.telegramId'), dataIndex: 'telegramUserId', key: 'telegramUserId' },
+    { title: t('salesbot.tables.username'), dataIndex: 'username', key: 'username' },
+    { title: t('salesbot.tables.walletBalance'), dataIndex: 'walletBalance', key: 'walletBalance', render: (v: number) => v.toLocaleString() },
+    { title: t('salesbot.tables.referralCode'), dataIndex: 'referralCode', key: 'referralCode' },
+    { title: t('salesbot.tables.freeTrial'), dataIndex: 'trialClaimed', key: 'trialClaimed', render: (v: boolean) => <Tag color={v ? 'blue' : 'default'}>{v ? t('salesbot.status.claimed') : t('salesbot.status.available')}</Tag> },
   ];
 
   const broadcastCols: TableColumnsType<SalesBroadcast> = [
-    { title: 'شناسه', dataIndex: 'id', key: 'id' },
-    { title: 'متن پیام', dataIndex: 'message', key: 'message', ellipsis: true },
-    { title: 'وضعیت', dataIndex: 'status', key: 'status', render: (v: string) => <Tag>{v}</Tag> },
-    { title: 'ارسال', key: 'progress', render: (_: unknown, row: SalesBroadcast) => `${row.sentCount} / ${row.totalTargets} (خطا: ${row.failedCount})` },
+    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.message'), dataIndex: 'message', key: 'message', ellipsis: true },
+    { title: t('salesbot.tables.status'), dataIndex: 'status', key: 'status', render: (v: string) => <Tag>{v}</Tag> },
+    { title: t('salesbot.tables.progress'), key: 'progress', render: (_: unknown, row: SalesBroadcast) => `${row.sentCount} / ${row.totalTargets} (${t('salesbot.tables.failed')}: ${row.failedCount})` },
     {
-      title: 'اقدام',
+      title: t('salesbot.tables.actions'),
       key: 'actions',
       render: (_: unknown, row: SalesBroadcast) =>
         row.status === 'draft' || row.status === 'scheduled' || row.status === 'sending' ? (
-          <Button size="small" danger onClick={() => void handleCancelBroadcast(row.id)}>لغو</Button>
+          <Button size="small" danger onClick={() => void handleCancelBroadcast(row.id)}>{t('salesbot.actions.cancel')}</Button>
         ) : null,
     },
   ];
 
   const ticketCols: TableColumnsType<SalesTicket> = [
-    { title: 'شناسه', dataIndex: 'id', key: 'id' },
-    { title: 'مشتری', dataIndex: 'customerId', key: 'customerId' },
-    { title: 'موضوع', dataIndex: 'subject', key: 'subject' },
-    { title: 'پیام کاربر', dataIndex: 'message', key: 'message', ellipsis: true },
-    { title: 'پاسخ مدیر', dataIndex: 'adminReply', key: 'adminReply', ellipsis: true },
-    { title: 'وضعیت', dataIndex: 'status', key: 'status', render: (v: string) => <Tag color={v === 'answered' ? 'green' : v === 'closed' ? 'default' : 'gold'}>{v}</Tag> },
+    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.customer'), dataIndex: 'customerId', key: 'customerId' },
+    { title: t('salesbot.tables.subject'), dataIndex: 'subject', key: 'subject' },
+    { title: t('salesbot.tables.userMessage'), dataIndex: 'message', key: 'message', ellipsis: true },
+    { title: t('salesbot.tables.adminReply'), dataIndex: 'adminReply', key: 'adminReply', ellipsis: true },
+    { title: t('salesbot.tables.status'), dataIndex: 'status', key: 'status', render: (v: string) => <Tag color={v === 'answered' ? 'green' : v === 'closed' ? 'default' : 'gold'}>{v}</Tag> },
     {
-      title: 'اقدام',
+      title: t('salesbot.tables.actions'),
       key: 'actions',
       render: (_: unknown, row: SalesTicket) => (
         <Button size="small" onClick={() => { setReplyTicketId(row.id); replyForm.setFieldsValue({ reply: row.adminReply || '', close: false }); }}>
-          پاسخ
+          {t('salesbot.actions.reply')}
         </Button>
       ),
     },
   ];
 
   const ledgerCols: TableColumnsType<WalletTx> = [
-    { title: 'شناسه', dataIndex: 'id', key: 'id' },
-    { title: 'مشتری', dataIndex: 'customerId', key: 'customerId' },
-    { title: 'تغییر مبلغ', dataIndex: 'delta', key: 'delta', render: (v: number) => <Tag color={v >= 0 ? 'green' : 'red'}>{v.toLocaleString()}</Tag> },
-    { title: 'موجودی بعد', dataIndex: 'balanceAfter', key: 'balanceAfter', render: (v: number) => v.toLocaleString() },
-    { title: 'توضیح', dataIndex: 'reason', key: 'reason' },
+    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.customer'), dataIndex: 'customerId', key: 'customerId' },
+    { title: t('salesbot.tables.delta'), dataIndex: 'delta', key: 'delta', render: (v: number) => <Tag color={v >= 0 ? 'green' : 'red'}>{v.toLocaleString()}</Tag> },
+    { title: t('salesbot.tables.balanceAfter'), dataIndex: 'balanceAfter', key: 'balanceAfter', render: (v: number) => v.toLocaleString() },
+    { title: t('salesbot.tables.reason'), dataIndex: 'reason', key: 'reason' },
   ];
 
   const saveBtn = (
     <Button type="primary" htmlType="submit" icon={<SaveOutlined />} style={{ marginTop: 8 }}>
-      ذخیره تنظیمات
+      {t('salesbot.saveBtn')}
     </Button>
   );
 
@@ -475,10 +479,10 @@ export default function SalesBotPage() {
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
             <PageHeader
-              eyebrow="RESELLER SALES BOT"
-              title={<Space><RobotOutlined /><span>مدیریت ربات فروش</span></Space>}
-              subtitle="تنظیم ساده ربات تلگرام و بله، روش‌های پرداخت، هشدار تمدید، پیام‌ها، سفارش‌ها و گزارش مالی — همه گزینه‌ها به صورت اختیاری و امن ذخیره می‌شوند."
-              actions={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchAll()}>بروزرسانی</Button>}
+              eyebrow={t('salesbot.eyebrow')}
+              title={<Space><RobotOutlined /><span>{t('salesbot.title')}</span></Space>}
+              subtitle={t('salesbot.subtitle')}
+              actions={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchAll()}>{t('salesbot.refresh')}</Button>}
             />
             <StatStrip items={statItems} />
             <Card style={{ marginTop: 16 }}>
@@ -488,57 +492,67 @@ export default function SalesBotPage() {
                   items={[
                     {
                       key: 'connection',
-                      label: 'اتصال ربات',
+                      label: t('salesbot.tabs.connection'),
                       children: (
                         <>
                           <Alert
                             type="info"
                             showIcon
                             style={{ marginBottom: 16 }}
-                            message="تمام توکن‌ها و کلیدهای حساس قبل از ذخیره به صورت رمزگذاری‌شده نگه داری می‌شوند و هرگز در صفحه نمایش داده نمی‌شوند."
+                            message={t('salesbot.connection.securityNote')}
                           />
                           <Row gutter={16}>
-                            <Col xs={24} md={12}>
-                              <Form.Item name="enabled" label="فعال‌سازی ربات تلگرام" valuePropName="checked" extra="با روشن کردن این گزینه، ربات تلگرام شما شروع به پاسخ‌گویی به مشتریان می‌کند.">
+                            <Col xs={24} md={8}>
+                              <Form.Item name="enabled" label={t('salesbot.connection.enableTelegram')} valuePropName="checked" extra={t('salesbot.connection.enableTelegramExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
-                            <Col xs={24} md={12}>
-                              <Form.Item name="baleEnabled" label="فعال‌سازی آینه ربات بله" valuePropName="checked" extra="در صورت تمایل، مشتریان داخل پیام‌رسان بله هم از همان پلن‌ها و کیف پول استفاده می‌کنند.">
+                            <Col xs={24} md={8}>
+                              <Form.Item name="baleEnabled" label={t('salesbot.connection.enableBale')} valuePropName="checked" extra={t('salesbot.connection.enableBaleExtra')}>
                                 <Switch />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} md={8}>
+                              <Form.Item name="botLanguage" label={t('salesbot.connection.botLanguage')} extra={t('salesbot.connection.botLanguageExtra')}>
+                                <Select
+                                  options={[
+                                    { value: 'fa', label: t('salesbot.connection.langFa') },
+                                    { value: 'en', label: t('salesbot.connection.langEn') },
+                                  ]}
+                                />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
                               <Form.Item
                                 name="botToken"
-                                label={<Space><span>توکن ربات تلگرام</span><StatusTag ok={config?.botTokenSet} /></Space>}
-                                extra="توکنی که از BotFather گرفته‌اید. برای تغییر ندادن مقدار قبلی، خالی بگذارید."
+                                label={<Space><span>{t('salesbot.connection.botToken')}</span><StatusTag ok={config?.botTokenSet} /></Space>}
+                                extra={t('salesbot.connection.botTokenExtra')}
                               >
-                                <Input.Password placeholder="مثال: 123456:ABC-DEF..." />
+                                <Input.Password dir="ltr" placeholder={t('salesbot.connection.botTokenPlaceholder')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
                               <Form.Item
                                 name="baleBotToken"
-                                label={<Space><span>توکن ربات بله</span><StatusTag ok={config?.baleBotTokenSet} /></Space>}
-                                extra="توکن دریافتی از BotFather بله. برای حفظ توکن قبلی، این کادر را خالی بگذارید."
+                                label={<Space><span>{t('salesbot.connection.baleBotToken')}</span><StatusTag ok={config?.baleBotTokenSet} /></Space>}
+                                extra={t('salesbot.connection.baleBotTokenExtra')}
                               >
-                                <Input.Password placeholder="خالی = بدون تغییر" />
+                                <Input.Password dir="ltr" placeholder={t('salesbot.connection.leaveBlank')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="adminChatId" label="آیدی عددی مدیر (تلگرام)" extra="اعلان سفارش‌ها و رسیدهای جدید به این آیدی ارسال می‌شود.">
-                                <InputNumber style={{ width: '100%' }} placeholder="مثال: 123456789" />
+                              <Form.Item name="adminChatId" label={t('salesbot.connection.adminChatId')} extra={t('salesbot.connection.adminChatIdExtra')}>
+                                <InputNumber style={{ width: '100%' }} placeholder={t('salesbot.connection.adminChatIdPlaceholder')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="baleAdminChatId" label="آیدی عددی مدیر (بله)" extra="در صورت فعال بودن بله، اعلان‌ها به این چت ارسال می‌شوند.">
-                                <InputNumber style={{ width: '100%' }} placeholder="مثال: 987654321" />
+                              <Form.Item name="baleAdminChatId" label={t('salesbot.connection.baleAdminChatId')} extra={t('salesbot.connection.baleAdminChatIdExtra')}>
+                                <InputNumber style={{ width: '100%' }} placeholder={t('salesbot.connection.baleAdminChatIdPlaceholder')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="supportUsername" label="آیدی پشتیبانی" extra="نام کاربری اکانت پشتیبانی که به خریدار نمایش داده می‌شود.">
-                                <Input placeholder="@support" />
+                              <Form.Item name="supportUsername" label={t('salesbot.connection.supportUsername')} extra={t('salesbot.connection.supportUsernameExtra')}>
+                                <Input dir="ltr" placeholder="@support" />
                               </Form.Item>
                             </Col>
                           </Row>
@@ -548,22 +562,22 @@ export default function SalesBotPage() {
                     },
                     {
                       key: 'payments',
-                      label: 'روش‌های پرداخت',
+                      label: t('salesbot.tabs.payments'),
                       children: (
                         <>
-                          <Divider titlePlacement="start">درگاه زرین‌پال (Zarinpal v4)</Divider>
+                          <Divider titlePlacement="start">{t('salesbot.payments.zarinpalDivider')}</Divider>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
-                              <Form.Item name="zarinpalEnabled" label="فعال‌سازی زرین‌پال" valuePropName="checked" extra="پرداخت آنلاین ریالی با لینک مستقیم.">
+                              <Form.Item name="zarinpalEnabled" label={t('salesbot.payments.zarinpalEnabled')} valuePropName="checked" extra={t('salesbot.payments.zarinpalEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
                               <Form.Item
                                 name="zarinpalSandbox"
-                                label={<Space><span>حالت آزمایشی (Sandbox)</span>{config?.zarinpalSandbox && <StatusTag label="آزمایشی" />}</Space>}
+                                label={<Space><span>{t('salesbot.payments.zarinpalSandbox')}</span>{config?.zarinpalSandbox && <StatusTag label={t('salesbot.status.sandbox')} />}</Space>}
                                 valuePropName="checked"
-                                extra="برای تست قبل از فروش واقعی روشن کنید؛ در فروش واقعی خاموش باشد."
+                                extra={t('salesbot.payments.zarinpalSandboxExtra')}
                               >
                                 <Switch />
                               </Form.Item>
@@ -571,74 +585,74 @@ export default function SalesBotPage() {
                             <Col xs={24} md={8}>
                               <Form.Item
                                 name="zarinpalMerchantId"
-                                label={<Space><span>مرچنت کد زرین‌پال</span><StatusTag ok={config?.zarinpalMerchantIdSet} /></Space>}
-                                extra="کد ۳۶ کاراکتری درگاه زرین‌پال (رمزگذاری‌شده ذخیره می‌شود)."
+                                label={<Space><span>{t('salesbot.payments.zarinpalMerchantId')}</span><StatusTag ok={config?.zarinpalMerchantIdSet} /></Space>}
+                                extra={t('salesbot.payments.zarinpalMerchantIdExtra')}
                               >
-                                <Input.Password placeholder="خالی = بدون تغییر" />
+                                <Input.Password dir="ltr" placeholder={t('salesbot.connection.leaveBlank')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24}>
-                              <Typography.Text type="secondary">لینک وب‌هوک زرین‌پال: </Typography.Text>
+                              <Typography.Text type="secondary">{t('salesbot.payments.zarinpalWebhook')}</Typography.Text>
                               <Input readOnly dir="ltr" value={zarinpalWebhook} style={{ maxWidth: 520, fontFamily: 'var(--font-mono)' }} addonAfter={<CopyOutlined onClick={() => copyText(zarinpalWebhook)} />} />
                             </Col>
                           </Row>
 
-                          <Divider titlePlacement="start">استارز تلگرام و ارز دیجیتال (Crypto)</Divider>
+                          <Divider titlePlacement="start">{t('salesbot.payments.starsCryptoDivider')}</Divider>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
-                              <Form.Item name="starsEnabled" label="پرداخت با Telegram Stars (XTR)" valuePropName="checked" extra="پرداخت سریع داخل خود تلگرام بدون نیاز به درگاه بانکی.">
+                              <Form.Item name="starsEnabled" label={t('salesbot.payments.starsEnabled')} valuePropName="checked" extra={t('salesbot.payments.starsEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="cryptoEnabled" label="فعال‌سازی پرداخت کریپتو (NOWPayments)" valuePropName="checked" extra="دریافت پرداخت دلاری/رمزارز با تایید خودکار.">
+                              <Form.Item name="cryptoEnabled" label={t('salesbot.payments.cryptoEnabled')} valuePropName="checked" extra={t('salesbot.payments.cryptoEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="paymentEnabled" label="فعال‌سازی کلی درگاه پرداخت" valuePropName="checked" extra="کلید اصلی نمایش درگاه‌های آنلاین در ربات.">
+                              <Form.Item name="paymentEnabled" label={t('salesbot.payments.paymentEnabled')} valuePropName="checked" extra={t('salesbot.payments.paymentEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
                               <Form.Item
                                 name="cryptoApiKey"
-                                label={<Space><span>کلید API کریپتو</span><StatusTag ok={config?.cryptoApiKeySet} /></Space>}
-                                extra="کلید دریافتی از پنل NOWPayments (خالی = بدون تغییر)."
+                                label={<Space><span>{t('salesbot.payments.cryptoApiKey')}</span><StatusTag ok={config?.cryptoApiKeySet} /></Space>}
+                                extra={t('salesbot.payments.cryptoApiKeyExtra')}
                               >
-                                <Input.Password placeholder="خالی = بدون تغییر" />
+                                <Input.Password dir="ltr" placeholder={t('salesbot.connection.leaveBlank')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
                               <Form.Item
                                 name="cryptoIpnSecret"
-                                label={<Space><span>کلید IPN / Webhook کریپتو</span><StatusTag ok={config?.cryptoIpnSecretSet} /></Space>}
-                                extra="برای بررسی امن امضای پیام‌های پرداخت (HMAC-SHA512)."
+                                label={<Space><span>{t('salesbot.payments.cryptoIpnSecret')}</span><StatusTag ok={config?.cryptoIpnSecretSet} /></Space>}
+                                extra={t('salesbot.payments.cryptoIpnSecretExtra')}
                               >
-                                <Input.Password placeholder="خالی = بدون تغییر" />
+                                <Input.Password dir="ltr" placeholder={t('salesbot.connection.leaveBlank')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24}>
-                              <Typography.Text type="secondary">لینک وب‌هوک کریپتو: </Typography.Text>
+                              <Typography.Text type="secondary">{t('salesbot.payments.cryptoWebhook')}</Typography.Text>
                               <Input readOnly dir="ltr" value={cryptoWebhook} style={{ maxWidth: 520, fontFamily: 'var(--font-mono)' }} addonAfter={<CopyOutlined onClick={() => copyText(cryptoWebhook)} />} />
                             </Col>
                           </Row>
 
-                          <Divider titlePlacement="start">کارت‌به‌کارت (تایید دستی با رسید)</Divider>
+                          <Divider titlePlacement="start">{t('salesbot.payments.cardDivider')}</Divider>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
-                              <Form.Item name="cardNumber" label="شماره کارت بانکی" extra="شماره کارت ۱۶ رقمی که به خریدار نمایش داده می‌شود.">
-                                <Input placeholder="6037-9971-...." />
+                              <Form.Item name="cardNumber" label={t('salesbot.payments.cardNumber')} extra={t('salesbot.payments.cardNumberExtra')}>
+                                <Input dir="ltr" placeholder="6037-9971-...." />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="cardHolderName" label="نام صاحب حساب" extra="نامی که خریدار هنگام انتقال کارت‌به‌کارت ببیند.">
-                                <Input placeholder="نام و نام خانوادگی" />
+                              <Form.Item name="cardHolderName" label={t('salesbot.payments.cardHolderName')} extra={t('salesbot.payments.cardHolderNameExtra')}>
+                                <Input placeholder={t('salesbot.payments.cardHolderPlaceholder')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="cardPaymentNote" label="توضیح کوتاه پرداخت" extra="مثلاً: پس از واریز عکس یا کد پیگیری رسید را ارسال کنید.">
-                                <Input placeholder="رسید را همینجا ارسال کنید" />
+                              <Form.Item name="cardPaymentNote" label={t('salesbot.payments.cardPaymentNote')} extra={t('salesbot.payments.cardPaymentNoteExtra')}>
+                                <Input placeholder={t('salesbot.payments.cardPaymentNotePlaceholder')} />
                               </Form.Item>
                             </Col>
                           </Row>
@@ -648,47 +662,47 @@ export default function SalesBotPage() {
                     },
                     {
                       key: 'renewals',
-                      label: 'تمدید و هشدارها',
+                      label: t('salesbot.tabs.renewals'),
                       children: (
                         <>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
-                              <Form.Item name="freeTrialEnabled" label="اکانت تست رایگان" valuePropName="checked" extra="هر کاربر فقط یک‌بار می‌تواند تست رایگان بگیرد.">
+                              <Form.Item name="freeTrialEnabled" label={t('salesbot.renewals.freeTrialEnabled')} valuePropName="checked" extra={t('salesbot.renewals.freeTrialEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="autoRenewEnabled" label="تمدید خودکار از کیف پول" valuePropName="checked" extra="اگر موجودی کاربر کافی باشد، پیش از انقضا تمدید می‌شود.">
+                              <Form.Item name="autoRenewEnabled" label={t('salesbot.renewals.autoRenewEnabled')} valuePropName="checked" extra={t('salesbot.renewals.autoRenewEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="trialTrafficGb" label="حجم تست (گیگابایت)" extra="مقدار حجم مجاز اکانت تست.">
+                              <Form.Item name="trialTrafficGb" label={t('salesbot.renewals.trialTrafficGb')} extra={t('salesbot.renewals.trialTrafficGbExtra')}>
                                 <InputNumber min={1} style={{ width: '100%' }} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="trialDurationHours" label="مدت تست (ساعت)" extra="مثلاً ۲۴ برای یک روز کامل.">
+                              <Form.Item name="trialDurationHours" label={t('salesbot.renewals.trialDurationHours')} extra={t('salesbot.renewals.trialDurationHoursExtra')}>
                                 <InputNumber min={1} style={{ width: '100%' }} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="expiryWarnHours" label="هشدار انقضا (ساعت قبل)" extra="چند ساعت قبل از تمام شدن اشتراک به کاربر یادآوری شود.">
+                              <Form.Item name="expiryWarnHours" label={t('salesbot.renewals.expiryWarnHours')} extra={t('salesbot.renewals.expiryWarnHoursExtra')}>
                                 <InputNumber min={1} style={{ width: '100%' }} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="trafficWarnPct" label="هشدار مصرف حجم (درصد)" extra="مثلاً ۸۰ یعنی با مصرف ۸۰٪ حجم هشدار ارسال شود.">
+                              <Form.Item name="trafficWarnPct" label={t('salesbot.renewals.trafficWarnPct')} extra={t('salesbot.renewals.trafficWarnPctExtra')}>
                                 <InputNumber min={1} max={100} style={{ width: '100%' }} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
-                              <Form.Item name="extraTrafficPricePerGb" label="قیمت هر گیگابایت حجم اضافه" extra="برای خرید حجم اضافه توسط مشتری (۰ = غیرفعال).">
+                              <Form.Item name="extraTrafficPricePerGb" label={t('salesbot.renewals.extraTrafficPricePerGb')} extra={t('salesbot.renewals.extraTrafficPricePerGbExtra')}>
                                 <InputNumber min={0} style={{ width: '100%' }} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
-                              <Form.Item name="extraDayPrice" label="قیمت هر روز زمان اضافه" extra="برای افزایش مدت اشتراک توسط مشتری (۰ = غیرفعال).">
+                              <Form.Item name="extraDayPrice" label={t('salesbot.renewals.extraDayPrice')} extra={t('salesbot.renewals.extraDayPriceExtra')}>
                                 <InputNumber min={0} style={{ width: '100%' }} />
                               </Form.Item>
                             </Col>
@@ -699,43 +713,43 @@ export default function SalesBotPage() {
                     },
                     {
                       key: 'templates',
-                      label: 'عضویت اجباری و متن‌ها',
+                      label: t('salesbot.tabs.templates'),
                       children: (
                         <>
                           <Row gutter={16}>
                             <Col xs={24} md={8}>
-                              <Form.Item name="forceJoinEnabled" label="عضویت اجباری کانال" valuePropName="checked" extra="قبل از خرید یا تست رایگان، عضویت کاربر در کانال بررسی می‌شود.">
+                              <Form.Item name="forceJoinEnabled" label={t('salesbot.templates.forceJoinEnabled')} valuePropName="checked" extra={t('salesbot.templates.forceJoinEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="forceJoinChannel" label="آیدی کانال" extra="مثال: @my_channel (ربات باید ادمین کانال باشد).">
-                                <Input placeholder="@my_channel" />
+                              <Form.Item name="forceJoinChannel" label={t('salesbot.templates.forceJoinChannel')} extra={t('salesbot.templates.forceJoinChannelExtra')}>
+                                <Input dir="ltr" placeholder="@my_channel" />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="referralBonusAmount" label="پاداش دعوت دوستان" extra="مبلغ هدیه برای اولین خرید دوست دعوت‌شده (۰ = غیرفعال).">
+                              <Form.Item name="referralBonusAmount" label={t('salesbot.templates.referralBonusAmount')} extra={t('salesbot.templates.referralBonusAmountExtra')}>
                                 <InputNumber min={0} style={{ width: '100%' }} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={8}>
-                              <Form.Item name="supportEnabled" label="سیستم تیکت پشتیبانی" valuePropName="checked" extra="امکان ارسال پیام مستقیم مشتری به پنل شما.">
+                              <Form.Item name="supportEnabled" label={t('salesbot.templates.supportEnabled')} valuePropName="checked" extra={t('salesbot.templates.supportEnabledExtra')}>
                                 <Switch />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
-                              <Form.Item name="welcomeMessage" label="پیام خوش‌آمدگویی" extra="متنی که کاربر پس از زدن دکمه Start می‌بیند.">
-                                <Input.TextArea rows={3} placeholder="به ربات فروش خوش آمدید..." />
+                              <Form.Item name="welcomeMessage" label={t('salesbot.templates.welcomeMessage')} extra={t('salesbot.templates.welcomeMessageExtra')}>
+                                <Input.TextArea rows={3} placeholder={t('salesbot.templates.welcomePlaceholder')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
-                              <Form.Item name="rulesMessage" label="متن قوانین و راهنما" extra="توضیحات استفاده و قوانین برای خریداران.">
-                                <Input.TextArea rows={3} placeholder="لطفاً قوانین استفاده را رعایت کنید..." />
+                              <Form.Item name="rulesMessage" label={t('salesbot.templates.rulesMessage')} extra={t('salesbot.templates.rulesMessageExtra')}>
+                                <Input.TextArea rows={3} placeholder={t('salesbot.templates.rulesPlaceholder')} />
                               </Form.Item>
                             </Col>
                             <Col xs={24}>
-                              <Form.Item name="footerMessage" label="پاورقی پیام‌ها (Footer)" extra="متن کوتاهی که زیر پیام‌های ربات اضافه می‌شود.">
-                                <Input placeholder="پشتیبانی سریع و آنلاین" />
+                              <Form.Item name="footerMessage" label={t('salesbot.templates.footerMessage')} extra={t('salesbot.templates.footerMessageExtra')}>
+                                <Input placeholder={t('salesbot.templates.footerPlaceholder')} />
                               </Form.Item>
                             </Col>
                           </Row>
@@ -745,58 +759,62 @@ export default function SalesBotPage() {
                     },
                     {
                       key: 'plans',
-                      label: `پلن‌ها (${plans.length})`,
+                      label: t('salesbot.tabs.plans', { count: plans.length }),
                       children: (
                         <>
-                          <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setPlanModalOpen(true)}>پلن جدید</Button>
+                          <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setPlanModalOpen(true)}>{t('salesbot.actions.newPlan')}</Button>
                           <Table rowKey="id" columns={planCols} dataSource={plans} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
                     {
                       key: 'discounts',
-                      label: `کدهای تخفیف (${discounts.length})`,
+                      label: t('salesbot.tabs.discounts', { count: discounts.length }),
                       children: (
                         <>
-                          <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setDiscountModalOpen(true)}>کد تخفیف جدید</Button>
+                          <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setDiscountModalOpen(true)}>{t('salesbot.actions.newDiscount')}</Button>
                           <Table rowKey="id" columns={discountCols} dataSource={discounts} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
                     {
                       key: 'orders',
-                      label: `سفارش‌ها (${orders.length})`,
+                      label: t('salesbot.tabs.orders', { count: orders.length }),
                       children: <Table rowKey="id" columns={orderCols} dataSource={orders} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
                     },
                     {
                       key: 'customers',
-                      label: `مشتریان (${customers.length})`,
+                      label: t('salesbot.tabs.customers', { count: customers.length }),
                       children: <Table rowKey="id" columns={customerCols} dataSource={customers} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />,
                     },
                     {
                       key: 'broadcasts',
-                      label: `پیام همگانی (${broadcasts.length})`,
+                      label: t('salesbot.tabs.broadcasts', { count: broadcasts.length }),
                       children: (
                         <>
-                          <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setBroadcastModalOpen(true)}>ارسال پیام همگانی</Button>
+                          <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => setBroadcastModalOpen(true)}>{t('salesbot.actions.newBroadcast')}</Button>
                           <Table rowKey="id" columns={broadcastCols} dataSource={broadcasts} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
                     },
                     {
                       key: 'support_reports',
-                      label: `پشتیبانی و گزارش مالی (${tickets.length})`,
+                      label: t('salesbot.tabs.supportReports', { count: tickets.length }),
                       children: (
                         <>
-                          <Divider titlePlacement="start">گزارش مالی</Divider>
+                          <Divider titlePlacement="start">{t('salesbot.reports.financialDivider')}</Divider>
                           <Typography.Paragraph>
-                            فروش ۲۴ ساعت اخیر: {(report?.dailyRevenue ?? 0).toLocaleString()} ({report?.dailyOrders ?? 0} سفارش) ·
-                            فروش ۳۰ روز اخیر: {(report?.monthlyRevenue ?? 0).toLocaleString()} ({report?.monthlyOrders ?? 0} سفارش) ·
-                            کل فروش تاییدشده: {(report?.totalRevenue ?? 0).toLocaleString()}
+                            {t('salesbot.reports.summary', {
+                              dailyRevenue: (report?.dailyRevenue ?? 0).toLocaleString(),
+                              dailyOrders: report?.dailyOrders ?? 0,
+                              monthlyRevenue: (report?.monthlyRevenue ?? 0).toLocaleString(),
+                              monthlyOrders: report?.monthlyOrders ?? 0,
+                              totalRevenue: (report?.totalRevenue ?? 0).toLocaleString(),
+                            })}
                           </Typography.Paragraph>
-                          <Divider titlePlacement="start">تیکت‌های پشتیبانی</Divider>
+                          <Divider titlePlacement="start">{t('salesbot.reports.ticketsDivider')}</Divider>
                           <Table rowKey="id" columns={ticketCols} dataSource={tickets} scroll={{ x: 'max-content' }} pagination={{ pageSize: 5 }} />
-                          <Divider titlePlacement="start">تاریخچه کیف پول (۲۰ تراکنش اخیر)</Divider>
+                          <Divider titlePlacement="start">{t('salesbot.reports.ledgerDivider')}</Divider>
                           <Table rowKey="id" columns={ledgerCols} dataSource={ledger} scroll={{ x: 'max-content' }} pagination={{ pageSize: 10 }} />
                         </>
                       ),
@@ -809,41 +827,41 @@ export default function SalesBotPage() {
         </Layout>
       </Layout>
 
-      <Modal title="پلن فروش جدید" open={planModalOpen} onCancel={() => setPlanModalOpen(false)} onOk={() => planForm.submit()}>
+      <Modal title={t('salesbot.modals.newPlanTitle')} open={planModalOpen} onCancel={() => setPlanModalOpen(false)} onOk={() => planForm.submit()}>
         <Form form={planForm} layout="vertical" initialValues={{ enabled: true, durationDays: 30, trafficGb: 50, deviceLimit: 1 }} onFinish={(v) => void handleCreatePlan(v)}>
-          <Form.Item name="name" label="نام پلن" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="price" label="قیمت" rules={[{ required: true }]}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="durationDays" label="مدت (روز)"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="trafficGb" label="حجم (GB)"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="deviceLimit" label="محدودیت دستگاه"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="enabled" label="فعال" valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="name" label={t('salesbot.tables.planName')} rules={[{ required: true }]}><Input /></Form.Item>
+          <Form.Item name="price" label={t('salesbot.tables.price')} rules={[{ required: true }]}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="durationDays" label={t('salesbot.tables.durationDays')}><InputNumber min={1} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="trafficGb" label={t('salesbot.tables.trafficGb')}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="deviceLimit" label={t('salesbot.tables.deviceLimit')}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="enabled" label={t('salesbot.modals.enabled')} valuePropName="checked"><Switch /></Form.Item>
         </Form>
       </Modal>
 
-      <Modal title="کد تخفیف جدید" open={discountModalOpen} onCancel={() => setDiscountModalOpen(false)} onOk={() => discountForm.submit()}>
+      <Modal title={t('salesbot.modals.newDiscountTitle')} open={discountModalOpen} onCancel={() => setDiscountModalOpen(false)} onOk={() => discountForm.submit()}>
         <Form form={discountForm} layout="vertical" initialValues={{ discountType: 'percent', enabled: true, maxUses: 0, minOrderAmount: 0 }} onFinish={(v) => void handleCreateDiscount(v)}>
-          <Form.Item name="code" label="کد" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="discountType" label="نوع" rules={[{ required: true }]}>
-            <Select options={[{ value: 'percent', label: 'درصدی' }, { value: 'fixed', label: 'مبلغ ثابت' }]} />
+          <Form.Item name="code" label={t('salesbot.tables.code')} rules={[{ required: true }]}><Input dir="ltr" /></Form.Item>
+          <Form.Item name="discountType" label={t('salesbot.tables.type')} rules={[{ required: true }]}>
+            <Select options={[{ value: 'percent', label: t('salesbot.tables.percent') }, { value: 'fixed', label: t('salesbot.tables.fixed') }]} />
           </Form.Item>
-          <Form.Item name="value" label="مقدار" rules={[{ required: true }]}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="minOrderAmount" label="حداقل مبلغ سفارش"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="maxUses" label="سقف استفاده (۰ = نامحدود)"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="enabled" label="فعال" valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="value" label={t('salesbot.tables.value')} rules={[{ required: true }]}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="minOrderAmount" label={t('salesbot.modals.minOrderAmount')}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="maxUses" label={t('salesbot.modals.maxUses')}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="enabled" label={t('salesbot.modals.enabled')} valuePropName="checked"><Switch /></Form.Item>
         </Form>
       </Modal>
 
-      <Modal title="پیام همگانی جدید" open={broadcastModalOpen} onCancel={() => setBroadcastModalOpen(false)} onOk={() => broadcastForm.submit()}>
+      <Modal title={t('salesbot.modals.newBroadcastTitle')} open={broadcastModalOpen} onCancel={() => setBroadcastModalOpen(false)} onOk={() => broadcastForm.submit()}>
         <Form form={broadcastForm} layout="vertical" onFinish={(v) => void handleCreateBroadcast(v)}>
-          <Form.Item name="message" label="متن پیام" rules={[{ required: true }]}><Input.TextArea rows={4} /></Form.Item>
-          <Form.Item name="scheduledAt" label="زمان‌بندی (Unix ms، صفر = پیش‌نویس)"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="message" label={t('salesbot.tables.message')} rules={[{ required: true }]}><Input.TextArea rows={4} /></Form.Item>
+          <Form.Item name="scheduledAt" label={t('salesbot.modals.scheduledAt')}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
         </Form>
       </Modal>
 
-      <Modal title="پاسخ به تیکت پشتیبانی" open={replyTicketId > 0} onCancel={() => setReplyTicketId(0)} onOk={() => replyForm.submit()}>
+      <Modal title={t('salesbot.modals.replyTicketTitle')} open={replyTicketId > 0} onCancel={() => setReplyTicketId(0)} onOk={() => replyForm.submit()}>
         <Form form={replyForm} layout="vertical" onFinish={(v) => void handleReplyTicket(v)}>
-          <Form.Item name="reply" label="پاسخ مدیر" rules={[{ required: true }]}><Input.TextArea rows={4} /></Form.Item>
-          <Form.Item name="close" label="بستن تیکت بعد از پاسخ" valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="reply" label={t('salesbot.tables.adminReply')} rules={[{ required: true }]}><Input.TextArea rows={4} /></Form.Item>
+          <Form.Item name="close" label={t('salesbot.modals.closeAfterReply')} valuePropName="checked"><Switch /></Form.Item>
         </Form>
       </Modal>
     </ConfigProvider>

@@ -145,3 +145,42 @@ func TestFinancialReportAndWalletLedger(t *testing.T) {
 		t.Fatalf("unexpected ledger: %+v err=%v", ledger, err)
 	}
 }
+
+func TestBotLanguageSelectionAndTemplates(t *testing.T) {
+	initTestDB(t)
+	svc := &SalesBotService{KeyOverride: "v65-test-key"}
+
+	defCfg, err := svc.GetConfig(1)
+	if err != nil || defCfg.BotLanguage != "fa" {
+		t.Fatalf("expected default botLanguage 'fa', got %+v err=%v", defCfg, err)
+	}
+	enMenu := BuildMainMenuKeyboardForLang(true, "en")
+	if len(enMenu) == 0 || enMenu[0][0].Text != "Buy Service" {
+		t.Fatalf("unexpected English menu: %+v", enMenu)
+	}
+	faMenu := BuildMainMenuKeyboardForLang(true, "fa")
+	if len(faMenu) == 0 || faMenu[0][0].Text != "خرید سرویس" {
+		t.Fatalf("unexpected Persian menu: %+v", faMenu)
+	}
+	enAdmin := BuildAdminOrderKeyboardForLang(42, "en")
+	if enAdmin[0][0].Text != "Approve Payment" || enAdmin[0][1].Text != "Reject Payment" {
+		t.Fatalf("unexpected English admin keyboard: %+v", enAdmin)
+	}
+	faAdmin := BuildAdminOrderKeyboardForLang(42, "fa")
+	if faAdmin[0][0].Text != "تأیید پرداخت" {
+		t.Fatalf("unexpected Persian admin keyboard: %+v", faAdmin)
+	}
+	enCfg, err := svc.SaveConfig(1, SaveConfigInput{BotLanguage: "en-US"})
+	if err != nil || enCfg.BotLanguage != "en" {
+		t.Fatalf("expected normalized 'en', got %+v err=%v", enCfg, err)
+	}
+	if got := RenderTemplate(enCfg, "welcome"); got != DefaultWelcomeTemplateEN {
+		t.Fatalf("expected English welcome default, got %q", got)
+	}
+	if got := RenderTemplate(&model.ResellerBotConfig{BotLanguage: "en", WelcomeMessage: "Custom Hi"}, "welcome"); got != "Custom Hi" {
+		t.Fatalf("expected custom override, got %q", got)
+	}
+	if got := RenderTemplate(&model.ResellerBotConfig{BotLanguage: "fa"}, "rules"); got != DefaultRulesTemplate {
+		t.Fatalf("expected Persian rules default, got %q", got)
+	}
+}

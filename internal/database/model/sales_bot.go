@@ -7,6 +7,7 @@ type ResellerBotConfig struct {
 	Id                     int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	ResellerID             int    `json:"resellerId" gorm:"uniqueIndex;not null;default:0"`
 	Enabled                bool   `json:"enabled" gorm:"default:false;not null"`
+	BotLanguage            string `json:"botLanguage" gorm:"column:bot_language;size:8;default:'fa';not null"`
 	BotTokenEncrypted      string `json:"-" gorm:"column:bot_token_encrypted;size:1024;default:''"`
 	BotTokenSet            bool   `json:"botTokenSet" gorm:"-"`
 	AdminChatID            int64  `json:"adminChatId" gorm:"column:admin_chat_id;default:0"`

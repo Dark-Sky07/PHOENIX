@@ -15,9 +15,12 @@ const (
 	TicketStatusAnswered = "answered"
 	TicketStatusClosed   = "closed"
 
-	DefaultWelcomeTemplate = "به ربات فروش خوش آمدید. از منوی زیر گزینه مورد نظر را انتخاب کنید."
-	DefaultRulesTemplate   = "لطفاً قوانین استفاده را رعایت کنید. در صورت نیاز با پشتیبانی در ارتباط باشید."
-	DefaultFooterTemplate  = "پشتیبانی سریع و آنلاین در دسترس شماست."
+	DefaultWelcomeTemplate   = "به ربات فروش خوش آمدید. از منوی زیر گزینه مورد نظر را انتخاب کنید."
+	DefaultRulesTemplate     = "لطفاً قوانین استفاده را رعایت کنید. در صورت نیاز با پشتیبانی در ارتباط باشید."
+	DefaultFooterTemplate    = "پشتیبانی سریع و آنلاین در دسترس شماست."
+	DefaultWelcomeTemplateEN = "Welcome to the sales bot. Please choose an option from the menu below."
+	DefaultRulesTemplateEN   = "Please follow the usage terms. Contact support if you need help."
+	DefaultFooterTemplateEN  = "Fast online support is available whenever you need it."
 )
 
 // CheckChannelJoinGate returns ErrChannelJoinRequired when forced join is enabled and the buyer is not a member.
@@ -31,22 +34,32 @@ func CheckChannelJoinGate(cfg *model.ResellerBotConfig, isMember bool) error {
 	return nil
 }
 
-// RenderTemplate returns a customized reseller template with safe Persian defaults.
+// RenderTemplate returns a customized reseller template with language-aware defaults ("en" or "fa").
 func RenderTemplate(cfg *model.ResellerBotConfig, kind string) string {
+	isEN := cfg != nil && NormalizeBotLanguage(cfg.BotLanguage) == "en"
 	switch kind {
 	case "welcome":
 		if cfg != nil && strings.TrimSpace(cfg.WelcomeMessage) != "" {
 			return strings.TrimSpace(cfg.WelcomeMessage)
+		}
+		if isEN {
+			return DefaultWelcomeTemplateEN
 		}
 		return DefaultWelcomeTemplate
 	case "rules":
 		if cfg != nil && strings.TrimSpace(cfg.RulesMessage) != "" {
 			return strings.TrimSpace(cfg.RulesMessage)
 		}
+		if isEN {
+			return DefaultRulesTemplateEN
+		}
 		return DefaultRulesTemplate
 	case "footer":
 		if cfg != nil && strings.TrimSpace(cfg.FooterMessage) != "" {
 			return strings.TrimSpace(cfg.FooterMessage)
+		}
+		if isEN {
+			return DefaultFooterTemplateEN
 		}
 		return DefaultFooterTemplate
 	default:

@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v6.5.3-phoenix] - 2026-12-25
+### Added
+- **Sales Bot & ISP Health i18n (`en-US` & `fa-IR`):** Added symmetric `salesbot` (182 keys) and `ispHealth` (9 keys) namespaces to `internal/web/translation/en-US.json` and `fa-IR.json`, and replaced all hardcoded strings in `SalesBotPage.tsx` and `ISPHealthCard.tsx` with `t(...)` lookups.
+- **Per-Reseller Bot Language Setting:** Added backward-compatible `botLanguage` (`'fa' | 'en'`, default `'fa'`) to `ResellerBotConfig`, `SaveConfigInput`, and the Bot Connection tab in `SalesBotPage.tsx`, plus localized `BuildMainMenuKeyboardForLang`, `BuildAdminOrderKeyboardForLang`, and `RenderTemplate` English/Persian defaults with unit tests.
+
+### Fixed
+- **Vitest Teardown Flake:** Updated `afterEach` in `traffic-peer-modal.test.tsx` to run `cleanup()` and drain dual `setImmediate` + `setTimeout(0)` ticks inside `act(...)` to prevent post-teardown `ReferenceError: window is not defined`.
+
 ## [v6.5.2-phoenix] - 2026-12-25
 ### Fixed
 - **Theme Switching Reliability:** Replaced split `isDark`/`isUltra` state mutations in `useTheme.tsx` with an atomic `ThemeMode` (`light` | `dark` | `ultra`), enforced `data-theme="ultra-dark"` only when `isDark && isUltra`, switched `document.body` and `#message` updates to `classList.toggle`, added cross-tab `storage` event syncing, and added a 600ms safety timeout with `{ once: true }` listeners in `pauseAnimationsUntilLeave`.

@@ -4,9 +4,11 @@ import TrafficPeerModal from '@/pages/nodes/TrafficPeerModal';
 import { HttpUtil, Msg } from '@/utils';
 
 afterEach(async () => {
-  cleanup();
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    cleanup();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   });
 });
 
