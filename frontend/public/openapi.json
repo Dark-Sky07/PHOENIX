@@ -20910,6 +20910,466 @@
           }
         }
       }
+    },
+    "/panel/api/salesbot/discounts": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "List discount codes belonging to the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_discounts",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Create a new discount code owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_discounts",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "code": "SAVE20",
+                "discountType": "percent",
+                "value": 20,
+                "minOrderAmount": 50000,
+                "maxUses": 100,
+                "expiresAt": 0,
+                "enabled": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "code": "SAVE20"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/discounts/{id}": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Update an existing discount code owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_discounts_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Discount code ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "code": "SAVE25",
+                "discountType": "percent",
+                "value": 25,
+                "enabled": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "code": "SAVE25"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/discounts/{id}/del": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Delete a discount code owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_discounts_id_del",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Discount code ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/referrals": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Get referral program configuration and metrics for the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_referrals",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "bonusAmount": 0,
+                    "enabled": false,
+                    "totalReferred": 0,
+                    "totalRewarded": 0,
+                    "recentReferrers": []
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/broadcasts": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "List scheduled and historical broadcasts for the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_broadcasts",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Create a draft or scheduled broadcast message for the authenticated tenant customers.",
+        "operationId": "post_panel_api_salesbot_broadcasts",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "message": "Scheduled maintenance tonight",
+                "scheduledAt": 0
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "draft"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/broadcasts/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Cancel a pending or in-flight broadcast owned by the authenticated tenant.",
+        "operationId": "post_panel_api_salesbot_broadcasts_id_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Broadcast ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "id": 1,
+                    "status": "cancelled",
+                    "cancelRequested": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/payments/status": {
+      "get": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Get payment gateway status and processed webhook count for the authenticated tenant.",
+        "operationId": "get_panel_api_salesbot_payments_status",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "enabled": false,
+                    "provider": "",
+                    "processedEvents": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/salesbot/payments/verify": {
+      "post": {
+        "tags": [
+          "Reseller Sales Bot"
+        ],
+        "summary": "Verify a payment webhook HMAC-SHA256 signature in constant time.",
+        "operationId": "post_panel_api_salesbot_payments_verify",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "payload": "{}",
+                "signature": "abc...",
+                "secret": "webhook-secret"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "valid": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
