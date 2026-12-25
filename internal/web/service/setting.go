@@ -1520,3 +1520,63 @@ func (s *SettingService) GetDefaultSettings(host string) (any, error) {
 
 	return result, nil
 }
+
+// GetISPHealthSettings returns persisted ISP Health thresholds with safe defaults.
+func (s *SettingService) GetISPHealthSettings() ISPHealthSettings {
+	cfg := DefaultISPHealthSettings()
+	if v, err := s.getBool("ispHealthEnabled"); err == nil {
+		cfg.Enabled = v
+	}
+	if v, err := s.getInt("ispHealthMinSamples"); err == nil && v > 0 {
+		cfg.MinSamples = int64(v)
+	}
+	if v, err := s.getInt("ispHealthMaxErrorRatePct"); err == nil && v > 0 && v <= 100 {
+		cfg.MaxErrorRatePct = float64(v)
+	}
+	if v, err := s.getInt("ispHealthMaxAvgLatencyMs"); err == nil && v > 0 {
+		cfg.MaxAvgLatencyMs = float64(v)
+	}
+	if v, err := s.getInt("ispHealthAlertCooldownMin"); err == nil && v >= 0 {
+		cfg.AlertCooldownMin = v
+	}
+	if v, err := s.getBool("ispHealthNotifyEnabled"); err == nil {
+		cfg.NotifyEnabled = v
+	}
+	return cfg
+}
+
+// SaveISPHealthSettings persists validated ISP Health settings into the key/value table.
+func (s *SettingService) SaveISPHealthSettings(cfg ISPHealthSettings) error {
+	if cfg.MinSamples < 1 {
+		cfg.MinSamples = 1
+	}
+	if cfg.MaxErrorRatePct < 1 || cfg.MaxErrorRatePct > 100 {
+		cfg.MaxErrorRatePct = 20
+	}
+	if cfg.MaxAvgLatencyMs < 10 {
+		cfg.MaxAvgLatencyMs = 800
+	}
+	if cfg.AlertCooldownMin < 0 {
+		cfg.AlertCooldownMin = 0
+	}
+	if err := s.setBool("ispHealthEnabled", cfg.Enabled); err != nil {
+		return err
+	}
+	if err := s.setInt("ispHealthMinSamples", int(cfg.MinSamples)); err != nil {
+		return err
+	}
+	if err := s.setInt("ispHealthMaxErrorRatePct", int(cfg.MaxErrorRatePct)); err != nil {
+		return err
+	}
+	if err := s.setInt("ispHealthMaxAvgLatencyMs", int(cfg.MaxAvgLatencyMs)); err != nil {
+		return err
+	}
+	if err := s.setInt("ispHealthAlertCooldownMin", cfg.AlertCooldownMin); err != nil {
+		return err
+	}
+	if err := s.setBool("ispHealthNotifyEnabled", cfg.NotifyEnabled); err != nil {
+		return err
+	}
+	DefaultISPMonitor.SetEnabled(cfg.Enabled)
+	return nil
+}

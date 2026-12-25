@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestISPMonitorNormalizationAndClamp(t *testing.T) {
@@ -107,5 +108,53 @@ func TestISPMonitorEvaluateAlertsAndReset(t *testing.T) {
 	m.Reset()
 	if got := m.Snapshot(); len(got) != 0 {
 		t.Fatalf("expected empty snapshot after Reset, got %d buckets", len(got))
+	}
+}
+
+func TestISPMonitorClassifyAndEnabled(t *testing.T) {
+	if got := ClassifyISPBucket("  Irancell ", "IR", "/panel/api/server/status"); got != "irancell" {
+		t.Fatalf("expected irancell, got %q", got)
+	}
+	if got := ClassifyISPBucket("", "DE", "/sub/abc"); got != "cf-de" {
+		t.Fatalf("expected cf-de, got %q", got)
+	}
+	if got := ClassifyISPBucket("", "", "/sub/abc"); got != "sub-endpoint" {
+		t.Fatalf("expected sub-endpoint, got %q", got)
+	}
+	if got := ClassifyISPBucket("", "", "/panel/api/inbounds/list"); got != "panel-api" {
+		t.Fatalf("expected panel-api, got %q", got)
+	}
+	m := NewISPMonitor(10)
+	if !m.IsEnabled() {
+		t.Fatal("expected new monitor enabled by default")
+	}
+	m.SetEnabled(false)
+	if m.IsEnabled() {
+		t.Fatal("expected monitor disabled after SetEnabled(false)")
+	}
+}
+
+func TestISPMonitorCooldownAndFormat(t *testing.T) {
+	m := NewISPMonitor(10)
+	alerts := []ISPAlert{{
+		ISP:          "panel-api",
+		Reason:       "latency_exceeded",
+		Requests:     10,
+		ErrorRatePct: 0,
+		AvgLatencyMs: 950,
+	}}
+	t0 := time.Now()
+	if due := m.FilterAlertsWithCooldown(alerts, 30, t0); len(due) != 1 {
+		t.Fatalf("expected first alert due, got %d", len(due))
+	}
+	if due := m.FilterAlertsWithCooldown(alerts, 30, t0.Add(10*time.Minute)); len(due) != 0 {
+		t.Fatalf("expected alert suppressed during cooldown, got %d", len(due))
+	}
+	if due := m.FilterAlertsWithCooldown(alerts, 30, t0.Add(31*time.Minute)); len(due) != 1 {
+		t.Fatalf("expected alert due after cooldown, got %d", len(due))
+	}
+	msg := FormatISPAlertMessage(alerts)
+	if msg == "" {
+		t.Fatal("expected non-empty formatted message")
 	}
 }

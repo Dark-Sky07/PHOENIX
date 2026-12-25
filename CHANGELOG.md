@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v7.1.0-phoenix] - 2026-12-25
+### Added
+- **Live ISP Health Sampling (`web.go`, `isp_monitor.go`):** Added a lightweight, privacy-preserving Gin middleware that measures real HTTP latency and 5xx/error rates and calls `DefaultISPMonitor.RecordSample(...)` using non-PII bucket labels (`X-ISP`, `CF-IPCountry`, or route group), skipping `/isp-stats` itself to prevent feedback skew.
+- **Persistent ISP Health Settings & API (`setting.go`, `server.go`, `endpoints.ts`):** Added backward-compatible key/value settings (`enabled`, `minSamples`, `maxErrorRatePct`, `maxAvgLatencyMs`, `alertCooldownMin`, `notifyEnabled`) with safe defaults (`notifyEnabled: false`), replaced hardcoded thresholds in `getISPStats`, and added `POST /panel/api/server/isp-config` and `POST /panel/api/server/isp-stats/reset`.
+- **Cooldown-Filtered Telegram Alert Dispatch (`isp_monitor.go`):** Wired threshold breaches to send deduplicated, cooldown-gated alerts asynchronously via the configured Telegram Bot API when `notifyEnabled` is enabled, with a 5s timeout and no token leakage.
+- **ISP Health Settings UI (`ISPHealthCard.tsx`):** Added an inline Ember Settings modal (with Reset Stats confirmation) and privacy-preserving subtitle right on `ISPHealthCard`, plus symmetric `ispHealth` translation keys across `en-US.json`, `fa-IR.json`, and `ckb-IQ.json`. Added unit tests in `isp_monitor_test.go`. `XRAY_VMESS_AEAD_FORCED=false` remains unchanged.
+
 ## [v7.0.0-phoenix] - 2026-12-25
 ### Added
 - **Unified Ember Telemetry Ant Design v6 Design System (`theme.css`, `useTheme.tsx`, `page-shell.css`, `page-cards.css`):** Extended cohesive Obsidian OLED (`ultra-dark`, `#040406`), Ember Graphite (`dark`, `#14151b`), and Ivory Daylight (`light`, `#f6f1e9`) glass tokens, hairline table dividers, uppercase table headers, `tabular-nums`, gradient primary buttons with ember glow, frosted modals/drawers, crisp alerts, segmented controls, and pill pagination across all 17 page directories (including Commercial, Portal, Checkout, and Sub).
