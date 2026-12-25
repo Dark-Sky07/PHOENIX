@@ -276,7 +276,7 @@ export default function InboundList({
             onChange: (keys: Key[]) => setSelectedRowKeys(keys as number[]),
           }}
           pagination={paginationFor(visibleInbounds)}
-          scroll={{ x: 1000 }}
+          scroll={{ x: 'max-content' }}
           size="middle"
           locale={{
             emptyText: (

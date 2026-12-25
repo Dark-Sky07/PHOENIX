@@ -9,8 +9,8 @@
 
 .accounting-safety-panel .ant-card-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr) auto;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(300px, 1.1fr) auto;
+  gap: 20px 24px;
   align-items: center;
   padding: 20px 24px;
 }
@@ -20,7 +20,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 4px;
   background: var(--phoenix-accent);
 }
@@ -129,14 +129,22 @@
 
 .accounting-safety-metric .ant-tag {
   margin: 0;
+  max-width: 100%;
+  height: auto;
+  padding: 2px 8px;
   font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: start;
 }
 
 .accounting-safety-action {
   min-width: 158px;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1360px) {
   .accounting-safety-panel .ant-card-body {
     grid-template-columns: minmax(0, 1fr) auto;
   }

@@ -335,6 +335,22 @@ export function buildAntdThemeConfig(isDark: boolean, isUltra: boolean, brandPri
 }
 
 let pauseTimer: number | undefined;
+let themeSwitchTimer: number | undefined;
+
+function suppressTransitionsDuringSwitch(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const root = document.documentElement;
+  root.setAttribute('data-theme-switching', 'true');
+  if (themeSwitchTimer !== undefined) {
+    window.clearTimeout(themeSwitchTimer);
+  }
+  window.requestAnimationFrame(() => {
+    themeSwitchTimer = window.setTimeout(() => {
+      root.removeAttribute('data-theme-switching');
+      themeSwitchTimer = undefined;
+    }, 60);
+  });
+}
 
 export function pauseAnimationsUntilLeave(elementId: string): void {
   document.documentElement.setAttribute('data-theme-animations', 'off');
@@ -396,6 +412,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       if (event.key !== STORAGE_DARK && event.key !== STORAGE_ULTRA) return;
       const nextDark = readBool(STORAGE_DARK, true);
       const nextUltra = nextDark && readBool(STORAGE_ULTRA, false);
+      suppressTransitionsDuringSwitch();
       setMode(!nextDark ? 'light' : nextUltra ? 'ultra' : 'dark');
     };
     window.addEventListener('storage', onStorage);
@@ -408,17 +425,29 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(STORAGE_ULTRA, String(isUltra));
   }, [isDark, isUltra]);
 
-  const setThemeMode = useCallback((next: ThemeMode) => setMode(next), []);
+  const setThemeMode = useCallback((next: ThemeMode) => {
+    suppressTransitionsDuringSwitch();
+    setMode(next);
+  }, []);
   const cycleTheme = useCallback(
-    () => setMode((curr) => (curr === 'light' ? 'dark' : curr === 'dark' ? 'ultra' : 'light')),
+    () => {
+      suppressTransitionsDuringSwitch();
+      setMode((curr) => (curr === 'light' ? 'dark' : curr === 'dark' ? 'ultra' : 'light'));
+    },
     [],
   );
   const toggleTheme = useCallback(
-    () => setMode((curr) => (curr === 'light' ? 'dark' : 'light')),
+    () => {
+      suppressTransitionsDuringSwitch();
+      setMode((curr) => (curr === 'light' ? 'dark' : 'light'));
+    },
     [],
   );
   const toggleUltra = useCallback(
-    () => setMode((curr) => (curr === 'ultra' ? 'dark' : 'ultra')),
+    () => {
+      suppressTransitionsDuringSwitch();
+      setMode((curr) => (curr === 'ultra' ? 'dark' : 'ultra'));
+    },
     [],
   );
 

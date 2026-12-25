@@ -110,6 +110,23 @@
 .email-cell {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.email-cell .ant-tag,
+.clients-page .client-group-tag {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-end: 0;
+}
+
+@media (max-width: 1440px) {
+  .clients-page .ant-table-wrapper .ant-table-thead > tr > th,
+  .clients-page .ant-table-wrapper .ant-table-tbody > tr > td {
+    padding: 10px 8px;
+  }
 }
 
 .email-cell .email {

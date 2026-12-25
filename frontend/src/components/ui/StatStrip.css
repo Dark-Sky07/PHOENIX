@@ -11,6 +11,18 @@
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
+.phoenix-stat-strip.clients-stats,
+.phoenix-stat-strip.salesbot-stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (min-width: 1440px) {
+  .phoenix-stat-strip.clients-stats,
+  .phoenix-stat-strip.salesbot-stats {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
 .phoenix-stat {
   --stat-tone: var(--phoenix-primary);
   position: relative;
@@ -91,15 +103,14 @@ html[dir='rtl'] .phoenix-stat::after {
 }
 
 .phoenix-stat-value {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 800;
-  line-height: 1.15;
+  line-height: 1.2;
   letter-spacing: -0.02em;
   color: var(--phoenix-text);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .phoenix-stat-value .anticon {

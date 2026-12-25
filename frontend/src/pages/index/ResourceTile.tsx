@@ -54,7 +54,7 @@ export default function ResourceTile({
           strokeColor={gradient}
           strokeLinecap="round"
           format={() => (
-            <span className="resource-tile-ring-value">
+            <span className="resource-tile-ring-value phoenix-ltr" dir="ltr">
               {Math.round(safe)}
               <small>%</small>
             </span>
@@ -66,7 +66,7 @@ export default function ResourceTile({
           <span className="resource-tile-icon">{icon}</span>
           <span>{label}</span>
         </div>
-        <div className="resource-tile-value">{value}</div>
+        <div className="resource-tile-value phoenix-ltr" dir="ltr">{value}</div>
         {caption && <div className="resource-tile-caption">{caption}</div>}
       </div>
     </div>

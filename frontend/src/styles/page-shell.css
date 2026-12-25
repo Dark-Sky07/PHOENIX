@@ -81,7 +81,8 @@ body,
 .vps-optimizer-page .content-area,
 .fleet-page .content-area,
 .groups-page .content-area,
-.resellers-page .content-area {
+.resellers-page .content-area,
+.salesbot-page .content-area {
   width: 100%;
   max-width: 1520px;
   margin: 0 auto;
@@ -98,7 +99,8 @@ body,
   .vps-optimizer-page .content-area,
   .fleet-page .content-area,
   .groups-page .content-area,
-  .resellers-page .content-area {
+  .resellers-page .content-area,
+  .salesbot-page .content-area {
     padding: 20px 16px 32px;
   }
 }
@@ -119,7 +121,8 @@ body,
   .vps-optimizer-page .content-area,
   .fleet-page .content-area,
   .groups-page .content-area,
-  .resellers-page .content-area {
+  .resellers-page .content-area,
+  .salesbot-page .content-area {
     padding: calc(64px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
 
