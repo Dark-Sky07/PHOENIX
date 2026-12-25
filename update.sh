@@ -588,13 +588,22 @@ PHOENIX_ACME_VERSION="3.1.7"
 PHOENIX_ACME_SHA256="1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
 
 install_pinned_acme() {
-    local work_dir archive source_dir
+    local work_dir archive source_dir tool
+    for tool in mktemp curl sha256sum tar; do
+        if ! command -v "${tool}" >/dev/null 2>&1; then
+            echo -e "${red}Missing required command for acme.sh installation: ${tool}.${plain}" >&2
+            return 1
+        fi
+    done
+
     work_dir="$(mktemp -d "${TMPDIR:-/tmp}/phoenix-acme.XXXXXX")" || return 1
     archive="${work_dir}/acme.sh.tar.gz"
     source_dir="${work_dir}/source"
 
     if ! curl -4fL --retry 3 --connect-timeout 15 --proto '=https' --tlsv1.2 \
-        -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}"; then
+        -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}" &&
+        ! curl -fL --retry 3 --connect-timeout 15 --proto '=https' --tlsv1.2 \
+            -o "${archive}" "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}"; then
         echo -e "${red}Failed to download the pinned acme.sh archive.${plain}" >&2
         rm -rf "${work_dir}"
         return 1
@@ -609,7 +618,9 @@ install_pinned_acme() {
         rm -rf "${work_dir}"
         return 1
     fi
-    if ! "${source_dir}/acme.sh" --install --auto-upgrade 0; then
+    # acme.sh copies itself and helper directories using paths relative to CWD,
+    # so invoke --install from inside the extracted source directory.
+    if ! (cd "${source_dir}" && bash ./acme.sh --install --auto-upgrade 0); then
         echo -e "${red}Installation of acme.sh failed.${plain}" >&2
         rm -rf "${work_dir}"
         return 1

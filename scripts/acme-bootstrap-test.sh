@@ -30,6 +30,7 @@ for raw in sys.argv[1:]:
         'https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/tags/${PHOENIX_ACME_VERSION}',
         'sha256sum -c -',
         '--install --auto-upgrade 0',
+        'cd "${source_dir}" && bash ./acme.sh --install --auto-upgrade 0',
     ):
         if needle not in text:
             raise SystemExit(f'{name}: missing verified acme bootstrap guard: {needle}')
