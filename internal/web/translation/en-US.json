@@ -3042,7 +3042,7 @@
       "deleteDiscount": "Delete this discount code?"
     },
     "tables": {
-      "id": "ID",
+      "recordId": "ID",
       "planName": "Plan Name",
       "price": "Price",
       "durationDays": "Duration (Days)",

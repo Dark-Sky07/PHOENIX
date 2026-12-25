@@ -396,7 +396,7 @@ export default function SalesBotPage() {
   ];
 
   const orderCols: TableColumnsType<SalesOrder> = [
-    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.recordId'), dataIndex: 'id', key: 'id' },
     { title: t('salesbot.tables.customer'), dataIndex: 'customerId', key: 'customerId' },
     { title: t('salesbot.tables.type'), dataIndex: 'type', key: 'type' },
     { title: t('salesbot.tables.amount'), dataIndex: 'amount', key: 'amount', render: (v: number) => v.toLocaleString() },
@@ -416,7 +416,7 @@ export default function SalesBotPage() {
   ];
 
   const customerCols: TableColumnsType<SalesCustomer> = [
-    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.recordId'), dataIndex: 'id', key: 'id' },
     { title: t('salesbot.tables.telegramId'), dataIndex: 'telegramUserId', key: 'telegramUserId' },
     { title: t('salesbot.tables.username'), dataIndex: 'username', key: 'username' },
     { title: t('salesbot.tables.walletBalance'), dataIndex: 'walletBalance', key: 'walletBalance', render: (v: number) => v.toLocaleString() },
@@ -425,7 +425,7 @@ export default function SalesBotPage() {
   ];
 
   const broadcastCols: TableColumnsType<SalesBroadcast> = [
-    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.recordId'), dataIndex: 'id', key: 'id' },
     { title: t('salesbot.tables.message'), dataIndex: 'message', key: 'message', ellipsis: true },
     { title: t('salesbot.tables.status'), dataIndex: 'status', key: 'status', render: (v: string) => <Tag>{v}</Tag> },
     { title: t('salesbot.tables.progress'), key: 'progress', render: (_: unknown, row: SalesBroadcast) => `${row.sentCount} / ${row.totalTargets} (${t('salesbot.tables.failed')}: ${row.failedCount})` },
@@ -440,7 +440,7 @@ export default function SalesBotPage() {
   ];
 
   const ticketCols: TableColumnsType<SalesTicket> = [
-    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.recordId'), dataIndex: 'id', key: 'id' },
     { title: t('salesbot.tables.customer'), dataIndex: 'customerId', key: 'customerId' },
     { title: t('salesbot.tables.subject'), dataIndex: 'subject', key: 'subject' },
     { title: t('salesbot.tables.userMessage'), dataIndex: 'message', key: 'message', ellipsis: true },
@@ -458,7 +458,7 @@ export default function SalesBotPage() {
   ];
 
   const ledgerCols: TableColumnsType<WalletTx> = [
-    { title: t('salesbot.tables.id'), dataIndex: 'id', key: 'id' },
+    { title: t('salesbot.tables.recordId'), dataIndex: 'id', key: 'id' },
     { title: t('salesbot.tables.customer'), dataIndex: 'customerId', key: 'customerId' },
     { title: t('salesbot.tables.delta'), dataIndex: 'delta', key: 'delta', render: (v: number) => <Tag color={v >= 0 ? 'green' : 'red'}>{v.toLocaleString()}</Tag> },
     { title: t('salesbot.tables.balanceAfter'), dataIndex: 'balanceAfter', key: 'balanceAfter', render: (v: number) => v.toLocaleString() },

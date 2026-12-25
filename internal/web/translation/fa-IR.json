@@ -2925,7 +2925,7 @@
       "deleteDiscount": "این کد تخفیف حذف شود؟"
     },
     "tables": {
-      "id": "شناسه",
+      "recordId": "شناسه",
       "planName": "نام پلن",
       "price": "قیمت",
       "durationDays": "مدت (روز)",
