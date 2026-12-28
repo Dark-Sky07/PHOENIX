@@ -2901,8 +2901,8 @@ export const sections: readonly Section[] = [
     ],
   },
   {
+    id: 'smart-dns',
     title: 'Smart DNS',
-    blurb: 'Anti-sanction DoH Smart DNS, allowlist SNI proxy, sanctioned packs, custom lists, client tokens, and relay setup.',
     endpoints: [
       {
         method: 'GET',

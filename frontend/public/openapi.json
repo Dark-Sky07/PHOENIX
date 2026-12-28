@@ -3046,6 +3046,10 @@
     {
       "name": "Reseller Sales Bot",
       "description": ""
+    },
+    {
+      "name": "Smart DNS",
+      "description": ""
     }
   ],
   "paths": {
