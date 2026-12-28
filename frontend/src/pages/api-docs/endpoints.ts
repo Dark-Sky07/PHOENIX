@@ -2900,4 +2900,85 @@ export const sections: readonly Section[] = [
       },
     ],
   },
+  {
+    title: 'Smart DNS',
+    blurb: 'Anti-sanction DoH Smart DNS, allowlist SNI proxy, sanctioned packs, custom lists, client tokens, and relay setup.',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/panel/api/smart-dns/status',
+        summary: 'Return live Smart DNS, cache, SNI proxy, and per-client counters.',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/smart-dns/config',
+        summary: 'Return the current Smart DNS and SNI proxy configuration.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/config',
+        summary: 'Save and live-reload the Smart DNS and SNI proxy configuration.',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/smart-dns/packs',
+        summary: 'List all built-in sanctioned site packs with domain counts and enabled status.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/packs/toggle',
+        summary: 'Enable or disable a built-in sanctioned site pack.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/custom',
+        summary: 'Add one or more custom sanctioned domains.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/custom/remove',
+        summary: 'Remove a domain from custom or uploaded lists.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/upload',
+        summary: 'Upload a .txt, .list, or .csv domain list file.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/external/reload',
+        summary: 'Fetch and reload domains from an allowlisted HTTPS external list URL.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/test',
+        summary: 'Test whether a hostname matches active Smart DNS rules.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/clients',
+        summary: 'Create a new DoH client token.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/clients/toggle',
+        summary: 'Enable or disable a DoH client token.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/clients/delete',
+        summary: 'Delete a DoH client token.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/smart-dns/whitelist',
+        summary: 'Update the CIDR IP whitelist for optional UDP/53 access.',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/smart-dns/relay-script',
+        summary: 'Generate a tailored Iran Edge Relay setup script.',
+      },
+    ],
+  },
 ];

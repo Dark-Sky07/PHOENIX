@@ -22030,6 +22030,454 @@
           }
         }
       }
+    },
+    "/panel/api/smart-dns/status": {
+      "get": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Return live Smart DNS, cache, SNI proxy, and per-client counters.",
+        "operationId": "get_panel_api_smart_dns_status",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/config": {
+      "get": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Return the current Smart DNS and SNI proxy configuration.",
+        "operationId": "get_panel_api_smart_dns_config",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Save and live-reload the Smart DNS and SNI proxy configuration.",
+        "operationId": "post_panel_api_smart_dns_config",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/packs": {
+      "get": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "List all built-in sanctioned site packs with domain counts and enabled status.",
+        "operationId": "get_panel_api_smart_dns_packs",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/packs/toggle": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Enable or disable a built-in sanctioned site pack.",
+        "operationId": "post_panel_api_smart_dns_packs_toggle",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/custom": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Add one or more custom sanctioned domains.",
+        "operationId": "post_panel_api_smart_dns_custom",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/custom/remove": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Remove a domain from custom or uploaded lists.",
+        "operationId": "post_panel_api_smart_dns_custom_remove",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/upload": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Upload a .txt, .list, or .csv domain list file.",
+        "operationId": "post_panel_api_smart_dns_upload",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/external/reload": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Fetch and reload domains from an allowlisted HTTPS external list URL.",
+        "operationId": "post_panel_api_smart_dns_external_reload",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/test": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Test whether a hostname matches active Smart DNS rules.",
+        "operationId": "post_panel_api_smart_dns_test",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/clients": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Create a new DoH client token.",
+        "operationId": "post_panel_api_smart_dns_clients",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/clients/toggle": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Enable or disable a DoH client token.",
+        "operationId": "post_panel_api_smart_dns_clients_toggle",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/clients/delete": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Delete a DoH client token.",
+        "operationId": "post_panel_api_smart_dns_clients_delete",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/whitelist": {
+      "post": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Update the CIDR IP whitelist for optional UDP/53 access.",
+        "operationId": "post_panel_api_smart_dns_whitelist",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/smart-dns/relay-script": {
+      "get": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Generate a tailored Iran Edge Relay setup script.",
+        "operationId": "get_panel_api_smart_dns_relay_script",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
