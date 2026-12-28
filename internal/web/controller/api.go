@@ -134,6 +134,7 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	a.resellerController = NewResellerController(api.Group("/resellers"))
 	a.resellerSelfController = NewResellerSelfController(api.Group("/reseller"))
 	NewSalesBotController(api.Group("/salesbot"))
+	NewSmartDnsController(api.Group("/smart-dns"))
 	a.authController = NewAuthController(api.Group("/auth"), a.userService)
 	NewDashboardController(api)
 
@@ -193,6 +194,7 @@ func isAuditReadOnlyPost(relPath string) bool {
 		relPath == "/panel/api/inbounds/onlines",
 		relPath == "/panel/api/inbounds/lastOnline",
 		relPath == "/panel/api/server/checkHost",
+		relPath == "/panel/api/smart-dns/test",
 		strings.HasPrefix(relPath, "/panel/api/inbounds/clientIps/"),
 		strings.HasPrefix(relPath, "/panel/api/server/logs/"),
 		strings.HasPrefix(relPath, "/panel/api/server/xraylogs/"),
@@ -224,6 +226,8 @@ func classifyAuditModule(relPath string) string {
 		return "server"
 	case strings.HasPrefix(relPath, "/panel/api/openvpn"):
 		return "openvpn"
+	case strings.HasPrefix(relPath, "/panel/api/smart-dns"):
+		return "smart_dns"
 	default:
 		return "settings"
 	}

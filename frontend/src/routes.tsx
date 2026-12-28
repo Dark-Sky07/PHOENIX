@@ -25,6 +25,7 @@ const ResellerDepositPage = lazy(() => import('@/pages/checkout/ResellerDepositP
 const CustomerPortalPage = lazy(() => import('@/pages/portal/CustomerPortalPage'));
 const CommercialPage = lazy(() => import('@/pages/commercial/CommercialPage'));
 const SalesBotPage = lazy(() => import('@/pages/salesbot/SalesBotPage'));
+const SmartDnsPage = lazy(() => import('@/pages/smart-dns/SmartDnsPage'));
 
 function withSuspense(node: React.ReactNode) {
   return <Suspense fallback={null}>{node}</Suspense>;
@@ -88,6 +89,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: 'vps-optimizer',
         element: <AdminOnly>{withSuspense(<VPSOptimizerPage />)}</AdminOnly>,
+      },
+      {
+        path: 'smart-dns',
+        element: <AdminOnly>{withSuspense(<SmartDnsPage />)}</AdminOnly>,
       },
       {
         path: 'xray',

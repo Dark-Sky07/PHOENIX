@@ -22,6 +22,7 @@ import (
 	"github.com/Dark-Sky07/phoenix/internal/mtproto"
 	"github.com/Dark-Sky07/phoenix/internal/openvpn"
 	"github.com/Dark-Sky07/phoenix/internal/pppvpn"
+	"github.com/Dark-Sky07/phoenix/internal/smartdns"
 	"github.com/Dark-Sky07/phoenix/internal/util/common"
 	"github.com/Dark-Sky07/phoenix/internal/web/controller"
 	"github.com/Dark-Sky07/phoenix/internal/web/job"
@@ -291,6 +292,8 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/sw.js", controller.ServePWAServiceWorker)
 	g.POST("/api/payment/webhook", controller.HandlePublicPaymentWebhook)
 	g.GET("/api/checkout/info", controller.HandlePublicCheckoutInfo)
+	g.GET("/dns-query/:token", controller.HandlePublicDoH)
+	g.POST("/dns-query/:token", controller.HandlePublicDoH)
 	// Phase D customer portal stays outside the operator panel session boundary.
 	controller.NewCustomerPortalController(g)
 	g.POST("/api/checkout/order", controller.HandlePublicCheckoutOrder)
@@ -634,6 +637,9 @@ func (s *Server) start(restartXray bool, startTgBot bool) (err error) {
 	}()
 
 	s.startTask(restartXray)
+	if err := service.StartSmartDnsFromSettings(); err != nil {
+		logger.Warning("smart dns startup failed:", err)
+	}
 
 	if startTgBot {
 		isTgbotenabled, err := s.settingService.GetTgbotEnabled()
@@ -690,6 +696,7 @@ func (s *Server) stop(stopXray bool, stopTgBot bool) error {
 		openvpn.GetManager().StopAll()
 		l2tp.GetManager().StopAll()
 		pppvpn.GetManager().StopAll()
+		smartdns.DefaultManager.Stop()
 	}
 	if err := service.PersistSystemMetrics(); err != nil {
 		logger.Warning("persist system metrics on shutdown failed:", err)
