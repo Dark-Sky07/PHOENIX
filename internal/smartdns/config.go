@@ -9,15 +9,17 @@ import (
 
 // ClientEntry represents one authorized DoH client token and its live stats.
 type ClientEntry struct {
-	Token     string `json:"token"`
-	Name      string `json:"name"`
-	Enabled   bool   `json:"enabled"`
-	ExpiresAt int64  `json:"expiresAt"` // Unix ms; 0 = never expires
-	Queries   int64  `json:"queries"`
-	BytesUp   int64  `json:"bytesUp"`
-	BytesDown int64  `json:"bytesDown"`
-	LastSeen  int64  `json:"lastSeen"` // Unix ms
-	LastIP    string `json:"lastIp"`
+	Token         string `json:"token"`
+	Name          string `json:"name"`
+	Enabled       bool   `json:"enabled"`
+	ExpiresAt     int64  `json:"expiresAt"` // Unix ms; 0 = never expires
+	Queries       int64  `json:"queries"`
+	BytesUp       int64  `json:"bytesUp"`
+	BytesDown     int64  `json:"bytesDown"`
+	LastSeen      int64  `json:"lastSeen"` // Unix ms
+	LastIP        string `json:"lastIp"`
+	DDNSIP        string `json:"ddnsIp,omitempty"`
+	DDNSUpdatedAt int64  `json:"ddnsUpdatedAt,omitempty"` // Unix ms
 }
 
 // Config holds the full persistent Smart DNS + Allowlist SNI Proxy configuration.
@@ -33,6 +35,11 @@ type Config struct {
 	UpstreamDNS       string        `json:"upstreamDns"`
 	UDPEnabled        bool          `json:"udpEnabled"`
 	UDPListen         string        `json:"udpListen"`
+	DoTEnabled        bool          `json:"dotEnabled"`
+	DoTListen         string        `json:"dotListen"`
+	DoTCertFile       string        `json:"dotCertFile"`
+	DoTKeyFile        string        `json:"dotKeyFile"`
+	DoTBaseDomain     string        `json:"dotBaseDomain"`
 	RateLimitRPS      int           `json:"rateLimitRps"`
 	MaxConnsPerIP     int           `json:"maxConnsPerIp"`
 	IdleTimeoutSec    int           `json:"idleTimeoutSec"`
@@ -63,6 +70,11 @@ func DefaultConfig() Config {
 		UpstreamDNS:     "1.1.1.1:53",
 		UDPEnabled:      false,
 		UDPListen:       ":5353",
+		DoTEnabled:      false,
+		DoTListen:       ":853",
+		DoTCertFile:     "",
+		DoTKeyFile:      "",
+		DoTBaseDomain:   "",
 		RateLimitRPS:    30,
 		MaxConnsPerIP:   32,
 		IdleTimeoutSec:  120,
@@ -151,6 +163,13 @@ func (c *Config) Normalize() {
 	if c.UDPListen == "" {
 		c.UDPListen = ":5353"
 	}
+	c.DoTListen = strings.TrimSpace(c.DoTListen)
+	if c.DoTListen == "" {
+		c.DoTListen = ":853"
+	}
+	c.DoTCertFile = strings.TrimSpace(c.DoTCertFile)
+	c.DoTKeyFile = strings.TrimSpace(c.DoTKeyFile)
+	c.DoTBaseDomain = strings.Trim(strings.ToLower(strings.TrimSpace(c.DoTBaseDomain)), ".")
 	c.CoreTunnelIP = strings.TrimSpace(c.CoreTunnelIP)
 	c.ExternalListURL = strings.TrimSpace(c.ExternalListURL)
 

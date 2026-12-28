@@ -22423,6 +22423,47 @@
         }
       }
     },
+    "/panel/api/smart-dns/clients/{id}/mobileconfig": {
+      "get": {
+        "tags": [
+          "Smart DNS"
+        ],
+        "summary": "Download an iOS/macOS DNS configuration profile (.mobileconfig) for a client token.",
+        "operationId": "get_panel_api_smart_dns_clients_id_mobileconfig",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Client token.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/smart-dns/whitelist": {
       "post": {
         "tags": [

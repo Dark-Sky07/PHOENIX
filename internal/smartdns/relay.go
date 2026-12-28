@@ -67,5 +67,43 @@ func GenerateIranRelayScript(cfg *Config) string {
 		"systemctl enable --now phoenix-smartdns-relay.service",
 		"systemctl status phoenix-smartdns-relay.service --no-pager",
 	}
+	if cfg != nil && cfg.DoTEnabled {
+		dotPort := "853"
+		if cfg.DoTListen != "" {
+			if idx := strings.LastIndexByte(cfg.DoTListen, ':'); idx >= 0 && idx+1 < len(cfg.DoTListen) {
+				dotPort = cfg.DoTListen[idx+1:]
+			}
+		}
+		lines = append(lines,
+			"",
+			"# Optional DNS-over-TLS (DoT, RFC 7858) TCP forwarder",
+			fmt.Sprintf("CORE_DOT_PORT=\"%s\"", dotPort),
+			"EDGE_DOT_PORT=\"853\"",
+			"echo \"Checking DoT port ${EDGE_DOT_PORT} availability...\"",
+			"if ss -tlnp | grep -q \":${EDGE_DOT_PORT} \"; then",
+			"  echo \"WARNING: Port ${EDGE_DOT_PORT} is already in use. Skipping DoT relay service.\" >&2",
+			"else",
+			"  cat >/etc/systemd/system/phoenix-smartdns-dot-relay.service <<EOF",
+			"[Unit]",
+			"Description=PHOENIX Smart DNS DoT Edge Relay (RFC 7858)",
+			"After=network-online.target",
+			"Wants=network-online.target",
+			"",
+			"[Service]",
+			"Type=simple",
+			"ExecStart=/usr/bin/socat TCP-LISTEN:${EDGE_DOT_PORT},reuseaddr,fork TCP:${CORE_HOST}:${CORE_DOT_PORT},keepalive",
+			"Restart=always",
+			"RestartSec=2",
+			"LimitNOFILE=65535",
+			"",
+			"[Install]",
+			"WantedBy=multi-user.target",
+			"EOF",
+			"  systemctl daemon-reload",
+			"  systemctl enable --now phoenix-smartdns-dot-relay.service",
+			"  systemctl status phoenix-smartdns-dot-relay.service --no-pager",
+			"fi",
+		)
+	}
 	return strings.Join(lines, "\n") + "\n"
 }

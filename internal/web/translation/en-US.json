@@ -3165,6 +3165,15 @@
     "whitelistSaved": "IP whitelist updated",
     "relayScript": "Iran Edge Relay Setup Script",
     "relayWarning": "If port 443 is already used by nginx, Caddy, Xray, or the panel, change EDGE_LISTEN_PORT or multiplex via nginx stream.",
-    "saved": "Smart DNS settings saved"
+    "saved": "Smart DNS settings saved",
+    "dotSettings": "DNS-over-TLS (DoT, port 853 — RFC 7858)",
+    "enableDot": "Enable DoT Listener (Android Private DNS)",
+    "dotListen": "DoT Listen Address",
+    "dotBaseDomain": "DoT Base Domain (SNI Auth)",
+    "dotCertFile": "DoT TLS Certificate Path",
+    "dotKeyFile": "DoT TLS Private Key Path",
+    "privateDnsHost": "Android Private DNS (DoT)",
+    "ddnsUrl": "DDNS Update URL",
+    "downloadMobileconfig": "Download iOS / macOS .mobileconfig"
   }
 }
