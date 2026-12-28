@@ -99,11 +99,11 @@ func TestParseTLSSNIAndHTTPHost(t *testing.T) {
 	extBlock := append([]byte{byte(len(ext) >> 8), byte(len(ext))}, ext...)
 
 	body := make([]byte, 0, 128)
-	body = append(body, 0x03, 0x03)              // version
-	body = append(body, make([]byte, 32)...)     // random
-	body = append(body, 0x00)                    // session id len
-	body = append(body, 0x00, 0x02, 0x13, 0x01)  // cipher suites
-	body = append(body, 0x01, 0x00)              // compression
+	body = append(body, 0x03, 0x03)             // version
+	body = append(body, make([]byte, 32)...)    // random
+	body = append(body, 0x00)                   // session id len
+	body = append(body, 0x00, 0x02, 0x13, 0x01) // cipher suites
+	body = append(body, 0x01, 0x00)             // compression
 	body = append(body, extBlock...)
 
 	hs := make([]byte, 0, len(body)+4)

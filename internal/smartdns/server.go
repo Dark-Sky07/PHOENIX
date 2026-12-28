@@ -554,20 +554,75 @@ func (m *Manager) HandleDoH(w http.ResponseWriter, r *http.Request, token string
 	_, _ = w.Write(resp)
 }
 
-// FetchExternalList downloads and parses a remote domain list with strict bounds.
-func FetchExternalList(ctx context.Context, rawURL string) ([]string, error) {
+func isDisallowedExternalIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+}
+
+func validateExternalURL(rawURL string) (*url.URL, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("external list URL must be http or https")
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return nil, errors.New("external list URL must use https with a valid public host")
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if u.User != nil {
+		return nil, errors.New("external list URL must not contain credentials")
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil && isDisallowedExternalIP(ip) {
+		return nil, errors.New("external list URL must not target a private or local address")
+	}
+	return u, nil
+}
+
+// FetchExternalList downloads and parses a remote domain list with strict SSRF
+// protections (HTTPS-only, public-IP dial validation, redirect checks, 2MB cap).
+func FetchExternalList(ctx context.Context, rawURL string) ([]string, error) {
+	u, err := validateExternalURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(dCtx context.Context, network, addr string) (net.Conn, error) {
+			host, port, splitErr := net.SplitHostPort(addr)
+			if splitErr != nil {
+				return nil, splitErr
+			}
+			ips, lookupErr := net.DefaultResolver.LookupIPAddr(dCtx, host)
+			if lookupErr != nil || len(ips) == 0 {
+				return nil, errors.New("failed to resolve external list host")
+			}
+			for _, ipAddr := range ips {
+				if isDisallowedExternalIP(ipAddr.IP) {
+					return nil, errors.New("external list resolved to a disallowed private or local IP")
+				}
+			}
+			return dialer.DialContext(dCtx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("too many redirects")
+			}
+			if _, vErr := validateExternalURL(req.URL.String()); vErr != nil {
+				return vErr
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
