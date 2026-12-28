@@ -120,8 +120,8 @@ fi
 # a panel update deliberately refreshes these pins after review.
 download_verified_rule "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geoip.dat" "geoip.dat" "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0"
 download_verified_rule "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612072204/geosite.dat" "geosite.dat" "a663d9d784d01d49cf4fdd1bde073fa84f4fb831696fe098c04eda88ef886784"
-download_verified_rule "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612181046/geoip.dat" "geoip_IR.dat" "d955b8ecd3461ad904938b11b4e80b66e88a28ad9469845555cecb105536637d"
-download_verified_rule "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612181046/geosite.dat" "geosite_IR.dat" "9376772f0ddc4cbbc9dc389d1c651702ce196aba7b4c3078f45d140511f267b5"
+download_verified_rule "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612281338/geoip.dat" "geoip_IR.dat" "531ab04cbbcbdd1e2fc3bb7c4bc737fa1673ba7eab78cb0ffde581e2e4514454"
+download_verified_rule "https://github.com/chocolate4u/Iran-v2ray-rules/releases/download/202612281338/geosite.dat" "geosite_IR.dat" "40712eddcfd8b2ddbd06209798499f2b1e0d593900bec84c15f88cfc10b773cd"
 download_verified_rule "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geoip.dat" "geoip_RU.dat" "c85eff994bec05525cbced5268fa35c5fc56d10e5a6afb72b5304742c4fa080e"
 download_verified_rule "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/download/202612080432/geosite.dat" "geosite_RU.dat" "f3990c612876f94f79b58a0d08d73643a150909950f923046285fc68429f9ffc"
 cd ../../
