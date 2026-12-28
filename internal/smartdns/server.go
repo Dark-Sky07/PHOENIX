@@ -562,6 +562,15 @@ func isDisallowedExternalIP(ip net.IP) bool {
 		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
 }
 
+var allowedExternalListHosts = map[string]string{
+	"raw.githubusercontent.com":  "raw.githubusercontent.com",
+	"gist.githubusercontent.com": "gist.githubusercontent.com",
+	"github.com":                 "github.com",
+	"cdn.jsdelivr.net":           "cdn.jsdelivr.net",
+	"gitlab.com":                 "gitlab.com",
+	"bitbucket.org":              "bitbucket.org",
+}
+
 func validateExternalURL(rawURL string) (*url.URL, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	u, err := url.Parse(rawURL)
@@ -571,11 +580,16 @@ func validateExternalURL(rawURL string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, errors.New("external list URL must not contain credentials")
 	}
-	host := u.Hostname()
-	if ip := net.ParseIP(host); ip != nil && isDisallowedExternalIP(ip) {
-		return nil, errors.New("external list URL must not target a private or local address")
+	safeHost, ok := allowedExternalListHosts[strings.ToLower(u.Hostname())]
+	if !ok {
+		return nil, errors.New("external list host is not in the allowlist (use GitHub, GitLab, jsDelivr, Bitbucket, or upload the file directly)")
 	}
-	return u, nil
+	return &url.URL{
+		Scheme:   "https",
+		Host:     safeHost,
+		Path:     u.Path,
+		RawQuery: u.RawQuery,
+	}, nil
 }
 
 // FetchExternalList downloads and parses a remote domain list with strict SSRF
