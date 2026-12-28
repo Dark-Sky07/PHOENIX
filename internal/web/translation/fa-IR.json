@@ -3051,6 +3051,15 @@
     "whitelistSaved": "لیست سفید IP ذخیره شد",
     "relayScript": "اسکریپت راه‌اندازی رله ایران",
     "relayWarning": "اگر پورت 443 توسط nginx، Caddy، Xray یا پنل اشغال است، مقدار EDGE_LISTEN_PORT را تغییر دهید یا از nginx stream استفاده کنید.",
-    "saved": "تنظیمات Smart DNS ذخیره شد"
+    "saved": "تنظیمات Smart DNS ذخیره شد",
+    "dotSettings": "DNS روی TLS (DoT، پورت 853 — RFC 7858)",
+    "enableDot": "فعال‌سازی شنونده DoT (Private DNS اندروید)",
+    "dotListen": "آدرس شنود DoT",
+    "dotBaseDomain": "دامنه پایه DoT (احراز هویت SNI)",
+    "dotCertFile": "مسیر گواهی TLS برای DoT",
+    "dotKeyFile": "مسیر کلید خصوصی TLS برای DoT",
+    "privateDnsHost": "Private DNS اندروید (DoT)",
+    "ddnsUrl": "لینک بروزرسانی DDNS",
+    "downloadMobileconfig": "دانلود پروفایل iOS / macOS (.mobileconfig)"
   }
 }

@@ -22,6 +22,7 @@ import type { ColumnsType } from 'antd/es/table';
 import {
   CopyOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   GlobalOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -45,6 +46,8 @@ interface ClientEntry {
   bytesDown: number;
   lastSeen: number;
   lastIp: string;
+  ddnsIp?: string;
+  ddnsUpdatedAt?: number;
 }
 
 interface SmartDnsConfig {
@@ -58,6 +61,11 @@ interface SmartDnsConfig {
   upstreamDns: string;
   udpEnabled: boolean;
   udpListen: string;
+  dotEnabled: boolean;
+  dotListen: string;
+  dotCertFile: string;
+  dotKeyFile: string;
+  dotBaseDomain: string;
   rateLimitRps: number;
   maxConnsPerIp: number;
   idleTimeoutSec: number;
@@ -80,6 +88,7 @@ interface SmartDnsStats {
   running: boolean;
   sniRunning: boolean;
   udpRunning: boolean;
+  dotRunning: boolean;
   activeDomains: number;
   cacheSize: number;
   cacheHits: number;
@@ -87,6 +96,7 @@ interface SmartDnsStats {
   cacheHitRate: number;
   dohQueries: number;
   udpQueries: number;
+  dotQueries: number;
   rewritten: number;
   blocked: number;
   sniActive: number;
@@ -328,6 +338,7 @@ export default function SmartDnsPage() {
   }
 
   const baseUrl = (config?.dohBaseUrl || window.location.origin).replace(/\/+$/, '');
+  const dotBaseDomain = (config?.dotBaseDomain || '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
   const clientCols: ColumnsType<ClientEntry> = [
     { title: t('name', 'Name'), dataIndex: 'name', key: 'name' },
     {
@@ -339,6 +350,36 @@ export default function SmartDnsPage() {
           <Space>
             <Text code className="phoenix-ltr">{url}</Text>
             <Button size="small" icon={<CopyOutlined />} onClick={() => copyText(url, 'DoH URL')} />
+          </Space>
+        );
+      },
+    },
+    {
+      title: t('smartDns.privateDnsHost', 'Android Private DNS (DoT)'),
+      key: 'dotHost',
+      render: (_, row) => {
+        if (!dotBaseDomain) {
+          return <Text type="secondary">-</Text>;
+        }
+        const host = `${row.token}.${dotBaseDomain}`;
+        return (
+          <Space>
+            <Text code className="phoenix-ltr">{host}</Text>
+            <Button size="small" icon={<CopyOutlined />} onClick={() => copyText(host, 'Private DNS')} />
+          </Space>
+        );
+      },
+    },
+    {
+      title: t('smartDns.ddnsUrl', 'DDNS Update URL'),
+      key: 'ddnsUrl',
+      render: (_, row) => {
+        const url = `${baseUrl}/dns-ddns/${row.token}`;
+        return (
+          <Space>
+            <Button size="small" icon={<CopyOutlined />} onClick={() => copyText(url, 'DDNS URL')}>
+              {row.ddnsIp ? row.ddnsIp : t('copy', 'Copy')}
+            </Button>
           </Space>
         );
       },
@@ -369,9 +410,19 @@ export default function SmartDnsPage() {
       title: '',
       key: 'actions',
       render: (_, row) => (
-        <Popconfirm title="Delete this client token?" onConfirm={() => void deleteClient(row.token)}>
-          <Button size="small" danger icon={<DeleteOutlined />} />
-        </Popconfirm>
+        <Space>
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            title={t('smartDns.downloadMobileconfig', 'Download iOS / macOS .mobileconfig')}
+            href={`/panel/api/smart-dns/clients/${encodeURIComponent(row.token)}/mobileconfig`}
+          >
+            .mobileconfig
+          </Button>
+          <Popconfirm title="Delete this client token?" onConfirm={() => void deleteClient(row.token)}>
+            <Button size="small" danger icon={<DeleteOutlined />} />
+          </Popconfirm>
+        </Space>
       ),
     },
   ];
@@ -393,6 +444,7 @@ export default function SmartDnsPage() {
           <Tag color={stats?.enabled ? 'success' : 'default'}>
             {stats?.enabled ? t('smartDns.running', 'Active') : t('smartDns.disabled', 'Disabled')}
           </Tag>
+          {stats?.dotRunning && <Tag color="processing">DoT :853</Tag>}
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadAll()}>
             {t('refresh', 'Refresh')}
           </Button>
@@ -479,6 +531,30 @@ export default function SmartDnsPage() {
                       <InputNumber min={5} max={3600} style={{ width: '100%' }} />
                     </Form.Item>
                   </div>
+                  <Card
+                    size="small"
+                    title={t('smartDns.dotSettings', 'DNS-over-TLS (DoT, port 853 — RFC 7858)')}
+                    styles={{ body: { padding: 16 } }}
+                    style={{ marginBottom: 16 }}
+                  >
+                    <div className="smartdns-form-grid">
+                      <Form.Item name="dotEnabled" label={t('smartDns.enableDot', 'Enable DoT Listener (Android Private DNS)')} valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                      <Form.Item name="dotListen" label={t('smartDns.dotListen', 'DoT Listen Address')}>
+                        <Input className="phoenix-ltr" placeholder=":853" />
+                      </Form.Item>
+                      <Form.Item name="dotBaseDomain" label={t('smartDns.dotBaseDomain', 'DoT Base Domain (SNI Auth)')}>
+                        <Input className="phoenix-ltr" placeholder="dns.example.com" />
+                      </Form.Item>
+                      <Form.Item name="dotCertFile" label={t('smartDns.dotCertFile', 'DoT TLS Certificate Path')}>
+                        <Input className="phoenix-ltr" placeholder="/etc/letsencrypt/live/dns.example.com/fullchain.pem" />
+                      </Form.Item>
+                      <Form.Item name="dotKeyFile" label={t('smartDns.dotKeyFile', 'DoT TLS Private Key Path')}>
+                        <Input className="phoenix-ltr" placeholder="/etc/letsencrypt/live/dns.example.com/privkey.pem" />
+                      </Form.Item>
+                    </div>
+                  </Card>
                   <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>
                     {t('save', 'Save Settings')}
                   </Button>

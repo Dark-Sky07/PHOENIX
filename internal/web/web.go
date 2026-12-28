@@ -294,6 +294,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/api/checkout/info", controller.HandlePublicCheckoutInfo)
 	g.GET("/dns-query/:token", controller.HandlePublicDoH)
 	g.POST("/dns-query/:token", controller.HandlePublicDoH)
+	g.GET("/dns-ddns/:token", controller.HandlePublicDDNS)
 	// Phase D customer portal stays outside the operator panel session boundary.
 	controller.NewCustomerPortalController(g)
 	g.POST("/api/checkout/order", controller.HandlePublicCheckoutOrder)

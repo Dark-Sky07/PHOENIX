@@ -2970,6 +2970,14 @@ export const sections: readonly Section[] = [
         summary: 'Delete a DoH client token.',
       },
       {
+        method: 'GET',
+        path: '/panel/api/smart-dns/clients/:id/mobileconfig',
+        summary: 'Download an iOS/macOS DNS configuration profile (.mobileconfig) for a client token.',
+        params: [
+          { name: 'id', in: 'path', type: 'string', desc: 'Client token.' },
+        ],
+      },
+      {
         method: 'POST',
         path: '/panel/api/smart-dns/whitelist',
         summary: 'Update the CIDR IP whitelist for optional UDP/53 access.',

@@ -33,6 +33,7 @@ func NewSmartDnsController(g *gin.RouterGroup) *SmartDnsController {
 	g.POST("/clients", c.addClient)
 	g.POST("/clients/toggle", c.toggleClient)
 	g.POST("/clients/delete", c.deleteClient)
+	g.GET("/clients/:id/mobileconfig", c.downloadMobileConfig)
 	g.POST("/whitelist", c.updateWhitelist)
 	g.GET("/relay-script", c.relayScript)
 	return c
@@ -42,6 +43,21 @@ func NewSmartDnsController(g *gin.RouterGroup) *SmartDnsController {
 func HandlePublicDoH(c *gin.Context) {
 	token := c.Param("token")
 	smartdns.DefaultManager.HandleDoH(c.Writer, c.Request, token)
+}
+
+// HandlePublicDDNS updates a client's dynamic IPv4/IPv6 whitelist entry for UDP/53 & DoT fallback.
+func HandlePublicDDNS(c *gin.Context) {
+	token := c.Param("token")
+	rawIP := c.Query("ip")
+	remoteIP := c.ClientIP()
+	res, status, err := smartdns.DefaultManager.UpdateClientDDNS(token, rawIP, remoteIP)
+	if err != nil {
+		c.JSON(status, gin.H{"ok": false, "error": err.Error()})
+		return
+	}
+	var svc service.SmartDnsService
+	_ = svc.PersistClientDDNS(token, res.IP, res.UpdatedAt)
+	c.JSON(http.StatusOK, res)
 }
 
 func (a *SmartDnsController) status(c *gin.Context) {
@@ -389,6 +405,40 @@ func (a *SmartDnsController) updateWhitelist(c *gin.Context) {
 		return
 	}
 	jsonObj(c, saved.IPWhitelist, nil)
+}
+
+func (a *SmartDnsController) downloadMobileConfig(c *gin.Context) {
+	token := strings.TrimSpace(c.Param("id"))
+	cfg, err := a.svc.GetConfig()
+	if err != nil {
+		jsonMsg(c, "smart dns config load failed", err)
+		return
+	}
+	var target *smartdns.ClientEntry
+	for i := range cfg.Clients {
+		if cfg.Clients[i].Token == token {
+			target = &cfg.Clients[i]
+			break
+		}
+	}
+	if target == nil {
+		pureJsonMsg(c, http.StatusNotFound, false, "client token not found")
+		return
+	}
+	scheme := "https"
+	if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
+		scheme = strings.Split(proto, ",")[0]
+	} else if c.Request.TLS == nil {
+		scheme = "http"
+	}
+	fallbackOrigin := scheme + "://" + c.Request.Host
+	payload, filename, err := smartdns.GenerateMobileConfig(&cfg, *target, fallbackOrigin)
+	if err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, err.Error())
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Data(http.StatusOK, "application/x-apple-aspen-config", payload)
 }
 
 func (a *SmartDnsController) relayScript(c *gin.Context) {

@@ -1,9 +1,11 @@
 package smartdns
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -195,5 +197,108 @@ func TestConfigJSONRoundtripAndRelayScript(t *testing.T) {
 	}
 	if len(binary.BigEndian.AppendUint16(nil, 1)) != 2 {
 		t.Fatal("sanity check")
+	}
+}
+
+func TestDoTFrameRoundtripAndSNIToken(t *testing.T) {
+	q := EncodeQuery(0x4321, "api.openai.com", TypeA)
+	var buf bytes.Buffer
+	if err := WriteDoTFrame(&buf, q); err != nil {
+		t.Fatalf("WriteDoTFrame: %v", err)
+	}
+	got, err := ReadDoTFrame(&buf)
+	if err != nil {
+		t.Fatalf("ReadDoTFrame: %v", err)
+	}
+	if !bytes.Equal(got, q) {
+		t.Fatalf("DoT frame mismatch: got %x want %x", got, q)
+	}
+
+	if tok := ExtractDoTTokenFromSNI("AbC123.DNS.Example.COM.", "dns.example.com"); tok != "abc123" {
+		t.Fatalf("expected token abc123, got %q", tok)
+	}
+	for _, bad := range []string{"a.b.dns.example.com", "dns.example.com", "abc123.other.org", ""} {
+		if tok := ExtractDoTTokenFromSNI(bad, "dns.example.com"); tok != "" {
+			t.Fatalf("expected empty token for %q, got %q", bad, tok)
+		}
+	}
+}
+
+func TestGenerateMobileConfigXMLAndEscaping(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.DoHBaseURL = "https://dns.example.com"
+	cfg.DoTEnabled = true
+	cfg.DoTBaseDomain = "dns.example.com"
+	client := ClientEntry{Token: "tok123abc", Name: "Alice & Bob <iPhone>", Enabled: true}
+
+	data, filename, err := GenerateMobileConfig(&cfg, client, "")
+	if err != nil {
+		t.Fatalf("GenerateMobileConfig: %v", err)
+	}
+	if !strings.HasSuffix(filename, ".mobileconfig") || strings.ContainsAny(filename, " &<>") {
+		t.Fatalf("unsafe filename: %q", filename)
+	}
+	body := string(data)
+	if !strings.Contains(body, "https://dns.example.com/dns-query/tok123abc") {
+		t.Fatalf("missing DoH ServerURL in profile")
+	}
+	if !strings.Contains(body, "tok123abc.dns.example.com") {
+		t.Fatalf("missing DoT ServerName in profile")
+	}
+	if !strings.Contains(body, "Alice &amp; Bob &lt;iPhone&gt;") {
+		t.Fatalf("expected XML-escaped display name, got:\n%s", body)
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		if _, err := dec.Token(); err != nil {
+			if err.Error() == "EOF" {
+				break
+			}
+			t.Fatalf("invalid XML in mobileconfig: %v", err)
+		}
+	}
+}
+
+func TestDDNSUpdateValidationAndRateLimit(t *testing.T) {
+	mgr := NewManager()
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	cfg.SNIListen = ""
+	cfg.Clients = []ClientEntry{
+		{Token: "ddnstok", Name: "Home", Enabled: true},
+		{Token: "offtok", Name: "Disabled", Enabled: false},
+	}
+	if err := mgr.Reload(cfg); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	defer mgr.Stop()
+
+	res, code, err := mgr.UpdateClientDDNS("ddnstok", "203.0.113.5", "127.0.0.1")
+	if err != nil || code != http.StatusOK || !res.OK || res.IP != "203.0.113.5" {
+		t.Fatalf("unexpected DDNS result: res=%+v code=%d err=%v", res, code, err)
+	}
+	if !mgr.isWhitelisted("203.0.113.5") {
+		t.Fatalf("expected updated DDNS IP to be whitelisted")
+	}
+	if _, code, err := mgr.UpdateClientDDNS("ddnstok", "203.0.113.6", "127.0.0.1"); err == nil || code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 rate limit, got code=%d err=%v", code, err)
+	}
+	if _, code, err := mgr.UpdateClientDDNS("ddnstok", "not-an-ip", "127.0.0.1"); err == nil || code != http.StatusBadRequest {
+		t.Fatalf("expected 400 invalid IP, got code=%d err=%v", code, err)
+	}
+	if _, code, err := mgr.UpdateClientDDNS("offtok", "203.0.113.9", "127.0.0.1"); err == nil || code != http.StatusForbidden {
+		t.Fatalf("expected 403 disabled token, got code=%d err=%v", code, err)
+	}
+}
+
+func TestRelayScriptWithDoTEnabled(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.EdgeIPv4 = "198.51.100.20"
+	cfg.CoreTunnelIP = "10.8.0.1"
+	cfg.DoTEnabled = true
+	cfg.DoTListen = ":853"
+	script := GenerateIranRelayScript(&cfg)
+	if !strings.Contains(script, "phoenix-smartdns-dot-relay.service") || !strings.Contains(script, "EDGE_DOT_PORT=\"853\"") {
+		t.Fatalf("expected DoT relay service in script:\n%s", script)
 	}
 }

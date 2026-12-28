@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ type Stats struct {
 	Running       bool          `json:"running"`
 	SNIRunning    bool          `json:"sniRunning"`
 	UDPRunning    bool          `json:"udpRunning"`
+	DoTRunning    bool          `json:"dotRunning"`
 	ActiveDomains int           `json:"activeDomains"`
 	CacheSize     int           `json:"cacheSize"`
 	CacheHits     int64         `json:"cacheHits"`
@@ -28,6 +30,7 @@ type Stats struct {
 	CacheHitRate  float64       `json:"cacheHitRate"`
 	DoHQueries    int64         `json:"dohQueries"`
 	UDPQueries    int64         `json:"udpQueries"`
+	DoTQueries    int64         `json:"dotQueries"`
 	Rewritten     int64         `json:"rewritten"`
 	Blocked       int64         `json:"blocked"`
 	SNIActive     int64         `json:"sniActive"`
@@ -52,6 +55,14 @@ type rateBucket struct {
 	count       int
 }
 
+// DDNSResult summarizes a successful client dynamic IP whitelist update.
+type DDNSResult struct {
+	OK        bool   `json:"ok"`
+	Client    string `json:"client"`
+	IP        string `json:"ip"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
 // Manager coordinates Smart DNS DoH handling, TTL cache, allowlist SNI Proxy,
 // optional whitelisted UDP/53 listener, and per-client live accounting.
 type Manager struct {
@@ -60,16 +71,19 @@ type Manager struct {
 	matcher      *Matcher
 	whitelist    []*net.IPNet
 	sni          *sniProxy
+	dot          *dotServer
 	udpConn      *net.UDPConn
 	udpDone      chan struct{}
 	cache        map[string]cacheEntry
 	ipTokens     map[string]ipTokenEntry
 	rates        map[string]rateBucket
+	ddnsRates    map[string]time.Time
 	clientsLive  map[string]*ClientEntry
 	cacheHits    atomic.Int64
 	cacheMisses  atomic.Int64
 	dohQueries   atomic.Int64
 	udpQueries   atomic.Int64
+	dotQueries   atomic.Int64
 	rewritten    atomic.Int64
 	blockedCount atomic.Int64
 	sniBytesUp   atomic.Int64
@@ -88,6 +102,7 @@ func NewManager() *Manager {
 		cache:       make(map[string]cacheEntry),
 		ipTokens:    make(map[string]ipTokenEntry),
 		rates:       make(map[string]rateBucket),
+		ddnsRates:   make(map[string]time.Time),
 		clientsLive: make(map[string]*ClientEntry),
 	}
 }
@@ -111,9 +126,11 @@ func (m *Manager) Reload(cfg Config) error {
 
 	m.mu.Lock()
 	oldSNI := m.sni
+	oldDoT := m.dot
 	oldUDP := m.udpConn
 	oldUDPDone := m.udpDone
 	m.sni = nil
+	m.dot = nil
 	m.udpConn = nil
 	m.udpDone = nil
 
@@ -127,6 +144,10 @@ func (m *Manager) Reload(cfg Config) error {
 			cl.BytesDown = prev.BytesDown
 			cl.LastSeen = prev.LastSeen
 			cl.LastIP = prev.LastIP
+			if cl.DDNSIP == "" && prev.DDNSIP != "" {
+				cl.DDNSIP = prev.DDNSIP
+				cl.DDNSUpdatedAt = prev.DDNSUpdatedAt
+			}
 		}
 		copyCl := cl
 		nextLive[cl.Token] = &copyCl
@@ -139,6 +160,9 @@ func (m *Manager) Reload(cfg Config) error {
 
 	if oldSNI != nil {
 		oldSNI.stop()
+	}
+	if oldDoT != nil {
+		oldDoT.stop()
 	}
 	if oldUDPDone != nil {
 		select {
@@ -163,6 +187,18 @@ func (m *Manager) Reload(cfg Config) error {
 		} else {
 			m.mu.Lock()
 			m.sni = p
+			m.mu.Unlock()
+		}
+	}
+	if cfg.DoTEnabled {
+		ds, err := startDoTServer(m, cfg)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			m.mu.Lock()
+			m.dot = ds
 			m.mu.Unlock()
 		}
 	}
@@ -195,15 +231,20 @@ func (m *Manager) Reload(cfg Config) error {
 func (m *Manager) Stop() {
 	m.mu.Lock()
 	oldSNI := m.sni
+	oldDoT := m.dot
 	oldUDP := m.udpConn
 	oldUDPDone := m.udpDone
 	m.sni = nil
+	m.dot = nil
 	m.udpConn = nil
 	m.udpDone = nil
 	m.mu.Unlock()
 
 	if oldSNI != nil {
 		oldSNI.stop()
+	}
+	if oldDoT != nil {
+		oldDoT.stop()
 	}
 	if oldUDPDone != nil {
 		select {
@@ -228,6 +269,7 @@ func (m *Manager) Stats() Stats {
 	cfg := m.cfg
 	sniRunning := m.sni != nil
 	udpRunning := m.udpConn != nil
+	dotRunning := m.dot != nil
 	cacheSize := len(m.cache)
 	var sniActive int64
 	if m.sni != nil {
@@ -254,9 +296,10 @@ func (m *Manager) Stats() Stats {
 	}
 	return Stats{
 		Enabled:       cfg.Enabled,
-		Running:       cfg.Enabled && (sniRunning || udpRunning || true),
+		Running:       cfg.Enabled && (sniRunning || udpRunning || dotRunning || true),
 		SNIRunning:    sniRunning,
 		UDPRunning:    udpRunning,
+		DoTRunning:    dotRunning,
 		ActiveDomains: m.matcher.ActiveCount(),
 		CacheSize:     cacheSize,
 		CacheHits:     hits,
@@ -264,6 +307,7 @@ func (m *Manager) Stats() Stats {
 		CacheHitRate:  hitRate,
 		DoHQueries:    m.dohQueries.Load(),
 		UDPQueries:    m.udpQueries.Load(),
+		DoTQueries:    m.dotQueries.Load(),
 		Rewritten:     m.rewritten.Load(),
 		Blocked:       m.blockedCount.Load(),
 		SNIActive:     sniActive,
@@ -299,6 +343,7 @@ func (m *Manager) isWhitelisted(ipStr string) bool {
 	if ip == nil {
 		return false
 	}
+	nowMs := time.Now().UnixMilli()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, ipNet := range m.whitelist {
@@ -306,7 +351,81 @@ func (m *Manager) isWhitelisted(ipStr string) bool {
 			return true
 		}
 	}
+	for _, cl := range m.clientsLive {
+		if !cl.Enabled || (cl.ExpiresAt > 0 && cl.ExpiresAt <= nowMs) || cl.DDNSIP == "" {
+			continue
+		}
+		if ddnsIP := net.ParseIP(cl.DDNSIP); ddnsIP != nil && ddnsIP.Equal(ip) {
+			return true
+		}
+	}
 	return false
+}
+
+// ClientByToken returns a snapshot copy of the live client entry if it exists.
+func (m *Manager) ClientByToken(token string) (ClientEntry, bool) {
+	token = strings.TrimSpace(token)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cl, ok := m.clientsLive[token]
+	if !ok {
+		return ClientEntry{}, false
+	}
+	return *cl, true
+}
+
+// UpdateClientDDNS validates token and IP, enforces a per-token cooldown, and
+// updates the client's dynamic IPv4/IPv6 whitelist entry for UDP/53 & DoT fallback.
+func (m *Manager) UpdateClientDDNS(token, rawIP, remoteIP string) (DDNSResult, int, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return DDNSResult{}, http.StatusForbidden, errors.New("unauthorized")
+	}
+
+	targetRaw := strings.TrimSpace(rawIP)
+	if targetRaw == "" {
+		targetRaw = strings.TrimSpace(remoteIP)
+	}
+	addr, err := netip.ParseAddr(targetRaw)
+	if err != nil {
+		return DDNSResult{}, http.StatusBadRequest, errors.New("invalid IP address")
+	}
+	addr = addr.Unmap()
+	ipStr := addr.String()
+
+	now := time.Now()
+	nowMs := now.UnixMilli()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cl, ok := m.clientsLive[token]
+	if !ok || !cl.Enabled {
+		return DDNSResult{}, http.StatusForbidden, errors.New("unauthorized")
+	}
+	if cl.ExpiresAt > 0 && cl.ExpiresAt <= nowMs {
+		return DDNSResult{}, http.StatusForbidden, errors.New("token expired")
+	}
+	if last, exists := m.ddnsRates[token]; exists && now.Sub(last) < 10*time.Second {
+		return DDNSResult{}, http.StatusTooManyRequests, errors.New("rate limit exceeded")
+	}
+	m.ddnsRates[token] = now
+	cl.DDNSIP = ipStr
+	cl.DDNSUpdatedAt = nowMs
+	cl.LastIP = ipStr
+	cl.LastSeen = nowMs
+	for i := range m.cfg.Clients {
+		if m.cfg.Clients[i].Token == token {
+			m.cfg.Clients[i].DDNSIP = ipStr
+			m.cfg.Clients[i].DDNSUpdatedAt = nowMs
+			break
+		}
+	}
+	return DDNSResult{
+		OK:        true,
+		Client:    cl.Name,
+		IP:        ipStr,
+		UpdatedAt: nowMs,
+	}, http.StatusOK, nil
 }
 
 func (m *Manager) authorizeToken(token string, clientIP string) bool {

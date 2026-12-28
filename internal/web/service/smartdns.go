@@ -45,6 +45,32 @@ func (s *SmartDnsService) SaveConfig(cfg smartdns.Config) (smartdns.Config, erro
 	return cfg, nil
 }
 
+// PersistClientDDNS saves a client's updated DDNS IP without restarting active listeners.
+func (s *SmartDnsService) PersistClientDDNS(token, ip string, updatedAt int64) error {
+	cfg, err := s.GetConfig()
+	if err != nil {
+		return err
+	}
+	updated := false
+	for i := range cfg.Clients {
+		if cfg.Clients[i].Token == token {
+			cfg.Clients[i].DDNSIP = ip
+			cfg.Clients[i].DDNSUpdatedAt = updatedAt
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		return nil
+	}
+	cfg.Normalize()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return s.settingService.setString(smartDnsSettingKey, string(raw))
+}
+
 // StartSmartDnsFromSettings loads persisted config and starts listeners only if enabled.
 func StartSmartDnsFromSettings() error {
 	svc := &SmartDnsService{}
