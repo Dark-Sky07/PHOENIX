@@ -246,8 +246,7 @@ func TestGenerateMobileConfigXMLAndEscaping(t *testing.T) {
 		t.Fatalf("missing DoT ServerName in profile")
 	}
 	if !strings.Contains(body, "Alice &amp; Bob &lt;iPhone&gt;") {
-		t.Fatalf("expected XML-escaped display name, got:
-%s", body)
+		t.Fatalf("expected XML-escaped display name, got:\n%s", body)
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	for {
@@ -299,8 +298,7 @@ func TestRelayScriptWithDoTEnabled(t *testing.T) {
 	cfg.DoTEnabled = true
 	cfg.DoTListen = ":853"
 	script := GenerateIranRelayScript(&cfg)
-	if !strings.Contains(script, "phoenix-smartdns-dot-relay.service") || !strings.Contains(script, "EDGE_DOT_PORT="853"") {
-		t.Fatalf("expected DoT relay service in script:
-%s", script)
+	if !strings.Contains(script, "phoenix-smartdns-dot-relay.service") || !strings.Contains(script, "EDGE_DOT_PORT=\"853\"") {
+		t.Fatalf("expected DoT relay service in script:\n%s", script)
 	}
 }
