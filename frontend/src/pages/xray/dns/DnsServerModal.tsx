@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Divider, Form, Input, InputNumber, Modal, Select, Space, Switch } from 'antd';
+import { Alert, Button, Divider, Form, Input, InputNumber, Modal, Select, Space, Switch } from 'antd';
 import { MinusOutlined, PlusOutlined } from '@ant-design/icons';
 
 import { InputAddon } from '@/components/ui';
@@ -89,29 +89,49 @@ function valuesFromServer(server: DnsServerValue | null): DnsServerForm {
   };
 }
 
+function hasMixedGeoAndIp(list: string[] | undefined): boolean {
+  if (!Array.isArray(list) || list.length < 2) return false;
+  let hasGeo = false;
+  let hasIp = false;
+  for (const raw of list) {
+    const entry = (raw ?? '').trim().toLowerCase();
+    if (!entry) continue;
+    if (entry.startsWith('geoip:')) hasGeo = true;
+    else hasIp = true;
+    if (hasGeo && hasIp) return true;
+  }
+  return false;
+}
+
 function valuesToWire(values: DnsServerForm): DnsServerValue {
+  const address = (values.address ?? '').trim();
+  const tag = (values.tag ?? '').trim();
+  const clientIP = (values.clientIP ?? '').trim();
+  const domains = (values.domains ?? []).map((v) => v.trim()).filter(Boolean);
+  const expectedIPs = (values.expectedIPs ?? []).map((v) => v.trim()).filter(Boolean);
+  const unexpectedIPs = (values.unexpectedIPs ?? []).map((v) => v.trim()).filter(Boolean);
   const isPlain
-    = values.domains.length === 0
-    && values.expectedIPs.length === 0
-    && values.unexpectedIPs.length === 0
+    = domains.length === 0
+    && expectedIPs.length === 0
+    && unexpectedIPs.length === 0
     && values.port === 53
     && values.queryStrategy === 'UseIP'
     && values.skipFallback === false
     && values.disableCache === false
     && values.finalQuery === false
-    && !values.tag
-    && !values.clientIP
+    && !tag
+    && !clientIP
     && values.serveStale === false
     && values.serveExpiredTTL === 0
     && values.timeoutMs === 4000;
-  if (isPlain) return values.address;
+  if (isPlain) return address;
 
   const out: Record<string, unknown> = {
-    address: values.address,
+    address,
     port: values.port,
-    domains: values.domains.filter(Boolean),
-    expectedIPs: values.expectedIPs.filter(Boolean),
-    unexpectedIPs: values.unexpectedIPs.filter(Boolean),
+    domains,
+    expectedIPs,
+    unexpectedIPs,
     queryStrategy: values.queryStrategy,
     skipFallback: values.skipFallback,
     disableCache: values.disableCache,
@@ -120,8 +140,8 @@ function valuesToWire(values: DnsServerForm): DnsServerValue {
     serveExpiredTTL: values.serveExpiredTTL,
     timeoutMs: values.timeoutMs,
   };
-  if (values.tag) out.tag = values.tag;
-  if (values.clientIP) out.clientIP = values.clientIP;
+  if (tag) out.tag = tag;
+  if (clientIP) out.clientIP = clientIP;
   return out as DnsServerValue;
 }
 
@@ -136,6 +156,9 @@ export default function DnsServerModal({
 }: DnsServerModalProps) {
   const { t } = useTranslation();
   const [form] = Form.useForm<DnsServerForm>();
+  const watchedExpected = Form.useWatch('expectedIPs', form);
+  const watchedUnexpected = Form.useWatch('unexpectedIPs', form);
+  const showMixedWarning = hasMixedGeoAndIp(watchedExpected) || hasMixedGeoAndIp(watchedUnexpected);
 
   useEffect(() => {
     if (!open) return;
@@ -169,9 +192,12 @@ export default function DnsServerModal({
         <Form.Item
           label={t('pages.inbounds.address')}
           name="address"
-          rules={[antdRule(shape.address, t)]}
+          rules={[
+            antdRule(shape.address, t),
+            { whitespace: true, message: t('pages.xray.dns.addressRequired', 'DNS server address is required') },
+          ]}
         >
-          <Input />
+          <Input className="phoenix-ltr" />
         </Form.Item>
         <Form.Item
           label={t('pages.inbounds.port')}
@@ -181,10 +207,10 @@ export default function DnsServerModal({
           <InputNumber min={1} max={65535} />
         </Form.Item>
         <Form.Item label={t('pages.xray.dns.tag')} name="tag">
-          <Input />
+          <Input className="phoenix-ltr" />
         </Form.Item>
         <Form.Item label={t('pages.xray.dns.clientIp')} name="clientIP">
-          <Input />
+          <Input className="phoenix-ltr" />
         </Form.Item>
         <Form.Item label={t('pages.xray.dns.strategy')} name="queryStrategy">
           <Select
@@ -209,7 +235,7 @@ export default function DnsServerModal({
               {fields.map((field) => (
                 <Space.Compact key={field.key} block style={{ marginTop: 4 }}>
                   <Form.Item name={field.name} noStyle>
-                    <Input />
+                    <Input className="phoenix-ltr" />
                   </Form.Item>
                   <InputAddon onClick={() => remove(field.name)}>
                     <MinusOutlined />
@@ -227,7 +253,7 @@ export default function DnsServerModal({
               {fields.map((field) => (
                 <Space.Compact key={field.key} block style={{ marginTop: 4 }}>
                   <Form.Item name={field.name} noStyle>
-                    <Input />
+                    <Input className="phoenix-ltr" />
                   </Form.Item>
                   <InputAddon onClick={() => remove(field.name)}>
                     <MinusOutlined />
@@ -245,7 +271,7 @@ export default function DnsServerModal({
               {fields.map((field) => (
                 <Space.Compact key={field.key} block style={{ marginTop: 4 }}>
                   <Form.Item name={field.name} noStyle>
-                    <Input />
+                    <Input className="phoenix-ltr" />
                   </Form.Item>
                   <InputAddon onClick={() => remove(field.name)}>
                     <MinusOutlined />
@@ -255,6 +281,18 @@ export default function DnsServerModal({
             </Form.Item>
           )}
         </Form.List>
+
+        {showMixedWarning && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            title={t(
+              'pages.xray.dns.mixedExpectIPsWarning',
+              'Mixing plain IP/CIDR entries with geoip: rules in Expect/Unexpected IPs can misbehave in Xray-core v26.12.22+.',
+            )}
+          />
+        )}
 
         <Divider style={{ margin: '5px 0' }} />
 
