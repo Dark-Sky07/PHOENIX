@@ -1858,6 +1858,23 @@ service_stop_for_update() {
     wait_for_service_stop
 }
 
+cleanup_removed_smartdns_units() {
+    local changed=0
+    local unit
+    for unit in phoenix-smartdns-relay.service phoenix-smartdns-dot-relay.service; do
+        if [[ -f "/etc/systemd/system/${unit}" ]]; then
+            systemctl stop "${unit}" >/dev/null 2>&1 || true
+            systemctl disable "${unit}" >/dev/null 2>&1 || true
+            rm -f "/etc/systemd/system/${unit}"
+            changed=1
+        fi
+    done
+    if [[ "${changed}" -eq 1 ]]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        echo -e "${green}Removed legacy PHOENIX Smart DNS relay systemd unit(s).${plain}"
+    fi
+}
+
 service_start_after_update() {
     if [[ "$release" == "alpine" ]]; then
         if ! rc-service x-ui start; then
@@ -1865,6 +1882,7 @@ service_start_after_update() {
             return 1
         fi
     else
+        cleanup_removed_smartdns_units
         if ! systemctl daemon-reload; then
             echo -e "${red}systemd could not reload unit definitions; inspect: systemctl status x-ui -l --no-pager${plain}"
             return 1

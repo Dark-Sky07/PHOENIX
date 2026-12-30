@@ -14,7 +14,6 @@ import {
   DashboardOutlined,
   DatabaseOutlined,
   GithubOutlined,
-  GlobalOutlined,
   IdcardOutlined,
   ImportOutlined,
   LogoutOutlined,
@@ -68,8 +67,7 @@ type IconName =
   | 'fleet'
   | 'profile'
   | 'commercial'
-  | 'salesbot'
-  | 'smartdns';
+  | 'salesbot';
 
 const iconByName: Record<IconName, ComponentType> = {
   dashboard: DashboardOutlined,
@@ -88,7 +86,6 @@ const iconByName: Record<IconName, ComponentType> = {
   profile: IdcardOutlined,
   commercial: CreditCardOutlined,
   salesbot: RobotOutlined,
-  smartdns: GlobalOutlined,
 };
 
 type NavTab = { key: string; icon: IconName; title: string; group?: 'overview' | 'manage' | 'system' };
@@ -277,7 +274,6 @@ export default function AppSidebar() {
       { key: '/xray#outbound', icon: 'outbound', title: t('pages.xray.Outbounds'), group: 'manage' },
       { key: '/settings', icon: 'setting', title: t('menu.settings'), group: 'system' },
       { key: '/vps-optimizer', icon: 'optimizer', title: t('menu.vpsOptimizer', 'VPS Optimizer'), group: 'system' },
-      { key: '/smart-dns', icon: 'smartdns', title: t('menu.smartDns', 'Smart DNS'), group: 'system' },
       { key: '/xray', icon: 'tool', title: t('menu.xray'), group: 'system' },
       { key: '/api-docs', icon: 'apidocs', title: t('menu.apiDocs'), group: 'system' },
       { key: LOGOUT_KEY, icon: 'logout', title: t('logout') },

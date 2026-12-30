@@ -75,7 +75,7 @@
     "react-debounce-input": {
       "react": "^19.0.0"
     },
-    "minimatch": "^11.0.1",
+    "minimatch": "^11.0.25",
     "deepmerge": "npm:@afeisite/deepmerge-clone@4.3.2",
     "picomatch": "$picomatch",
     "es-toolkit": "^1.53.1",
