@@ -109,8 +109,6 @@ func TestAPIRoutesDocumented(t *testing.T) {
 			basePath = "/panel/api/reseller"
 		case "salesbot.go":
 			basePath = "/panel/api/salesbot"
-		case "smartdns.go":
-			basePath = "/panel/api/smart-dns"
 		case "auth.go":
 			basePath = "/panel/api/auth"
 		case "websocket.go":
