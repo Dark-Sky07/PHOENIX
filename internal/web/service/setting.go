@@ -1580,3 +1580,11 @@ func (s *SettingService) SaveISPHealthSettings(cfg ISPHealthSettings) error {
 	DefaultISPMonitor.SetEnabled(cfg.Enabled)
 	return nil
 }
+
+// CleanupRemovedSmartDnsSetting removes the legacy smartDnsConfig setting key
+// left behind by the removed Smart DNS feature (v7.3.0/v7.4.0) without touching
+// native/Xray DNS, inbounds, clients, or any other panel settings.
+func CleanupRemovedSmartDnsSetting() error {
+	db := database.GetDB()
+	return db.Where("key = ?", "smartDnsConfig").Delete(&model.Setting{}).Error
+}
