@@ -12,6 +12,7 @@ export type ExternalProxyForceTls = z.infer<typeof ExternalProxyForceTlsSchema>;
 // panel form ships rows of this shape; link generators iterate them when
 // stream.externalProxy is non-empty.
 export const ExternalProxyEntrySchema = z.object({
+  enabled: z.boolean().optional(),
   forceTls: ExternalProxyForceTlsSchema.default('same'),
   dest: z.string().default(''),
   port: PortSchema.default(443),
