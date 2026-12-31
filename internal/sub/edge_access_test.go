@@ -257,7 +257,6 @@ func TestExternalProxyBuildersSkipMalformedEntries(t *testing.T) {
 	}
 }
 
-
 func TestFilterEnabledExternalProxiesAndEndpoint(t *testing.T) {
 	entries := []any{
 		map[string]any{"dest": "198.51.100.1", "port": float64(443), "remark": "Implicit"},
