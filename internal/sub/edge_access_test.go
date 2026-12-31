@@ -256,3 +256,28 @@ func TestExternalProxyBuildersSkipMalformedEntries(t *testing.T) {
 		t.Fatalf("malformed entries should be skipped without panicking, got %q", links)
 	}
 }
+
+
+func TestFilterEnabledExternalProxiesAndEndpoint(t *testing.T) {
+	entries := []any{
+		map[string]any{"dest": "198.51.100.1", "port": float64(443), "remark": "Implicit"},
+		map[string]any{"dest": "198.51.100.2", "port": float64(443), "remark": "Explicit", "enabled": true},
+		map[string]any{"dest": "198.51.100.3", "port": float64(443), "remark": "Disabled", "enabled": false},
+	}
+	filtered := filterEnabledExternalProxies(entries)
+	if len(filtered) != 2 {
+		t.Fatalf("expected 2 enabled entries, got %d", len(filtered))
+	}
+	if _, _, _, _, _, ok := externalProxyEndpoint(entries[2]); ok {
+		t.Fatalf("expected disabled entry to be rejected by externalProxyEndpoint")
+	}
+	if _, _, _, _, _, ok := externalProxyEndpoint(entries[0]); !ok {
+		t.Fatalf("expected entry without enabled field to default to enabled")
+	}
+	if _, _, _, _, _, ok := externalProxyEndpoint(entries[1]); !ok {
+		t.Fatalf("expected entry with enabled=true to be accepted")
+	}
+	if len(entries) != 3 {
+		t.Fatalf("expected original slice length 3, got %d", len(entries))
+	}
+}
