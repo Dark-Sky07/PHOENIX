@@ -14,6 +14,11 @@
   background: var(--ant-color-fill-quaternary);
 }
 
+.ext-proxy-card--disabled {
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
 .ext-proxy-card__head {
   display: flex;
   align-items: center;
