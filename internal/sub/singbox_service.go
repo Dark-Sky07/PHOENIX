@@ -93,6 +93,9 @@ func (s *SubSingboxService) getOutbounds(inbound *model.Inbound, client model.Cl
 	}
 
 	externalProxies, ok := stream["externalProxy"].([]any)
+	if ok {
+		externalProxies = filterEnabledExternalProxies(externalProxies)
+	}
 	hasExternalProxy := ok && len(externalProxies) > 0
 	if hasExternalProxy {
 		externalProxies = resolveSmartExternalProxyList(externalProxies, inbound, client.Email)
