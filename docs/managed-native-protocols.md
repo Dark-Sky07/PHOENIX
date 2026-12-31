@@ -7,7 +7,7 @@ do not accept arbitrary sing-box JSON.
 ## Release and platform contract
 
 - Linux release archives include `bin/sing-box`, built from pinned
-  sing-box `v1.14.6` source with
+  sing-box `v1.14.12` source with
   `with_quic,with_naive_outbound,with_v2ray_api,with_purego`.
 - The build is source-hash verified and explicitly enables `v2ray_api`, which
   is absent from the upstream documented default build-tag list but required by
