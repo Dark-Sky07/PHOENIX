@@ -139,6 +139,9 @@ func (s *SubClashService) getProxies(inbound *model.Inbound, client model.Client
 		defaultDest = host
 	}
 	externalProxies, ok := stream["externalProxy"].([]any)
+	if ok {
+		externalProxies = filterEnabledExternalProxies(externalProxies)
+	}
 	hasExternalProxy := ok && len(externalProxies) > 0
 	if hasExternalProxy {
 		externalProxies = resolveSmartExternalProxyList(externalProxies, inbound, client.Email)
