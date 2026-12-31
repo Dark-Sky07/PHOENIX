@@ -45,7 +45,7 @@ const PRESETS: DnsPreset[] = [
   { name: 'Control D Malware (DoH)', category: 'global', kind: 'security', isDoh: true, data: ['https+local://freedns.controld.com/p1', '76.76.2.1', '76.76.10.1', '2606:1a40::1', '2606:1a40:1::1'] },
   { name: 'Control D Ads & Trackers (DoH)', category: 'global', kind: 'adblock', isDoh: true, data: ['https+local://freedns.controld.com/p2', '76.76.2.2', '76.76.10.2', '2606:1a40::2', '2606:1a40:1::2'] },
   { name: 'OpenDNS Home', category: 'global', kind: 'dns', data: ['208.67.222.222', '208.67.220.220', '2620:119:35::35', '2620:119:53::53'] },
-  { name: 'OpenDNS (DoH)', category: 'global', kind: 'doh', isDoh: true, data: ['https+local://doh.opendns.com/dns-query'], '208.67.222.222', '208.67.220.220', '2620:119:35::35', '2620:119:53::53'] },
+  { name: 'OpenDNS (DoH)', category: 'global', kind: 'doh', isDoh: true, data: ['https+local://doh.opendns.com/dns-query', '208.67.222.222', '208.67.220.220', '2620:119:35::35', '2620:119:53::53'] },
   { name: 'OpenDNS FamilyShield', category: 'global', kind: 'family', data: ['208.67.222.123', '208.67.220.123', '2620:119:35::123', '2620:119:53::123'] },
   { name: 'CleanBrowsing Security', category: 'global', kind: 'security', data: ['185.228.168.9', '185.228.169.9'] },
   { name: 'CleanBrowsing Security (DoH)', category: 'global', kind: 'security', isDoh: true, data: ['https+local://doh.cleanbrowsing.org/doh/security-filter/', '185.228.168.9', '185.228.169.9'] },
