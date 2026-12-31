@@ -773,7 +773,8 @@ func (s *SubService) genTuicLink(inbound *model.Inbound, email string) string {
 	params["allow_insecure"] = "0"
 
 	stream := unmarshalStreamSettings(inbound.StreamSettings)
-	externalProxies, _ := stream["externalProxy"].([]any)
+	rawExternalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies := filterEnabledExternalProxies(rawExternalProxies)
 	if len(externalProxies) > 0 {
 		links := make([]string, 0, len(externalProxies))
 		for _, externalProxy := range externalProxies {
@@ -863,7 +864,8 @@ func (s *SubService) genVmessLink(inbound *model.Inbound, email string) string {
 	obj["id"] = clients[clientIndex].ID
 	obj["scy"] = clients[clientIndex].Security
 
-	externalProxies, _ := stream["externalProxy"].([]any)
+	rawExternalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies := filterEnabledExternalProxies(rawExternalProxies)
 	if strictProxies, strict := s.strictTunnelExternalProxies(inbound); strict {
 		// A configured strict route fails closed. Never emit the normal server
 		// address while cloudflared is starting, degraded, or unverified.
@@ -943,7 +945,8 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 		}
 	}
 
-	externalProxies, _ := stream["externalProxy"].([]any)
+	rawExternalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies := filterEnabledExternalProxies(rawExternalProxies)
 	if strictProxies, strict := s.strictTunnelExternalProxies(inbound); strict {
 		// A configured strict route fails closed. Never emit the normal server
 		// address while cloudflared is starting, degraded, or unverified.
@@ -1005,7 +1008,8 @@ func (s *SubService) genTrojanLink(inbound *model.Inbound, email string) string 
 		params["security"] = "none"
 	}
 
-	externalProxies, _ := stream["externalProxy"].([]any)
+	rawExternalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies := filterEnabledExternalProxies(rawExternalProxies)
 	if strictProxies, strict := s.strictTunnelExternalProxies(inbound); strict {
 		// A configured strict route fails closed. Never emit the normal server
 		// address while cloudflared is starting, degraded, or unverified.
@@ -1079,7 +1083,8 @@ func (s *SubService) genShadowsocksLink(inbound *model.Inbound, email string) st
 		encPart = fmt.Sprintf("%s:%s:%s", method, inboundPassword, clients[clientIndex].Password)
 	}
 
-	externalProxies, _ := stream["externalProxy"].([]any)
+	rawExternalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies := filterEnabledExternalProxies(rawExternalProxies)
 
 	if len(externalProxies) > 0 {
 		proxyParams := cloneStringMap(params)
@@ -1185,7 +1190,8 @@ func (s *SubService) genHysteriaLink(inbound *model.Inbound, email string) strin
 	// server's own IP/port even when the admin configured an alternate
 	// endpoint (e.g. a CDN hostname + port that forwards to the node).
 	// Matches the behaviour of genVlessLink / genTrojanLink / ….
-	externalProxies, _ := stream["externalProxy"].([]any)
+	rawExternalProxies, _ := stream["externalProxy"].([]any)
+	externalProxies := filterEnabledExternalProxies(rawExternalProxies)
 	if len(externalProxies) > 0 {
 		links := make([]string, 0, len(externalProxies))
 		for _, externalProxy := range externalProxies {
@@ -1950,9 +1956,31 @@ func (s *SubService) buildVmessExternalProxyLinks(externalProxies []any, baseObj
 // emitters. Stream settings are mutable panel data and may predate the form
 // schema, so malformed entries must be skipped instead of panicking while a
 // subscriber refreshes their profile.
+func isExternalProxyDisabled(ep map[string]any) bool {
+	enabled, ok := ep["enabled"].(bool)
+	return ok && !enabled
+}
+
+func filterEnabledExternalProxies(list []any) []any {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]any, 0, len(list))
+	for _, raw := range list {
+		if ep, ok := raw.(map[string]any); ok && isExternalProxyDisabled(ep) {
+			continue
+		}
+		out = append(out, raw)
+	}
+	return out
+}
+
 func externalProxyEndpoint(raw any) (map[string]any, string, int, string, string, bool) {
 	ep, ok := raw.(map[string]any)
 	if !ok || ep == nil {
+		return nil, "", 0, "", "", false
+	}
+	if isExternalProxyDisabled(ep) {
 		return nil, "", 0, "", "", false
 	}
 	dest, _ := ep["dest"].(string)

@@ -1395,6 +1395,10 @@ export function resolveSmartExternalProxy(
 // pieces to compose into the per-link remark — 'i' = inbound remark,
 // 'e' = client email, 'o' = externalProxy remark. Defaults to '-io'
 // (dash-separated, inbound + email + proxy).
+export function isExternalProxyEnabled(ep: ExternalProxyEntry | null | undefined): boolean {
+  return ep?.enabled !== false;
+}
+
 export function genAllLinks(input: GenAllLinksInput): GenAllLinksEntry[] {
   const {
     inbound,
@@ -1419,8 +1423,8 @@ export function genAllLinks(input: GenAllLinksInput): GenAllLinksEntry[] {
       .join(separationChar);
   };
 
-  const externals = inbound.streamSettings?.externalProxy;
-  if (!externals || externals.length === 0) {
+  const externals = (inbound.streamSettings?.externalProxy ?? []).filter(isExternalProxyEnabled);
+  if (externals.length === 0) {
     const r = composeRemark('');
     return [{ remark: r, link: genLink({ inbound, address: addr, port, forceTls: 'same', remark: r, client }) }];
   }

@@ -8,6 +8,7 @@ import { ALPN_OPTION, UTLS_FINGERPRINT } from '@/schemas/primitives';
 import './external-proxy.css';
 
 const newEntry = () => ({
+  enabled: true,
   forceTls: 'same',
   dest: '',
   port: 443,
@@ -51,7 +52,7 @@ export default function ExternalProxyForm({
       shouldUpdate={(prev, curr) => {
         const a = (prev.streamSettings as { externalProxy?: unknown[] } | undefined)?.externalProxy;
         const b = (curr.streamSettings as { externalProxy?: unknown[] } | undefined)?.externalProxy;
-        return (Array.isArray(a) ? a.length : 0) !== (Array.isArray(b) ? b.length : 0);
+        return (Array.isArray(a) ? a.length : 0) !== (Array.isArray(b) ? b.length : 0) || a?.map?.((x) => (x as { enabled?: boolean })?.enabled).join(',') !== b?.map?.((x) => (x as { enabled?: boolean })?.enabled).join(',');
       }}
     >
       {({ getFieldValue }) => {
@@ -68,10 +69,16 @@ export default function ExternalProxyForm({
                   {(fields, { add, remove }) => (
                     <>
                       <div className="ext-proxy-list">
-                        {fields.map((field, idx) => (
-                          <div key={field.key} className="ext-proxy-card">
+                        {fields.map((field, idx) => {
+                      const entryEnabled = getFieldValue(['streamSettings', 'externalProxy', field.name, 'enabled']) !== false;
+                      return (
+                          <div key={field.key} className={entryEnabled ? 'ext-proxy-card' : 'ext-proxy-card ext-proxy-card--disabled'}>
                             <div className="ext-proxy-card__head">
                               <span className="ext-proxy-card__title">#{idx + 1}</span>
+                              <Space size={8} align="center">
+                                  <Form.Item name={[field.name, 'enabled']} valuePropName="checked" getValueProps={(v) => ({ checked: v !== false })} noStyle>
+                                  <Switch size="small" />
+                                </Form.Item>    
                               <Button
                                 size="small"
                                 type="text"
@@ -79,6 +86,7 @@ export default function ExternalProxyForm({
                                 icon={<DeleteOutlined />}
                                 onClick={() => remove(field.name)}
                               />
+                                </Space>
                             </div>
                             <div className="ext-proxy-grid ext-proxy-grid--dest">
                               <Field label={t('pages.inbounds.form.forceTls')}>
@@ -185,7 +193,7 @@ export default function ExternalProxyForm({
                               }}
                             </Form.Item>
                           </div>
-                        ))}
+                        ); })}
                       </div>
                       <Button
                         className="ext-proxy-add"

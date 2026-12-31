@@ -9,8 +9,8 @@
 # platform-default tag lists, which vary between Linux and other releases.
 set -eu
 
-SING_BOX_VERSION="${SING_BOX_VERSION:-1.14.6}"
-SING_BOX_SHA256="${SING_BOX_SHA256:-46ba93259c6e3301f85a7b492aa9c061157ed215da52f1b7d73b0f4cdf9c809d}"
+SING_BOX_VERSION="${SING_BOX_VERSION:-1.14.12}"
+SING_BOX_SHA256="${SING_BOX_SHA256:-ea288734cd179247ddf340053c51f67b3cab3fec9ef0cd5cc7a4ab16d81f2c12}"
 # Naive outbound uses Cronet. with_purego keeps the sing-box executable
 # portable while the matching published libcronet.so is placed beside it.
 SING_BOX_BUILD_TAGS="${SING_BOX_BUILD_TAGS:-with_quic,with_naive_outbound,with_v2ray_api,with_purego}"
