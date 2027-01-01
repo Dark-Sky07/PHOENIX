@@ -439,6 +439,7 @@ func (s *Server) startTask(restartXray bool) {
 		}
 	})
 	s.cron.AddJob("@every 30s", job.NewOutboundWatchdogJob())
+	s.cron.AddJob("@every 10m", job.NewCleanEgressJob())
 	// Smart Direct checks existing WireGuard-routed inbounds every 15 minutes.
 	// It is read-only by default; only an explicit same-location group may move
 	// its running balancer to a country-verified backup. It never changes
