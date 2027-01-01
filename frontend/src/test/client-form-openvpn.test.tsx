@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 
@@ -127,5 +127,47 @@ describe('OpenVPN inbounds in client attach lists', () => {
     );
 
     expectOpenVpnAttachable(openSelectByPlaceholder('Target inbounds'));
+  });
+});
+describe('ClientFormModal flow selector on Basics tab', () => {
+  it('shows Flow selector on Basics tab after selecting a tlsFlowCapable inbound and submits selected flow', async () => {
+    const save = vi.fn().mockResolvedValue({ success: true, msg: '' });
+    renderWithProviders(
+      <ClientFormModal
+        open
+        mode="add"
+        client={null}
+        inbounds={inbounds}
+        save={save}
+        onOpenChange={() => {}}
+      />,
+    );
+
+    expect(screen.queryByText('Flow')).toBeNull();
+
+    openSelectByPlaceholder('Select one or more inbounds');
+    fireEvent.click(
+      Array.from(
+        document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option'),
+      ).find((o) => (o.getAttribute('title') ?? o.textContent ?? '').includes('VLESS Server')) as HTMLElement,
+    );
+
+    const flowLabel = await screen.findByText('Flow');
+    expect(flowLabel).toBeTruthy();
+
+    const flowItem = flowLabel.closest('.ant-form-item') as HTMLElement;
+    const flowSelect = flowItem.querySelector('.ant-select-selector') as HTMLElement;
+    fireEvent.mouseDown(flowSelect);
+    const visionOption = Array.from(
+      document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option'),
+    ).find((o) => (o.getAttribute('title') ?? o.textContent ?? '').trim() === 'xtls-rprx-vision') as HTMLElement;
+    fireEvent.click(visionOption);
+
+    const okBtn = screen.getByRole('button', { name: /^create$/i });
+    fireEvent.click(okBtn);
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const [payload] = save.mock.calls[0];
+    expect(payload?.client?.flow).toBe('xtls-rprx-vision');
   });
 });
