@@ -79,18 +79,25 @@ function reverseSniffingFromWire(raw: unknown): ReverseSniffingForm {
 }
 
 function vmessFromWire(raw: Raw): VmessOutboundFormSettings {
+  let address = asString(raw.address);
+  let port = asPort(raw.port, 443);
+  let id = asString(raw.id);
+  let sec = asString(raw.security);
   const vnext = asArray(raw.vnext);
-  const v = asObject(vnext[0]);
-  const u = asObject(asArray(v.users)[0]);
+  if (vnext.length > 0 && !address && !id) {
+    const v = asObject(vnext[0]);
+    const u = asObject(asArray(v.users)[0]);
+    address = asString(v.address);
+    port = asPort(v.port, 443);
+    id = asString(u.id);
+    sec = asString(u.security);
+  }
+  const allowed = ['aes-128-gcm', 'chacha20-poly1305', 'auto', 'none', 'zero'];
   return {
-    address: asString(v.address),
-    port: asPort(v.port, 443),
-    id: asString(u.id),
-    security: ((): VmessOutboundFormSettings['security'] => {
-      const s = asString(u.security);
-      const allowed = ['aes-128-gcm', 'chacha20-poly1305', 'auto', 'none', 'zero'];
-      return (allowed.includes(s) ? s : 'auto') as VmessOutboundFormSettings['security'];
-    })(),
+    address,
+    port,
+    id,
+    security: (allowed.includes(sec) ? sec : 'auto') as VmessOutboundFormSettings['security'],
   };
 }
 
@@ -134,23 +141,47 @@ function vlessFromWire(raw: Raw): VlessOutboundFormSettings {
 }
 
 function trojanFromWire(raw: Raw): TrojanOutboundFormSettings {
-  const s = asObject(asArray(raw.servers)[0]);
+  let address = asString(raw.address);
+  let port = asPort(raw.port, 443);
+  let password = asString(raw.password);
+  const servers = asArray(raw.servers);
+  if (servers.length > 0 && !address && !password) {
+    const s = asObject(servers[0]);
+    address = asString(s.address);
+    port = asPort(s.port, 443);
+    password = asString(s.password);
+  }
   return {
-    address: asString(s.address),
-    port: asPort(s.port, 443),
-    password: asString(s.password),
+    address,
+    port,
+    password,
   };
 }
 
 function shadowsocksFromWire(raw: Raw): ShadowsocksOutboundFormSettings {
-  const s = asObject(asArray(raw.servers)[0]);
+  let address = asString(raw.address);
+  let port = asPort(raw.port, 443);
+  let password = asString(raw.password);
+  let method = asString(raw.method, '2022-blake3-aes-128-gcm');
+  let uot = asBool(raw.uot);
+  let UoTVersion = asNumber(raw.UoTVersion, 1);
+  const servers = asArray(raw.servers);
+  if (servers.length > 0 && !address && !password) {
+    const s = asObject(servers[0]);
+    address = asString(s.address);
+    port = asPort(s.port, 443);
+    password = asString(s.password);
+    method = asString(s.method, '2022-blake3-aes-128-gcm');
+    uot = asBool(s.uot);
+    UoTVersion = asNumber(s.UoTVersion, 1);
+  }
   return {
-    address: asString(s.address),
-    port: asPort(s.port, 443),
-    password: asString(s.password),
-    method: asString(s.method, '2022-blake3-aes-128-gcm') as ShadowsocksOutboundFormSettings['method'],
-    uot: asBool(s.uot),
-    UoTVersion: asNumber(s.UoTVersion, 1),
+    address,
+    port,
+    password,
+    method: method as ShadowsocksOutboundFormSettings['method'],
+    uot,
+    UoTVersion,
   };
 }
 
@@ -162,13 +193,24 @@ interface SimpleAuthFormSettings {
 }
 
 function simpleAuthFromWire(raw: Raw, defaultPort: number): SimpleAuthFormSettings {
-  const s = asObject(asArray(raw.servers)[0]);
-  const u = asObject(asArray(s.users)[0]);
+  let address = asString(raw.address);
+  let port = asPort(raw.port, defaultPort);
+  let user = asString(raw.user);
+  let pass = asString(raw.pass);
+  const servers = asArray(raw.servers);
+  if (servers.length > 0 && !address) {
+    const s = asObject(servers[0]);
+    const u = asObject(asArray(s.users)[0]);
+    address = asString(s.address);
+    port = asPort(s.port, defaultPort);
+    user = asString(u.user);
+    pass = asString(u.pass);
+  }
   return {
-    address: asString(s.address),
-    port: asPort(s.port, defaultPort),
-    user: asString(u.user),
-    pass: asString(u.pass),
+    address,
+    port,
+    user,
+    pass,
   };
 }
 
@@ -420,11 +462,10 @@ export function rawOutboundToFormValues(raw: RawOutboundRow): OutboundFormValues
 
 function vmessToWire(s: VmessOutboundFormSettings) {
   return {
-    vnext: [{
-      address: s.address,
-      port: s.port,
-      users: [{ id: s.id, security: s.security }],
-    }],
+    address: s.address,
+    port: s.port,
+    id: s.id,
+    security: s.security,
   };
 }
 
@@ -465,30 +506,30 @@ function vlessToWire(s: VlessOutboundFormSettings) {
 }
 
 function trojanToWire(s: TrojanOutboundFormSettings) {
-  return { servers: [{ address: s.address, port: s.port, password: s.password }] };
+  return { address: s.address, port: s.port, password: s.password };
 }
 
 function shadowsocksToWire(s: ShadowsocksOutboundFormSettings) {
   return {
-    servers: [{
-      address: s.address,
-      port: s.port,
-      password: s.password,
-      method: s.method,
-      uot: s.uot,
-      UoTVersion: s.UoTVersion,
-    }],
+    address: s.address,
+    port: s.port,
+    password: s.password,
+    method: s.method,
+    uot: s.uot,
+    UoTVersion: s.UoTVersion,
   };
 }
 
 function simpleAuthToWire(s: SimpleAuthFormSettings) {
-  return {
-    servers: [{
-      address: s.address,
-      port: s.port,
-      users: s.user ? [{ user: s.user, pass: s.pass }] : [],
-    }],
+  const result: Raw = {
+    address: s.address,
+    port: s.port,
   };
+  if (s.user) {
+    result.user = s.user;
+    result.pass = s.pass;
+  }
+  return result;
 }
 
 function wireguardToWire(s: WireguardOutboundFormSettings) {
