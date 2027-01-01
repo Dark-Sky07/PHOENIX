@@ -156,8 +156,8 @@ describe('ClientFormModal flow selector on Basics tab', () => {
     expect(flowLabel).toBeTruthy();
 
     const flowItem = flowLabel.closest('.ant-form-item') as HTMLElement;
-    const flowSelect = flowItem.querySelector('.ant-select-selector') as HTMLElement;
-    fireEvent.mouseDown(flowSelect);
+    const flowSelect = flowItem.querySelector('.ant-select') as HTMLElement;
+    fireEvent.mouseDown((flowSelect.querySelector('.ant-select-selector') ?? flowSelect) as HTMLElement);
     const visionOption = Array.from(
       document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option'),
     ).find((o) => (o.getAttribute('title') ?? o.textContent ?? '').trim() === 'xtls-rprx-vision') as HTMLElement;
