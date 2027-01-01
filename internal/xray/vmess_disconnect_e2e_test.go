@@ -123,7 +123,7 @@ func TestExperimentalVMessDisconnect(t *testing.T) {
 }
 
 func vmessTestOutbound(tag, id string, port int) map[string]any {
-	return map[string]any{"tag": tag, "protocol": "vmess", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": port, "users": []any{map[string]any{"id": id, "security": "auto"}}}}}}
+	return map[string]any{"tag": tag, "protocol": "vmess", "settings": map[string]any{"address": "127.0.0.1", "port": port, "id": id, "security": "auto"}}
 }
 
 func vmessTestSOCKS(t *testing.T, port, target int) net.Conn {
@@ -269,7 +269,7 @@ func TestExperimentalShadowsocksTCPDisconnect(t *testing.T) {
 }
 
 func shadowsocksTestOutbound(tag, password string, port int) map[string]any {
-	return map[string]any{"tag": tag, "protocol": "shadowsocks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": port, "method": "aes-128-gcm", "password": password}}}}
+	return map[string]any{"tag": tag, "protocol": "shadowsocks", "settings": map[string]any{"address": "127.0.0.1", "port": port, "method": "aes-128-gcm", "password": password}}
 }
 
 // SOCKS acknowledges before upstream authentication. Xray can deliberately
@@ -405,7 +405,7 @@ func TestExperimentalShadowsocks2022TCPDisconnect(t *testing.T) {
 }
 
 func shadowsocks2022TestOutbound(tag, password string, port int) map[string]any {
-	return map[string]any{"tag": tag, "protocol": "shadowsocks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": port, "method": "2022-blake3-aes-128-gcm", "password": password}}}}
+	return map[string]any{"tag": tag, "protocol": "shadowsocks", "settings": map[string]any{"address": "127.0.0.1", "port": port, "method": "2022-blake3-aes-128-gcm", "password": password}}
 }
 
 func ss2022DirectTCP(t *testing.T, serverPort int, password string, targetPort int) net.Conn {
