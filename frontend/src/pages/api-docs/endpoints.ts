@@ -1850,6 +1850,21 @@ export const sections: readonly Section[] = [
         path: '/panel/api/xray/watchdog/check',
         summary: 'Immediately probe the active primary outbound and fail over to the fastest healthy candidate if unreachable.',
       },
+      {
+        method: 'GET',
+        path: '/panel/api/xray/clean-egress',
+        summary: 'Return the Anti-CAPTCHA / Clean Egress configuration, latest dual-stack IPv4/IPv6 reputation probe status, available outbound tags, and Telegram readiness.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/clean-egress',
+        summary: 'Validate and save the Anti-CAPTCHA / Clean Egress configuration (domainStrategy, DNS queryStrategy alignment, target outbound tag, domain categories, custom domains, probe interval, cooldown, and Telegram alerts).',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/xray/clean-egress/probe',
+        summary: 'Run an on-demand dual-stack IPv4/IPv6 egress reputation probe across curated targets and return updated status.',
+      },
     ],
   },
 
