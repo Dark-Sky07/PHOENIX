@@ -34,6 +34,7 @@ type XraySettingController struct {
 	NordService                 integration.NordService
 	OutboundSubscriptionService service.OutboundSubscriptionService
 	OutboundWatchdogService     service.OutboundWatchdogService
+	CleanEgressService          service.CleanEgressService
 	DirectAccessService         service.DirectAccessService
 	EdgeAccessService           service.EdgeAccessService
 	CloudflareTunnelService     service.CloudflareTunnelService
@@ -123,6 +124,9 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/outbound-subs/parse", a.parseOutboundSubURL) // preview without saving
 	g.GET("/watchdog/status", a.getWatchdogStatus)
 	g.POST("/watchdog/check", a.runWatchdogCheck)
+	g.GET("/clean-egress", a.getCleanEgressStatus)
+	g.POST("/clean-egress", a.saveCleanEgressConfig)
+	g.POST("/clean-egress/probe", a.runCleanEgressProbe)
 }
 
 // getXraySetting retrieves the Xray configuration template, inbound tags, and outbound test URL.
@@ -995,6 +999,32 @@ func (a *XraySettingController) getWatchdogStatus(c *gin.Context) {
 
 func (a *XraySettingController) runWatchdogCheck(c *gin.Context) {
 	st, err := a.OutboundWatchdogService.CheckAndFailover(true)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+		return
+	}
+	jsonObj(c, st, nil)
+}
+
+func (a *XraySettingController) getCleanEgressStatus(c *gin.Context) {
+	jsonObj(c, a.CleanEgressService.Status(), nil)
+}
+
+func (a *XraySettingController) saveCleanEgressConfig(c *gin.Context) {
+	var req service.CleanEgressConfig
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+		return
+	}
+	if _, err := a.CleanEgressService.SaveConfig(req); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+		return
+	}
+	jsonObj(c, a.CleanEgressService.Status(), nil)
+}
+
+func (a *XraySettingController) runCleanEgressProbe(c *gin.Context) {
+	st, err := a.CleanEgressService.ProbeNow(true)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
 		return

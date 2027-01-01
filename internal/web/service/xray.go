@@ -366,6 +366,10 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	if prepend, appendList, err := subSvc.activeOutboundsSplit(); err == nil && (len(prepend) > 0 || len(appendList) > 0) {
 		mergeSubscriptionOutbounds(xrayConfig, prepend, appendList)
 	}
+	// Apply Anti-CAPTCHA / Clean Egress strategy, DNS queryStrategy alignment,
+	// and targeted routing rules (no-op when disabled; skips missing outbound tags).
+	cleanEgressSvc := &CleanEgressService{}
+	ApplyCleanEgressToXrayConfig(xrayConfig, cleanEgressSvc.GetConfig())
 
 	// Route opted-in local mtproto inbounds through the core's router. Each one
 	// gets a loopback SOCKS bridge — tagged with the inbound's own tag so it is

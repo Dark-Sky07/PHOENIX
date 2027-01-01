@@ -14288,6 +14288,94 @@
         }
       }
     },
+    "/panel/api/xray/clean-egress": {
+      "get": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Return the Anti-CAPTCHA / Clean Egress configuration, latest dual-stack IPv4/IPv6 reputation probe status, available outbound tags, and Telegram readiness.",
+        "operationId": "get_panel_api_xray_clean_egress",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Validate and save the Anti-CAPTCHA / Clean Egress configuration (domainStrategy, DNS queryStrategy alignment, target outbound tag, domain categories, custom domains, probe interval, cooldown, and Telegram alerts).",
+        "operationId": "post_panel_api_xray_clean_egress",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/xray/clean-egress/probe": {
+      "post": {
+        "tags": [
+          "Xray Settings"
+        ],
+        "summary": "Run an on-demand dual-stack IPv4/IPv6 egress reputation probe across curated targets and return updated status.",
+        "operationId": "post_panel_api_xray_clean_egress_probe",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/{subPath}{subid}": {
       "get": {
         "tags": [
