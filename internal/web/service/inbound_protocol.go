@@ -44,7 +44,7 @@ func inboundCanEnableTlsFlow(protocol, streamSettings, settings string) bool {
 		return false
 	}
 	switch stream.Network {
-	case "tcp":
+	case "tcp", "raw":
 		return stream.Security == "tls" || stream.Security == "reality"
 	case "xhttp":
 		return vlessEncryptionEnabled(settings)

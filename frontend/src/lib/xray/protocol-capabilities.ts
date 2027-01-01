@@ -55,7 +55,7 @@ export function canEnableTlsFlow(values: CapabilityProtocolSlice): boolean {
   const security = values.streamSettings?.security;
 
   // Classic XTLS Vision: raw TCP carried over TLS or REALITY.
-  if (network === 'tcp' && (security === 'tls' || security === 'reality')) return true;
+  if ((network === 'tcp' || network === 'raw') && (security === 'tls' || security === 'reality')) return true;
 
   // vlessenc carries Vision over XHTTP without transport TLS.
   if (network === 'xhttp' && hasVlessEncryption(values.settings)) return true;
