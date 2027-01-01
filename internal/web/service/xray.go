@@ -370,7 +370,7 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	// and targeted routing rules (no-op when disabled; skips missing outbound tags).
 	cleanEgressSvc := &CleanEgressService{}
 	ApplyCleanEgressToXrayConfig(xrayConfig, cleanEgressSvc.GetConfig())
-	
+
 	// Route opted-in local mtproto inbounds through the core's router. Each one
 	// gets a loopback SOCKS bridge — tagged with the inbound's own tag so it is
 	// matchable in routing rules — that its mtg sidecar dials Telegram through.
