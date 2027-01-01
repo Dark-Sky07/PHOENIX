@@ -12,7 +12,7 @@ import {
 // emission, blackhole type wrap, dns rule normalization, mux gating.
 
 describe('outbound-form-adapter: round-trip', () => {
-  it('vmess flattens vnext to address/port/id/security and re-nests', () => {
+  it('vmess reads legacy vnext and emits flat address/port/id/security', () => {
     const wire = {
       protocol: 'vmess',
       tag: 'outbound-vmess',
@@ -37,13 +37,13 @@ describe('outbound-form-adapter: round-trip', () => {
       protocol: 'vmess',
       tag: 'outbound-vmess',
       settings: {
-        vnext: [{
-          address: '1.2.3.4',
-          port: 443,
-          users: [{ id: '11111111-2222-4333-8444-555555555555', security: 'auto' }],
-        }],
+        address: '1.2.3.4',
+        port: 443,
+        id: '11111111-2222-4333-8444-555555555555',
+        security: 'auto',
       },
     });
+    expect(back.settings).not.toHaveProperty('vnext');
   });
 
   it('vless preserves flat shape and emits reverse only when reverseTag is set', () => {
@@ -129,7 +129,7 @@ describe('outbound-form-adapter: round-trip', () => {
     expect(back.settings).not.toHaveProperty('testseed');
   });
 
-  it('trojan flattens servers[0] and re-nests', () => {
+  it('trojan reads legacy servers[0] and emits flat settings', () => {
     const wire = {
       protocol: 'trojan',
       settings: { servers: [{ address: 's', port: 443, password: 'pw' }] },
@@ -139,11 +139,11 @@ describe('outbound-form-adapter: round-trip', () => {
       expect(form.settings).toEqual({ address: 's', port: 443, password: 'pw' });
     }
     expect(formValuesToWirePayload(form).settings).toEqual({
-      servers: [{ address: 's', port: 443, password: 'pw' }],
+      address: 's', port: 443, password: 'pw',
     });
   });
 
-  it('shadowsocks preserves uot + UoTVersion', () => {
+  it('shadowsocks reads legacy servers[0] and emits flat settings with uot + UoTVersion', () => {
     const wire = {
       protocol: 'shadowsocks',
       settings: {
@@ -155,24 +155,28 @@ describe('outbound-form-adapter: round-trip', () => {
     };
     const back = formValuesToWirePayload(rawOutboundToFormValues(wire));
     expect(back.settings).toMatchObject({
-      servers: [{ uot: true, UoTVersion: 2 }],
+      address: 's',
+      port: 443,
+      password: 'pw',
+      method: '2022-blake3-aes-128-gcm',
+      uot: true,
+      UoTVersion: 2,
     });
+    expect(back.settings).not.toHaveProperty('servers');
   });
 
-  it('socks emits users:[] when user is empty, users:[{...}] when set', () => {
+  it('socks emits flat address/port when user is empty and includes user/pass when set', () => {
     const noUser = formValuesToWirePayload(rawOutboundToFormValues({
       protocol: 'socks',
       settings: { servers: [{ address: 's', port: 1080 }] },
     }));
-    expect(noUser.settings).toMatchObject({ servers: [{ users: [] }] });
+    expect(noUser.settings).toEqual({ address: 's', port: 1080 });
 
     const withUser = formValuesToWirePayload(rawOutboundToFormValues({
       protocol: 'socks',
       settings: { servers: [{ address: 's', port: 1080, users: [{ user: 'u', pass: 'p' }] }] },
     }));
-    expect(withUser.settings).toMatchObject({
-      servers: [{ users: [{ user: 'u', pass: 'p' }] }],
-    });
+    expect(withUser.settings).toEqual({ address: 's', port: 1080, user: 'u', pass: 'p' });
   });
 
   it('wireguard csv-joins address and reserved on read, splits on write', () => {
