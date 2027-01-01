@@ -388,6 +388,14 @@ export default function ClientFormModal({
     [form.inboundIds, flowCapableIds],
   );
 
+  const flowOptions = useMemo(
+    () => [
+      { value: '', label: t('none') },
+      ...FLOW_OPTIONS.map((k) => ({ value: k, label: k })),
+    ],
+    [t],
+  );
+
   const showReverseTag = useMemo(
     () => (form.inboundIds || []).some((id) => vlessLikeIds.has(id)),
     [form.inboundIds, vlessLikeIds],
@@ -882,6 +890,21 @@ export default function ClientFormModal({
                       />
                     </Form.Item>
 
+{showFlow && (
+<Row gutter={16}>
+<Col xs={24} md={12}>
+<Form.Item label={t('pages.clients.flow')}>
+<Select
+className="phoenix-ltr"
+value={form.flow}
+onChange={(v) => update('flow', v)}
+options={flowOptions}
+/>
+</Form.Item>
+</Col>
+</Row>
+)}
+
                     <Form.Item>
                       <Switch checked={form.enable} onChange={(v) => update('enable', v)} />
                       <span style={{ marginLeft: 8 }}>{t('enable')}</span>
@@ -954,12 +977,10 @@ export default function ClientFormModal({
                         <Col xs={24} md={12}>
                           <Form.Item label={t('pages.clients.flow')}>
                             <Select
+className="phoenix-ltr"
                               value={form.flow}
                               onChange={(v) => update('flow', v)}
-                              options={[
-                                { value: '', label: t('none') },
-                                ...FLOW_OPTIONS.map((k) => ({ value: k, label: k })),
-                              ]}
+                             options={flowOptions}
                             />
                           </Form.Item>
                         </Col>
