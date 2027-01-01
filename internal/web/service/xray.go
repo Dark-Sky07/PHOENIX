@@ -183,7 +183,8 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	xrayConfig.LogConfig = resolveXrayLogPaths(xrayConfig.LogConfig)
 	xrayConfig.API = ensureAPIServices(xrayConfig.API)
 	xrayConfig.Policy = ensureStatsPolicy(xrayConfig.Policy)
-
+	xrayConfig.OutboundConfigs = xray.NormalizeOutboundsJSON(xrayConfig.OutboundConfigs)
+	
 	// Config generation runs on Xray startup and restart as well as ordinary
 	// admin reads. During a transactional panel replacement the updater keeps a
 	// durable marker until the replacement runtime is stable; traffic counters
