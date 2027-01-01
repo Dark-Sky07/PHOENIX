@@ -7,6 +7,7 @@ export function outboundAddresses(o: OutboundRow): string[] {
   const settings = o.settings as Record<string, unknown> | undefined;
   switch (o.protocol) {
     case Protocols.VMess: {
+      if (settings?.address) return [`${settings.address}:${settings?.port || ''}`];
       const serverObj = settings?.vnext as Array<{ address: string; port: number }> | undefined;
       return serverObj ? serverObj.map((s) => `${s.address}:${s.port}`) : [];
     }
@@ -18,6 +19,7 @@ export function outboundAddresses(o: OutboundRow): string[] {
     case Protocols.Socks:
     case Protocols.Shadowsocks:
     case Protocols.Trojan: {
+      if (settings?.address) return [`${settings.address}:${settings?.port || ''}`];
       const serverObj = settings?.servers as Array<{ address: string; port: number }> | undefined;
       return serverObj ? serverObj.map((s) => `${s.address}:${s.port}`) : [];
     }
