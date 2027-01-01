@@ -1005,28 +1005,29 @@ func (a *XraySettingController) runWatchdogCheck(c *gin.Context) {
 	}
 	jsonObj(c, st, nil)
 }
+
 func (a *XraySettingController) getCleanEgressStatus(c *gin.Context) {
-jsonObj(c, a.CleanEgressService.Status(), nil)
+	jsonObj(c, a.CleanEgressService.Status(), nil)
 }
 
 func (a *XraySettingController) saveCleanEgressConfig(c *gin.Context) {
-var req service.CleanEgressConfig
-if err := c.ShouldBindJSON(&req); err != nil {
-jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
-return
-}
-if _, err := a.CleanEgressService.SaveConfig(req); err != nil {
-jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
-return
-}
-jsonObj(c, a.CleanEgressService.Status(), nil)
+	var req service.CleanEgressConfig
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+		return
+	}
+	if _, err := a.CleanEgressService.SaveConfig(req); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+		return
+	}
+	jsonObj(c, a.CleanEgressService.Status(), nil)
 }
 
 func (a *XraySettingController) runCleanEgressProbe(c *gin.Context) {
-st, err := a.CleanEgressService.ProbeNow(true)
-if err != nil {
-jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
-return
-}
-jsonObj(c, st, nil)
+	st, err := a.CleanEgressService.ProbeNow(true)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+		return
+	}
+	jsonObj(c, st, nil)
 }
