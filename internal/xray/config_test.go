@@ -1,8 +1,8 @@
 package xray
 
 import (
-	"testing"
 	"encoding/json"
+	"testing"
 	"github.com/Dark-Sky07/phoenix/internal/util/json_util"
 )
 
