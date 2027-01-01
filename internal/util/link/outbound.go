@@ -305,9 +305,9 @@ func parseTrojan(link string) (*ParseResult, error) {
 	identity := "trojan:" + u.Scheme + "://" + pw + "@" + host + ":" + strconv.Itoa(port) + "?" + canonicalQuery(params)
 
 	ob := Outbound{
-		"protocol": "trojan",
-		"tag":      decodeHash(u.Fragment),
-		"settings": map[string]any{"address": host, "port": port, "password": pw},
+		"protocol":       "trojan",
+		"tag":            decodeHash(u.Fragment),
+		"settings":       map[string]any{"address": host, "port": port, "password": pw},
 		"streamSettings": stream,
 	}
 	return &ParseResult{Outbound: ob, Identity: identity}, nil
