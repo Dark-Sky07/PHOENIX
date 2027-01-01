@@ -48,11 +48,10 @@ export function createDefaultDNSOutboundSettings(): DNSOutboundSettings {
 
 export function createDefaultVmessOutboundSettings(): VmessOutboundSettings {
   return {
-    vnext: [{
-      address: '',
-      port: 443,
-      users: [{ id: '', security: 'auto' }],
-    }],
+    address: '',
+    port: 443,
+    id: '',
+    security: 'auto',
   };
 }
 
@@ -68,7 +67,9 @@ export function createDefaultVlessOutboundSettings(): VlessOutboundSettings {
 
 export function createDefaultTrojanOutboundSettings(): TrojanOutboundSettings {
   return {
-    servers: [{ address: '', port: 443, password: '' }],
+    address: '',
+    port: 443,
+    password: '',
   };
 }
 
@@ -79,24 +80,24 @@ export function createDefaultTrojanOutboundSettings(): TrojanOutboundSettings {
 // initial state instead of an empty Select.
 export function createDefaultShadowsocksOutboundSettings(): ShadowsocksOutboundSettings {
   return {
-    servers: [{
-      address: '',
-      port: 443,
-      password: '',
-      method: '2022-blake3-aes-128-gcm',
-    }],
+    address: '',
+    port: 443,
+    password: '',
+    method: '2022-blake3-aes-128-gcm',
   };
 }
 
 export function createDefaultSocksOutboundSettings(): SocksOutboundSettings {
   return {
-    servers: [{ address: '', port: 1080, users: [] }],
+    address: '',
+    port: 1080,
   };
 }
 
 export function createDefaultHttpOutboundSettings(): HttpOutboundSettings {
   return {
-    servers: [{ address: '', port: 8080, users: [] }],
+    address: '',
+    port: 8080,
   };
 }
 

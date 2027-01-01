@@ -241,10 +241,13 @@ func extractOutboundEndpoints(ob map[string]any) []string {
 	}
 	switch protocol {
 	case "vmess":
-		if vnext, ok := settings["vnext"].([]any); ok {
-			for _, v := range vnext {
-				if vm, ok := v.(map[string]any); ok {
-					addServer(vm["address"], vm["port"])
+		addServer(settings["address"], settings["port"])
+		if len(out) == 0 {
+			if vnext, ok := settings["vnext"].([]any); ok {
+				for _, v := range vnext {
+					if vm, ok := v.(map[string]any); ok {
+						addServer(vm["address"], vm["port"])
+					}
 				}
 			}
 		}
@@ -253,10 +256,13 @@ func extractOutboundEndpoints(ob map[string]any) []string {
 	case "hysteria":
 		addServer(settings["address"], settings["port"])
 	case "trojan", "shadowsocks", "http", "socks":
-		if servers, ok := settings["servers"].([]any); ok {
-			for _, sv := range servers {
-				if sm, ok := sv.(map[string]any); ok {
-					addServer(sm["address"], sm["port"])
+		addServer(settings["address"], settings["port"])
+		if len(out) == 0 {
+			if servers, ok := settings["servers"].([]any); ok {
+				for _, sv := range servers {
+					if sm, ok := sv.(map[string]any); ok {
+						addServer(sm["address"], sm["port"])
+					}
 				}
 			}
 		}

@@ -631,6 +631,7 @@ func (p *process) Start() (err error) {
 		}
 	}()
 
+	p.config.OutboundConfigs = NormalizeOutboundsJSON(p.config.OutboundConfigs)
 	data, err := json.MarshalIndent(p.config, "", "  ")
 	if err != nil {
 		return common.NewErrorf("Failed to generate XRAY configuration files: %v", err)

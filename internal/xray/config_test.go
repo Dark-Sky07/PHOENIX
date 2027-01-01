@@ -1,6 +1,7 @@
 package xray
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/Dark-Sky07/phoenix/internal/util/json_util"
@@ -85,6 +86,59 @@ func TestConfigEquals_RawSectionsCompared(t *testing.T) {
 			f.mutator(b)
 			if a.Equals(b) {
 				t.Fatalf("mutating %s should break Equals", f.name)
+			}
+		})
+	}
+}
+
+func TestNormalizeOutboundSettingsFlatPassthrough(t *testing.T) {
+	raw := json_util.RawMessage(`[{"protocol":"vmess","settings":{"address":"1.2.3.4","port":443,"id":"11111111-1111-1111-1111-111111111111","security":"auto"}}]`)
+	got := NormalizeOutboundsJSON(raw)
+	if string(got) != string(raw) {
+		t.Fatalf("expected byte-identical passthrough, got:\n%s", string(got))
+	}
+}
+
+func TestNormalizeOutboundSettingsVmessLegacyVnext(t *testing.T) {
+	raw := json_util.RawMessage(`[{"protocol":"vmess","settings":{"vnext":[{"address":"1.2.3.4","port":443,"users":[{"id":"11111111-1111-1111-1111-111111111111","security":"auto","level":0}]}]}}]`)
+	got := NormalizeOutboundsJSON(raw)
+	var out []map[string]any
+	if err := json.Unmarshal(got, &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	s := out[0]["settings"].(map[string]any)
+	if _, exists := s["vnext"]; exists {
+		t.Fatal("expected vnext to be removed")
+	}
+	if s["address"] != "1.2.3.4" || s["port"] != float64(443) || s["id"] != "11111111-1111-1111-1111-111111111111" {
+		t.Fatalf("unexpected vmess settings: %#v", s)
+	}
+}
+
+func TestNormalizeOutboundSettingsLegacyServers(t *testing.T) {
+	cases := []struct {
+		proto string
+		raw   string
+		key   string
+		want  any
+	}{
+		{"trojan", `[{"protocol":"trojan","settings":{"servers":[{"address":"1.2.3.5","port":443,"password":"pw"}]}}]`, "password", "pw"},
+		{"shadowsocks", `[{"protocol":"shadowsocks","settings":{"servers":[{"address":"1.2.3.6","port":8388,"method":"aes-256-gcm","password":"pw","uot":true}]}}]`, "method", "aes-256-gcm"},
+		{"socks", `[{"protocol":"socks","settings":{"servers":[{"address":"1.2.3.7","port":1080,"users":[{"user":"u1","pass":"p1"}]}]}}]`, "user", "u1"},
+		{"http", `[{"protocol":"http","settings":{"servers":[{"address":"1.2.3.8","port":8080,"users":[]}]}}]`, "port", float64(8080)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.proto, func(t *testing.T) {
+			var out []map[string]any
+			if err := json.Unmarshal(NormalizeOutboundsJSON(json_util.RawMessage(tc.raw)), &out); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			s := out[0]["settings"].(map[string]any)
+			if _, exists := s["servers"]; exists {
+				t.Fatal("expected servers to be removed")
+			}
+			if s[tc.key] != tc.want {
+				t.Fatalf("got %v=%v, want %v", tc.key, s[tc.key], tc.want)
 			}
 		})
 	}
