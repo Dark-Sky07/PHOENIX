@@ -184,7 +184,7 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	xrayConfig.API = ensureAPIServices(xrayConfig.API)
 	xrayConfig.Policy = ensureStatsPolicy(xrayConfig.Policy)
 	xrayConfig.OutboundConfigs = xray.NormalizeOutboundsJSON(xrayConfig.OutboundConfigs)
-	
+
 	// Config generation runs on Xray startup and restart as well as ordinary
 	// admin reads. During a transactional panel replacement the updater keeps a
 	// durable marker until the replacement runtime is stable; traffic counters
@@ -857,7 +857,7 @@ func mergeSubscriptionOutbounds(cfg *xray.Config, prepend, appendList []any) {
 			return
 		}
 	}
-	merged := make([]any, 0, len(prepend)+len(templateOutbounds)+len(appendList))
+	merged := make([]any, 0)
 	merged = append(merged, prepend...)
 	merged = append(merged, templateOutbounds...)
 	merged = append(merged, appendList...)
