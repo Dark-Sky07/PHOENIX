@@ -29,10 +29,11 @@ describe('parseVmessLink', () => {
     expect(out).not.toBeNull();
     expect(out?.protocol).toBe('vmess');
     expect(out?.tag).toBe('imported-vmess');
-    const settings = out?.settings as { vnext: Array<{ address: string; port: number; users: Array<{ id: string; security: string }> }> };
-    expect(settings.vnext[0].address).toBe('1.2.3.4');
-    expect(settings.vnext[0].port).toBe(8443);
-    expect(settings.vnext[0].users[0].id).toBe('11111111-2222-4333-8444-555555555555');
+    const settings = out?.settings as { address: string; port: number; id: string; security: string };
+    expect(settings.address).toBe('1.2.3.4');
+    expect(settings.port).toBe(8443);
+    expect(settings.id).toBe('11111111-2222-4333-8444-555555555555');
+    expect(settings.security).toBe('auto');
     const stream = out?.streamSettings as Record<string, unknown>;
     expect(stream.network).toBe('ws');
     expect(stream.security).toBe('tls');
@@ -197,10 +198,10 @@ describe('parseTrojanLink', () => {
     const link = 'trojan://secret-pw@srv.example:8443?type=ws&security=tls&host=example.com&path=/tj&sni=example.com#imported-trojan';
     const out = parseTrojanLink(link);
     expect(out?.protocol).toBe('trojan');
-    const settings = out?.settings as { servers: Array<{ address: string; port: number; password: string }> };
-    expect(settings.servers[0].address).toBe('srv.example');
-    expect(settings.servers[0].port).toBe(8443);
-    expect(settings.servers[0].password).toBe('secret-pw');
+    const settings = out?.settings as { address: string; port: number; password: string };
+    expect(settings.address).toBe('srv.example');
+    expect(settings.port).toBe(8443);
+    expect(settings.password).toBe('secret-pw');
     const stream = out?.streamSettings as Record<string, unknown>;
     expect(stream.network).toBe('ws');
     expect((stream.wsSettings as Record<string, unknown>).path).toBe('/tj');
@@ -215,11 +216,11 @@ describe('parseShadowsocksLink', () => {
     const out = parseShadowsocksLink(link);
     expect(out?.protocol).toBe('shadowsocks');
     expect(out?.tag).toBe('imported-ss');
-    const settings = out?.settings as { servers: Array<{ address: string; port: number; method: string; password: string }> };
-    expect(settings.servers[0].address).toBe('1.2.3.4');
-    expect(settings.servers[0].port).toBe(8388);
-    expect(settings.servers[0].method).toBe('2022-blake3-aes-128-gcm');
-    expect(settings.servers[0].password).toBe('supersecret');
+    const settings = out?.settings as { address: string; port: number; method: string; password: string };
+    expect(settings.address).toBe('1.2.3.4');
+    expect(settings.port).toBe(8388);
+    expect(settings.method).toBe('2022-blake3-aes-128-gcm');
+    expect(settings.password).toBe('supersecret');
   });
 
   it('keeps the port when the link carries a query string (2022 two-key password)', () => {
@@ -227,11 +228,11 @@ describe('parseShadowsocksLink', () => {
     const out = parseShadowsocksLink(link);
     expect(out?.protocol).toBe('shadowsocks');
     expect(out?.tag).toBe('pahf4urt53');
-    const settings = out?.settings as { servers: Array<{ address: string; port: number; method: string; password: string }> };
-    expect(settings.servers[0].address).toBe('localhost');
-    expect(settings.servers[0].port).toBe(30757);
-    expect(settings.servers[0].method).toBe('2022-blake3-aes-256-gcm');
-    expect(settings.servers[0].password).toBe('/8ltVJiOtk16BhJdoVeTfJCMPBeDhcri2q3tw559Foc=:aHnM0zfzEi7Qz79w9q5aEYePVzCSL1huxFvWdPz8VGI=');
+    const settings = out?.settings as { address: string; port: number; method: string; password: string };
+    expect(settings.address).toBe('localhost');
+    expect(settings.port).toBe(30757);
+    expect(settings.method).toBe('2022-blake3-aes-256-gcm');
+    expect(settings.password).toBe('/8ltVJiOtk16BhJdoVeTfJCMPBeDhcri2q3tw559Foc=:aHnM0zfzEi7Qz79w9q5aEYePVzCSL1huxFvWdPz8VGI=');
   });
 
   it('parses the legacy base64-of-whole form', () => {
@@ -239,11 +240,11 @@ describe('parseShadowsocksLink', () => {
     const inner = Base64.encode('aes-256-gcm:legacypw@10.0.0.1:1080');
     const link = `ss://${inner}#imported-legacy`;
     const out = parseShadowsocksLink(link);
-    const settings = out?.settings as { servers: Array<{ address: string; port: number; method: string; password: string }> };
-    expect(settings.servers[0].address).toBe('10.0.0.1');
-    expect(settings.servers[0].port).toBe(1080);
-    expect(settings.servers[0].method).toBe('aes-256-gcm');
-    expect(settings.servers[0].password).toBe('legacypw');
+    const settings = out?.settings as { address: string; port: number; method: string; password: string };
+    expect(settings.address).toBe('10.0.0.1');
+    expect(settings.port).toBe(1080);
+    expect(settings.method).toBe('aes-256-gcm');
+    expect(settings.password).toBe('legacypw');
   });
 });
 
