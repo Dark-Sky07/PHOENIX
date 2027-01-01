@@ -41,11 +41,12 @@ import { OutboundsTab } from './outbounds';
 import { BalancersTab } from './balancers';
 import { DnsTab } from './dns';
 import { DirectAccessTab } from './direct-access';
+import { CleanEgressTab } from './clean-egress';
 import { EdgeAccessTab } from './edge-access';
 import { WarpModal, NordModal, WindscribeModal } from './overrides';
 import './XrayPage.css';
 
-const SECTION_SLUGS = ['basic', 'routing', 'outbound', 'balancer', 'edge', 'direct', 'dns', 'advanced'];
+const SECTION_SLUGS = ['basic', 'routing', 'outbound', 'balancer', 'edge', 'direct', 'clean-egress', 'dns', 'advanced'];
 
 type AdvKey = 'xraySetting' | 'inboundSettings' | 'outboundSettings' | 'routingRuleSettings';
 
@@ -100,6 +101,7 @@ export default function XrayPage() {
     { slug: 'balancer', icon: <ClusterOutlined />, label: t('pages.xray.Balancers') },
     { slug: 'edge', icon: <CloudOutlined />, label: t('pages.xray.edgeAccess.nav', 'Cloudflare Tunnel') },
     { slug: 'direct', icon: <SafetyCertificateOutlined />, label: t('pages.xray.directAccess.nav', 'Smart Direct') },
+    { slug: 'clean-egress', icon: <SafetyCertificateOutlined />, label: t('pages.xray.cleanEgress.nav', 'Clean Egress') },
     { slug: 'dns', icon: <DatabaseOutlined />, label: 'DNS' },
     { slug: 'advanced', icon: <CodeOutlined />, label: t('pages.xray.advancedTemplate') },
   ], [t]);
@@ -269,6 +271,8 @@ export default function XrayPage() {
         return <EdgeAccessTab />;
       case 'direct':
         return <DirectAccessTab />;
+      case 'clean-egress':
+        return <CleanEgressTab />;
       case 'dns':
         return (
           <DnsTab
